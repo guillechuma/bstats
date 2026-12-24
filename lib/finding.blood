@@ -24,7 +24,7 @@ pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, Proportio
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 @derive(Copy, Eq, Show, std.Json)
@@ -42,6 +42,10 @@ pub enum Effect {
     EpsilonSquared(f64)
     /// How strongly two sets of categories go together, from 0 to 1.
     CramersV(f64)
+    /// The share of the variation inside subjects that time accounts for. A little too high for few subjects.
+    PartialEtaSquared(f64)
+    /// How much subjects agree on the order of the times, from 0 to 1.
+    KendallsW(f64)
 }
 
 /// The answer of a test: what was estimated, how sure it is, how large, and how surprising.

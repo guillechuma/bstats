@@ -29,6 +29,8 @@ writes that sentence, because it is what people copy into reports.
 | Welch's t-test | Nearly as good as Student's when spreads are equal, and right when they aren't |
 | Pairs are compared whatever the overall test says | Holm's correction already covers them, and a gate would hide real differences |
 | Chi-squared without Yates's correction | The correction makes p-values too high. For small counts there is Fisher's test |
+| Greenhouse and Geisser's correction, always | Without it p-values are too low when some times go together more than others, and testing for that first would be a method that switches itself |
+| No power from finished data | It says nothing that the p-value and interval don't |
 | Holm's correction for several groups | As safe as Bonferroni's and never weaker |
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
@@ -42,4 +44,4 @@ density. That keeps about 13 digits, also at 1e-250 and with a million degrees o
 
 ## Not here yet
 
-Sample sizes and power, repeated measurements of more than two times, density curves and loess, and regression with several predictors.
+Repeated measurements in groups or with gaps (mixed models), density curves and loess, and regression with several predictors.

@@ -12,6 +12,12 @@ pub enum RelateMethod { Pearson, Spearman }
 @derive(Copy, Eq, Show, cli.Value)
 pub enum CrosstabMethod { ChiSquared, Fisher }
 @derive(Copy, Eq, Show, cli.Value)
+pub enum RepeatedMethod { Anova, Friedman }
+/// The commands that a study can be planned for.
+@derive(Copy, Eq, Show, cli.Value, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Planned { Compare, Paired, Mean, Proportion, Relate }
+@derive(Copy, Eq, Show, cli.Value)
 pub enum DistName { Normal, T, ChiSquared, F, Beta, Gamma }
 
 /// Answer statistical questions about a CSV or TSV file.
@@ -24,11 +30,15 @@ Examples (from the repository root):
   bstats describe examples/penguins.csv --column body_mass_g --by species
   bstats compare examples/penguins.csv --value body_mass_g --by sex
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
+  bstats paired examples/pain.csv --before week0 --after week8
+  bstats repeated examples/pain.csv --column week0 --column week4 --column week8
   bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
   bstats proportion examples/penguins.csv --value sex --is male --by species
   bstats mean examples/penguins.csv --value body_mass_g --against 4000
+  bstats power compare --difference 5 --sd 10
+  bstats power proportion --proportion 0.2 --proportion 0.3 --n 150
   bstats adjust 0.01 0.04 0.03 --method holm
   bstats dist t --df 9 --p 0.975
 
@@ -42,6 +52,8 @@ pub enum Bstats {
     Compare(CompareArgs)
     /// Did it change? Compares two columns measured on the same subjects, one per row.
     Paired(PairedArgs)
+    /// Did it change over three or more times? Compares columns measured on the same subjects, one per row.
+    Repeated(RepeatedArgs)
     /// What is the average, and how sure is that?
     Mean(MeanArgs)
     /// What proportion of rows has a value, and does it differ between groups?
@@ -52,6 +64,8 @@ pub enum Bstats {
     Relate(RelateArgs)
     /// How much does y change with x? A straight line, and what it predicts.
     Fit(FitArgs)
+    /// How many observations does a study need, or what can it find? Give the command it is planned for.
+    Power(PowerArgs)
     /// Correct p-values for having looked at many.
     Adjust(AdjustArgs)
     /// Look up a probability or a quantile of a distribution.
@@ -91,6 +105,16 @@ pub struct PairedArgs {
     @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct RepeatedArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
+    @cli.Command(help: "anova compares means, friedman compares ranks. The matching test for pairs follows", default: "anova") pub method: RepeatedMethod
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -150,6 +174,21 @@ pub struct FitArgs {
 }
 
 @derive(cli.Command)
+pub struct PowerArgs {
+    @cli.Command(positional: true, value_name: "COMMAND", help: "The command the data is for") pub command: Planned
+    @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "The smallest difference that matters. For compare, paired and mean. Without --sd it is in standard deviations") pub difference: Option<f64>
+    @cli.Command(value_name: "NUMBER", help: "Standard deviation inside a group, or for paired that of the changes") pub sd: Option<f64>
+    @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "For compare with several groups: the mean of each. Can be repeated") pub mean: Vec<f64>
+    @cli.Command(value_name: "NUMBER", help: "For proportion: the first and the second, from 0 to 1. Can be repeated") pub proportion: Vec<f64>
+    @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "For relate: the smallest correlation that matters") pub r: Option<f64>
+    @cli.Command(value_name: "N", help: "How many there will be in each group, or in all when there is one group") pub n: Option<u64>
+    @cli.Command(value_name: "NUMBER", help: "The chance to find the difference if it is there. 0.8 unless given") pub power: Option<f64>
+    @cli.Command(help: "Plan for a one-sided test", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
 pub struct AdjustArgs {
     @cli.Command(positional: true, value_name: "P", help: "The p-values") pub ps: Vec<f64>
     @cli.Command(help: "holm for a few planned comparisons, benjamini-hochberg for screening many", default: "holm") pub method: bstats.Adjustment
@@ -179,11 +218,13 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats describe FILE                                what is in the file
   bstats compare FILE --value NUMBER --by GROUP       do groups differ?
   bstats paired FILE --before COLUMN --after COLUMN   did it change?
+  bstats repeated FILE --column A --column B ...      did it change over several times?
   bstats mean FILE --value NUMBER                     what is the average?
   bstats proportion FILE --value COLUMN --is TEXT     what proportion has it?
   bstats crosstab FILE --rows COLUMN --columns COLUMN do categories go together?
   bstats relate FILE --x NUMBER --y NUMBER            do numbers go together?
   bstats fit FILE --x NUMBER --y NUMBER               how much does y change with x?
+  bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times
   bstats dist NAME                                    probabilities and quantiles
 
@@ -211,11 +252,13 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Describe(a) => a.json
         .Compare(a) => a.json
         .Paired(a) => a.json
+        .Repeated(a) => a.json
         .Mean(a) => a.json
         .Proportion(a) => a.json
         .Crosstab(a) => a.json
         .Relate(a) => a.json
         .Fit(a) => a.json
+        .Power(a) => a.json
         .Adjust(a) => a.json
         .Dist(a) => a.json
         .Guide { .. } => false
@@ -235,11 +278,13 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
         .Describe(a) => describe(load(a.file)?, a)?
         .Compare(a) => compare(load(a.file)?, a)?
         .Paired(a) => paired(load(a.file)?, a)?
+        .Repeated(a) => repeated(load(a.file)?, a)?
         .Mean(a) => mean(load(a.file)?, a)?
         .Proportion(a) => proportion(load(a.file)?, a)?
         .Crosstab(a) => crosstab(load(a.file)?, a)?
         .Relate(a) => relate(load(a.file)?, a)?
         .Fit(a) => fit(load(a.file)?, a)?
+        .Power(a) => power(a)?
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)

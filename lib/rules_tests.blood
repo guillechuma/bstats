@@ -84,6 +84,35 @@ test "swapping rows turns an odds ratio over, and Fisher's interval agrees with 
     assert all.estimate.value == std.f64.INFINITY && all.estimate.interval.high == std.f64.INFINITY && all.estimate.interval.low > 1.0
 }
 
+test "for two times the repeated tests say the same as the paired one, and subjects can be in any order" (seed: u64) {
+    let (a, b, c) = (some_values(seed, 11, 0.0), some_values(seed + 100, 11, 0.7), some_values(seed + 200, 11, 1.0))
+    let (two, pair) = (repeated_anova([a.clone(), b.clone()])?, paired_test(a, b)?)
+    assert (two.p / pair.p - 1.0).abs() < 1.0e-10 && two.df == 1.0 && two.df2 == .Some(10.0)
+    let turned: Vec<Vec<f64>> = [[t[t.len() - 1 - i] for i in 0..t.len()] for t in [c.clone(), a.clone(), b.clone()]]
+    let all = [a.clone(), b.clone(), c.clone()]
+    assert (repeated_anova(turned)?.p / repeated_anova(all)?.p - 1.0).abs() < 1.0e-10
+    assert (friedman_test(turned)?.p / friedman_test(all)?.p - 1.0).abs() < 1.0e-10
+}
+
+test "power is the false alarm rate without a difference, and planning finds the way back" {
+    assert (means_power(0.0, 20, 30)? - 0.05).abs() < 1.0e-12 && (mean_power(0.0, 9, level: 0.9)? - 0.1).abs() < 1.0e-12
+    assert (groups_power([3.0, 3.0, 3.0], 1.0, 8)? - 0.05).abs() < 1.0e-12 && (correlation_power(0.0, 20, tail: .Less)? - 0.05).abs() < 1.0e-12
+    // Two groups are the simplest case of several.
+    assert (groups_power([0.0, 0.6], 1.0, 25)? - means_power(0.6, 25, 25)?).abs() < 1.0e-12
+    // The textbook answer for a medium difference.
+    assert smallest_n(0.8, 2) { n => means_power(0.5, n, n)? }? == 64
+    let effect = smallest_effect(0.8, 10.0) { d => means_power(d, 64, 64)? }?
+    assert effect < 0.5 && (means_power(effect, 64, 64)? - 0.8).abs() < 1.0e-12
+    assert (try smallest_n(0.8, 2) { n => means_power(0.5, n, n, tail: .Less)? }) is .Err(.Unreachable { .. })
+    assert (try means_power(5000.0, 5, 5)) is .Err(.OutOfRange { .. })
+}
+
+test "repeated measurements without an answer fail with a reason" {
+    let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 4.0], [1.0, 2.0])
+    assert code_of_overall(try repeated_anova([a.clone(), b.clone()])) == "unequal_lengths" && code_of_overall(try repeated_anova([a.clone()])) == "too_few"
+    assert code_of_overall(try repeated_anova([a.clone(), a.clone(), a.clone()])) == "no_spread" && code_of_overall(try friedman_test([a.clone(), a.clone(), a.clone()])) == "no_spread"
+}
+
 priv fn code_of_overall(f: Result<Overall, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
 
 test "several groups without an answer fail with a reason" {

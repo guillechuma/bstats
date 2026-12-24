@@ -21,6 +21,8 @@ test "distributions agree with exact answers, and quantiles find the way back" {
     for (v, x, p, l, u) in STUDENT { if !agrees("t $v", StudentT { df: v }, x, p, l, u, 1.0e-13) { bad += 1 } }
     for (v, x, p, l, u) in CHI { if !agrees("chi $v", ChiSquared { df: v }, x, p, l, u, 1.0e-13) { bad += 1 } }
     for (a, b, x, p, l, u) in BETA { if !agrees("beta $a $b", Beta { a, b }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (v, s, x, p, l, u) in SHIFTED_T { if !agrees("t $v shifted $s", NoncentralT { df: v, shift: s }, x, p, l, u, 1.0e-12) { bad += 1 } }
+    for (a, b, s, x, p, l, u) in SHIFTED_F { if !agrees("F $a $b shifted $s", NoncentralF { df1: a, df2: b, shift: s }, x, p, l, u, 1.0e-12) { bad += 1 } }
     for (a, b, x, p, l, u) in FISHER { if !agrees("F $a $b", FisherF { df1: a, df2: b }, x, p, l, u, 1.0e-13) { bad += 1 } }
     assert bad == 0
 }

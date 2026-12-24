@@ -17,7 +17,7 @@ Each file uses only those above it.
 1. `error`, `sum`, `special`
 2. `dist`, `moments`, `order`: distributions, spread, sorted values
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `overall`, `crosstab`, `adjust`, `resample`
+4. `means`, `ranked`, `proportions`, `relate`, `overall`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
 
 ## Rules
 
@@ -44,5 +44,6 @@ What the compiler's messages don't make obvious:
 - A `priv` method can only be called in its own file. A `priv` free function or field works in the whole package.
 - Closures can't be stored in a local. Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
 - `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.
+- A function that takes a closure which can fail writes `f: T -> U fails E` and `fails E` itself. `E` is not in the type parameters.
 - A refined `f64` can't be a default field value, so options are plain `f64` and are checked.
 - A path dependency only works inside one workspace. Other repositories use `.Git`.

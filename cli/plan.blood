@@ -1,0 +1,200 @@
+/// `power`: planning a study before there is data.
+namespace bstats_cli
+
+/// What was asked about a study, and the answer. A difference is the first minus the second.
+@derive(std.Json)
+pub struct Plan {
+    says: str
+    command: Planned
+    /// For each group, or how many pairs or rows when there is one group.
+    n: u64
+    total: u64
+    power: f64
+    /// The differences or correlations closest to 0 that reach the power, when that was the question.
+    @std.Json(omit_empty) detectable: Vec<f64>
+    level: f64
+    tail: bstats.dist.Tail
+}
+
+/// The three questions: how many, how likely, and how small a difference.
+@derive(Copy)
+enum Asked { HowMany { power: f64 }, HowLikely { n: u64 }, HowSmall { n: u64, power: f64 } }
+
+priv fn PowerArgs.asked(a: PowerArgs, has_effect: bool, effect: str) -> Asked fails { Problem } {
+    let power = a.power ?? 0.8
+    if !(power > 0.0 && power < 1.0) { fail Problem { code: "out_of_range", at: "--power", message: "$power has to be between 0 and 1", suggest: "--power 0.8" } }
+    match a.n {
+        .None => if has_effect { .HowMany { power } } else { fail Problem { code: "missing_option", message: "say how large the difference is, or how many observations there are", suggest: "$effect for how many it takes, or --n for what they can show" } }
+        .Some(n) => {
+            if !has_effect { return .HowSmall { n, power } }
+            if a.power is .Some(_) { fail Problem { code: "conflicting_options", at: "--power", message: "the power follows from $effect and --n", suggest: "leave out one of the three" } }
+            .HowLikely { n }
+        }
+    }
+}
+
+/// Options that the command has no use for are mistakes.
+priv fn PowerArgs.only(a: PowerArgs, allowed: Vec<str>) fails { Problem } {
+    let given: Vec<(bool, str)> = [(a.difference is .Some(_), "--difference"), (a.sd is .Some(_), "--sd"), (a.mean.len() > 0, "--mean"), (a.proportion.len() > 0, "--proportion"), (a.r is .Some(_), "--r")]
+    for (there, name) in given {
+        if there && !allowed.contains(name) { fail Problem { code: "conflicting_options", at: name.clone(), message: "this command doesn't use $name", suggest: "use ${std.text.join(allowed, ", ")}" } }
+    }
+}
+
+priv fn power(a: PowerArgs) -> Report fails { Problem } {
+    let o = bstats.TestOptions { tail: a.tail, level: a.level }
+    let r = Report.new()
+    match a.command {
+        .Compare => {
+            a.only(["--difference", "--mean", "--sd"])?
+            if a.mean.len() > 0 { a.several_groups(mut r)? } else {
+                a.averages(mut r, o, 2, "between two groups")?
+                r.note("assumes", "both groups are the same size and have the same standard deviation", "")
+            }
+        }
+        .Paired => {
+            a.only(["--difference", "--sd"])?
+            a.averages(mut r, o, 1, "between two measurements")?
+            r.note("sd_of_changes", "the standard deviation has to be that of the changes, not of the measurements", "")
+        }
+        .Mean => {
+            a.only(["--difference", "--sd"])?
+            a.averages(mut r, o, 1, "from a fixed value")?
+        }
+        .Proportion => a.two_proportions(mut r, o)?
+        .Relate => a.correlation(mut r, o)?
+    }
+    r
+}
+
+/// The sentence, and the numbers it is made of. `what` starts with `a`, except when the question is how small.
+priv fn PowerArgs.answer(a: PowerArgs, mut r: Report, asked: Asked, n: u64, power: f64, groups: u64, what: str, detectable: Vec<f64>, show: f64 -> str) {
+    let size = if groups == 1 { counted(n, if a.command is .Paired { "pair" } else { "row" }) } else { "$n per group, ${n * groups} in all" }
+    let says = match asked {
+        .HowMany { power: wanted } => "To find $what with a power of ${percent(wanted)}: $size"
+        .HowLikely { .. } => "With $size, the chance to find $what is ${percent(power)}"
+        .HowSmall { power: wanted, .. } => {
+            let ends: Vec<str> = [show(d) for d in detectable]
+            "With $size, the smallest $what found with a power of ${percent(wanted)} is ${std.text.join(ends, " or ")}"
+        }
+    }
+    let one_sided = if a.tail is .TwoSided { "" } else { ", one-sided" }
+    r.plan = .Some(Plan { says: "$says (level ${percent(a.level)}$one_sided)", command: a.command, n, total: n * groups, power, detectable: detectable.clone(), level: a.level, tail: a.tail })
+}
+
+/// The power for a difference in averages, of two groups or of one.
+priv fn average_power(groups: u64, d: f64, n: u64, o: bstats.TestOptions) -> f64 fails { bstats.Error } {
+    if groups == 2 { bstats.means_power(d, n, n, o)? } else { bstats.mean_power(d, n, o)? }
+}
+
+priv fn PowerArgs.averages(a: PowerArgs, mut r: Report, o: bstats.TestOptions, groups: u64, where_: str) fails { Problem } {
+    let sd = a.sd ?? 1.0
+    if !(sd > 0.0 && sd.is_finite()) { fail Problem { code: "out_of_range", at: "--sd", message: "$sd has to be above 0" } }
+    let unit = if a.sd is .Some(_) { "" } else { " standard deviations" }
+    let asked = a.asked(a.difference is .Some(_), "--difference")?
+    let d = (a.difference ?? 0.0) / sd
+    let what = if a.difference is .Some(x) { "a difference of ${short(x)}$unit $where_" } else { "difference $where_" }
+    try {
+        match asked {
+            .HowMany { power } => {
+                let n = bstats.smallest_n(power, 2) { n => average_power(groups, d, n, o)? }?
+                a.answer(mut r, asked, n, average_power(groups, d, n, o)?, groups, what, []) { x => short(x) }
+            }
+            .HowLikely { n } => a.answer(mut r, asked, n, average_power(groups, d, n, o)?, groups, what, []) { x => short(x) }
+            .HowSmall { n, power } => {
+                let side = if o.tail is .Less { -1.0 } else { 1.0 }
+                let least = bstats.smallest_effect(power, 1000.0) { e => average_power(groups, side * e, n, o)? }?
+                a.answer(mut r, asked, n, average_power(groups, side * least, n, o)?, groups, what, [side * least * sd]) { x => "${short(x)}$unit" }
+            }
+        }
+    } catch { e => fail unplanned(e, "--difference") }
+}
+
+priv fn PowerArgs.several_groups(a: PowerArgs, mut r: Report) fails { Problem } {
+    if a.difference is .Some(_) { fail Problem { code: "conflicting_options", at: "--difference", message: "the differences follow from --mean" } }
+    if a.mean.len() < 2 { fail Problem { code: "too_few_groups", at: "--mean", message: "one mean is not a comparison", suggest: "repeat --mean for each group" } }
+    if !(a.tail is .TwoSided) { fail Problem { code: "conflicting_options", at: "--tail", message: "a test of all groups at once has no direction", suggest: "leave it out" } }
+    let sd = a.sd ?? fail Problem { code: "missing_option", at: "--sd", message: "the means only say something next to the standard deviation inside the groups" }
+    let asked = a.asked(true, "--mean")?
+    let groups = a.mean.len()
+    let shown: Vec<str> = [short(m) for m in a.mean]
+    let what = "any difference between groups with means ${std.text.join(shown, ", ")}"
+    try {
+        let n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.groups_power(a.mean, sd, n, a.level)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
+        a.answer(mut r, asked, n, bstats.groups_power(a.mean, sd, n, a.level)?, groups, what, []) { x => short(x) }
+    } catch { e => fail unplanned(e, "--mean") }
+    r.note("assumes", "all groups are the same size and have the same standard deviation. Welch's test, the default of `compare`, has slightly less power when groups are small", "add one or two per group")
+    if groups > 2 { r.note("any_difference", "this is about finding any difference at all. To tell two of the groups apart takes more", "--difference with the smallest one that matters") }
+}
+
+priv fn PowerArgs.two_proportions(a: PowerArgs, mut r: Report, o: bstats.TestOptions) fails { Problem } {
+    a.only(["--proportion"])?
+    if a.proportion.len() == 0 || a.proportion.len() > 2 { fail Problem { code: "missing_option", at: "--proportion", message: "this compares two proportions, and there are ${a.proportion.len()}", suggest: "--proportion 0.2 --proportion 0.3" } }
+    for p in a.proportion { if !(p > 0.0 && p < 1.0) { fail Problem { code: "out_of_range", at: "--proportion", message: "$p has to be between 0 and 1", suggest: "for 20% write 0.2" } } }
+    let first = a.proportion[0]
+    let asked = a.asked(a.proportion.len() == 2, "a second --proportion")?
+    let least = first.min(1.0 - first)
+    let n: u64 = 0
+    try {
+        match asked {
+            .HowMany { .. } | .HowLikely { .. } => {
+                let second = a.proportion[1]
+                least = least.min(second).min(1.0 - second)
+                n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.proportions_power(first, second, n, n, o)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
+                a.answer(mut r, asked, n, bstats.proportions_power(first, second, n, n, o)?, 2, "a difference between ${percent(first)} and ${percent(second)}", []) { x => percent(x) }
+            }
+            .HowSmall { n: given, power } => {
+                n = given
+                let found: Vec<f64> = []
+                // A second proportion below the first gives a difference above 0.
+                for side in [1.0f64, -1.0] {
+                    if (side > 0.0 && o.tail is .Less) || (side < 0.0 && o.tail is .Greater) { continue }
+                    let room = (if side > 0.0 { first } else { 1.0 - first }) * (1.0 - 1.0e-9)
+                    let end = try bstats.smallest_effect(power, room) { e => bstats.proportions_power(first, first - side * e, n, n, o)? }
+                    match end {
+                        .Ok(e) => found.push(side * e)
+                        .Err(.Unreachable { .. }) => {}
+                        .Err(e) => fail e
+                    }
+                }
+                if found.len() == 0 { fail bstats.Error.Unreachable { power } }
+                for e in found { least = least.min(first - e).min(1.0 - first + e) }
+                a.answer(mut r, asked, n, power, 2, "difference from ${percent(first)}", found) { x => "${percent(x)} (${percent(first - x)} in the second)" }
+            }
+        }
+    } catch { e => fail unplanned(e, "--proportion") }
+    if n.to_f64() * least < 5.0 { r.note("few_expected", "fewer than 5 of a group are expected on one side, so this is rough", "") }
+}
+
+priv fn PowerArgs.correlation(a: PowerArgs, mut r: Report, o: bstats.TestOptions) fails { Problem } {
+    a.only(["--r"])?
+    let asked = a.asked(a.r is .Some(_), "--r")?
+    let c = a.r ?? 0.0
+    let what = if a.r is .Some(_) { "a correlation of ${short(c)}" } else { "correlation" }
+    try {
+        match asked {
+            .HowMany { power } => {
+                let n = bstats.smallest_n(power, 4) { n => bstats.correlation_power(c, n, o)? }?
+                a.answer(mut r, asked, n, bstats.correlation_power(c, n, o)?, 1, what, []) { x => short(x) }
+            }
+            .HowLikely { n } => a.answer(mut r, asked, n, bstats.correlation_power(c, n, o)?, 1, what, []) { x => short(x) }
+            .HowSmall { n, power } => {
+                let side = if o.tail is .Less { -1.0 } else { 1.0 }
+                let least = bstats.smallest_effect(power, 1.0 - 1.0e-12) { e => bstats.correlation_power(side * e, n, o)? }?
+                a.answer(mut r, asked, n, power, 1, what, [side * least]) { x => short(x) }
+            }
+        }
+    } catch { e => fail unplanned(e, "--r") }
+    if r.plan is .Some(p) && p.n < 10 { r.note("approximate", "for fewer than 10 rows this is rough", "") }
+}
+
+/// Without data, an error is about the options.
+priv fn unplanned(e: bstats.Error, at: str) -> Problem {
+    let p = explained(e, at)
+    match e {
+        .TooFew { .. } => Problem { at: "--n", suggest: "", ..p }
+        .Unreachable { .. } => Problem { message: "this difference can't be found with that power, however many observations there are", suggest: "check that --tail points the way of the difference, and that it isn't 0", ..p }
+        .OutOfRange { name, .. } if name == "effect" => Problem { message: "the difference is more than 1000 standard deviations", suggest: "check that --difference and --sd are in the same unit", ..p }
+        _ => p
+    }
+}

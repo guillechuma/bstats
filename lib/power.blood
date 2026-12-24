@@ -1,0 +1,115 @@
+/// How likely a test is to find a difference that is really there, and how many observations that takes.
+/// Everything here is for planning, before there is data.
+///
+///     bstats.smallest_n(0.8, 2) { n => bstats.means_power(0.5, n, n)? }?     // 64 per group
+namespace bstats
+
+priv fn check_plan(name: str, effect: f64, most: f64, o: TestOptions) fails { Error } {
+    check_share("level", o.level)?
+    if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
+    if !(effect.abs() <= most) { fail .OutOfRange { name: name.clone(), value: effect, low: -most, high: most } }
+}
+
+/// More standard deviations than this are a mistake with a unit.
+priv const LARGEST: f64 = 1000.0
+
+/// The probability that a statistic from `real` is beyond the ends that it stays within when there is no difference.
+priv fn beyond<N: dist.Continuous, D: dist.Continuous>(none: N, real: D, o: TestOptions) -> f64 {
+    let (above, below) = o.outside()
+    let high = if above > 0.0 { real.sf(none.upper_quantile(above)) } else { 0.0 }
+    let low = if below > 0.0 { real.cdf(none.quantile(below)) } else { 0.0 }
+    (high + low).min(1.0)
+}
+
+/// The power of [[mean_test]] and [[paired_test]] for `n` values or pairs, when the true mean or change is
+/// `effect` standard deviations. For pairs that is the standard deviation of the changes.
+pub fn mean_power(effect: f64, n: u64, o: TestOptions = TestOptions {}) -> f64 fails { Error } {
+    check_plan("effect", effect, LARGEST, o)?
+    if n < 2 { fail .TooFew { need: 2, got: n } }
+    let df = (n - 1).to_f64()
+    beyond(dist.StudentT { df }, dist.NoncentralT { df, shift: effect * n.to_f64().sqrt() }, o)
+}
+
+/// The power of a t-test of two groups, when their true means are `effect` standard deviations apart and both
+/// have the same spread. It is exact for [[pooled_test]], and [[welch_test]] is very close to it.
+pub fn means_power(effect: f64, n_a: u64, n_b: u64, o: TestOptions = TestOptions {}) -> f64 fails { Error } {
+    check_plan("effect", effect, LARGEST, o)?
+    if n_a < 2 || n_b < 2 { fail .TooFew { need: 2, got: std.num.min(n_a, n_b) } }
+    let (a, b) = (n_a.to_f64(), n_b.to_f64())
+    let df = a + b - 2.0
+    beyond(dist.StudentT { df }, dist.NoncentralT { df, shift: effect / (1.0 / a + 1.0 / b).sqrt() }, o)
+}
+
+/// The power of analysis of variance for groups of `n` each, when these are the true means and `sd` is the
+/// spread inside every group. It is exact for [[pooled_anova]]. [[welch_anova]] has slightly less when groups are small: 0.81 instead of
+/// 0.83 for three groups of 14.
+pub fn groups_power(means: [f64], sd: f64, n: u64, level: f64 = 0.95) -> f64 fails { Error } {
+    check(means, 2)?
+    check_share("level", level)?
+    if !(sd > 0.0 && sd.is_finite()) { fail .OutOfRange { name: "sd", value: sd, low: 0.0, high: std.f64.INFINITY } }
+    if n < 2 { fail .TooFew { need: 2, got: n } }
+    let m = Moments.from_slice(means)?
+    let effect = (m.m2 / sd / sd).sqrt()
+    if !(effect <= LARGEST) { fail .OutOfRange { name: "effect", value: effect, low: 0.0, high: LARGEST } }
+    let (df1, df2) = ((means.len() - 1).to_f64(), (means.len() * (n - 1)).to_f64())
+    let limit = dist.FisherF { df1, df2 }.upper_quantile(1.0 - level)
+    dist.NoncentralF { df1, df2, shift: effect * effect * n.to_f64() }.sf(limit).min(1.0)
+}
+
+/// The power of [[proportion_difference_test]] when these are the true proportions. It uses the normal
+/// distribution, and is rough when fewer than about 5 of a group are expected on either side.
+pub fn proportions_power(a: f64, b: f64, n_a: u64, n_b: u64, o: TestOptions = TestOptions {}) -> f64 fails { Error } {
+    check_plan("a minus b", a - b, 1.0, o)?
+    check_share("a", a)?
+    check_share("b", b)?
+    if n_a < 2 || n_b < 2 { fail .TooFew { need: 2, got: std.num.min(n_a, n_b) } }
+    let (na, nb) = (n_a.to_f64(), n_b.to_f64())
+    let whole = (a * na + b * nb) / (na + nb)
+    // The test takes the proportions to be equal, and the data comes from ones that aren't.
+    let assumed = (whole * (1.0 - whole) * (1.0 / na + 1.0 / nb)).sqrt()
+    let real = (a * (1.0 - a) / na + b * (1.0 - b) / nb).sqrt()
+    beyond(dist.Normal { sd: assumed }, dist.Normal { mean: a - b, sd: real }, o)
+}
+
+/// The power of [[pearson_test]] for `n` pairs, when the true correlation is `r`. It uses Fisher's
+/// approximation, which is good from about 10 pairs.
+pub fn correlation_power(r: f64, n: u64, o: TestOptions = TestOptions {}) -> f64 fails { Error } {
+    check_plan("r", r, 1.0, o)?
+    if r.abs() == 1.0 { fail .OutOfRange { name: "r", value: r, low: -1.0, high: 1.0 } }
+    if n < 4 { fail .TooFew { need: 4, got: n } }
+    beyond(dist.Normal {}, dist.Normal { mean: 0.5 * (std.f64.log1p(r) - std.f64.log1p(-r)) * (n - 3).to_f64().sqrt() }, o)
+}
+
+/// More than this is as good as never.
+priv const MOST: u64 = 1000000000000
+
+/// The smallest n, from `least`, for which `power_at` reaches `power`. Any function that rises with n will do.
+pub fn smallest_n(power: f64, least: u64, power_at: u64 -> f64 fails E) -> u64 fails { Error, E } {
+    check_share("power", power)?
+    if power_at(least)? >= power { return least }
+    let (low, high) = (least, std.num.max(2 * least, 2))
+    while power_at(high)? < power {
+        if high > MOST { fail .Unreachable { power } }
+        low = high
+        high *= 2
+    }
+    while high - low > 1 {
+        let mid = low + (high - low) / 2
+        if power_at(mid)? >= power { high = mid } else { low = mid }
+    }
+    high
+}
+
+/// The smallest effect between 0 and `most` for which `power_at` reaches `power`: what a study of a given
+/// size can detect. Any function that rises with the effect will do.
+pub fn smallest_effect(power: f64, most: f64, power_at: f64 -> f64 fails E) -> f64 fails { Error, E } {
+    check_share("power", power)?
+    let (low, high) = (0.0f64, most)
+    if power_at(high)? < power { fail .Unreachable { power } }
+    for _ in 0..200 {
+        let mid = low + 0.5 * (high - low)
+        if mid <= low || mid >= high || high - low <= 1.0e-14 * high { break }
+        if power_at(mid)? >= power { high = mid } else { low = mid }
+    }
+    high
+}

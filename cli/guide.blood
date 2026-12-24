@@ -42,6 +42,7 @@ priv const CHOOSE: str = """
 | Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
+| The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
 | Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
@@ -49,6 +50,8 @@ priv const CHOOSE: str = """
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
+| How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
+| What can 30 per group show? | `power compare --sd 10 --n 30` |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
 | What is the critical value or the p-value? | `dist t --df 9 --p 0.975`, `dist t --df 9 --at 2.5` |
 
@@ -57,7 +60,9 @@ Choose before looking at p-values. Trying methods until one gives a low p-value 
 Watch out for:
 
 - **The same subject in several rows.** Tests take rows to be independent. Average each subject first, or
-  use `paired`.
+  use `paired` or `repeated`. Those need one row per subject and one column per time.
+- **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
+  worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
 - **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
   third thing is.
 - **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
@@ -83,6 +88,7 @@ priv const REPORTS: str = """
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
 | `answers[].effect` | The size without units, see below |
 | `line`, `predicted` | From `fit`. `mean` is where the average y is, and `next` where a single one is |
+| `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power |
 | `notes` | What was left out, and what could mislead |
 
 An end of an interval that is `null` is open: a one-sided test only limits one side, and an odds ratio has no
@@ -95,6 +101,9 @@ difference.
 - `r_squared`: the share of the variation in y that x accounts for.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
+- `partial_eta_squared`: the share of the variation inside subjects that time accounts for. A little too high
+  for few subjects.
+- `kendalls_w`: how much subjects agree on the order of the times, from 0 to 1.
 - `cramers_v`: how strongly categories go together, from 0 to 1.
 
 Without `--against`, `mean` and `proportion` still have a `p`, against 0 and 0.5. Ignore it.
@@ -113,6 +122,11 @@ priv const METHODS: str = """
   differences (Hodges-Lehmann), which is not the difference of the medians.
 - **Three or more groups** are first tested all at once: Welch's analysis of variance for `welch`, the
   original one for `pooled`, and Kruskal-Wallis for `mann-whitney`. The pairs are compared whatever it says.
+- **repeated** is analysis of variance for repeated measurements. Its degrees of freedom are always lowered by
+  Greenhouse and Geisser's method, so they are rarely whole. Pairs get a paired t-test. With `friedman`, it is
+  Friedman's test and pairs get signed ranks.
+- **power** is exact for t-tests and analysis of variance with equal spreads (noncentral t and F). For
+  proportions and correlations it uses the normal distribution, and a note says when that is rough.
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
@@ -137,9 +151,12 @@ The parts the tests are made of are there to build with:
 |---|---|
 | `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
 | `Sorted`, `Ranks` | Quantiles, medians, outliers, and ranks with ties |
-| `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
+| `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
 | `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
+| `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
+| `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power` | The chance that a test finds a difference |
+| `smallest_n`, `smallest_effect` | Plan with any of those, or with your own function |
 | `Crosstab`, `chi_squared_test`, `fisher_test` | Counts of categories, what was expected, and tests of them |
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |

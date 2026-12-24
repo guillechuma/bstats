@@ -22,7 +22,12 @@ struct FisherCase { cells: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
 @derive(std.Json)
 struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
 @derive(std.Json)
-struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: Vec<f64> }
+/// `of` has the inputs in the order the function takes them.
+@derive(std.Json)
+struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: f64 }
+@derive(std.Json)
+struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -105,7 +110,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -144,5 +149,27 @@ test "drawing without putting back matches whole-number answers" {
         let d = dist.Hypergeometric { marked: c.of[0], others: c.of[1], draws: c.of[2] }
         let t = d.tails(c.of[3])
         assert near("pmf p", d.pmf(c.of[3]), c.want[0]) && near("lower p", t.lower, c.want[1]) && near("upper p", t.upper, c.want[2])
+    }
+}
+
+test "repeated measurements match exact fractions and SciPy" {
+    for c in answers()?.repeated {
+        assert matches_overall("${c.name} anova", repeated_anova(c.times)?, c.anova)
+        assert matches_overall("${c.name} ranks", friedman_test(c.times)?, c.ranks)
+    }
+}
+
+test "power matches 30-digit integrals and statsmodels" {
+    for c in answers()?.powers {
+        let o = TestOptions { tail: c.tail, level: c.level }
+        let of = c.of.view_of()
+        let got = match c.kind {
+            "mean" => mean_power(of[0], of[1].to_u64(), o)?
+            "means" => means_power(of[0], of[1].to_u64(), of[2].to_u64(), o)?
+            "proportions" => proportions_power(of[0], of[1], of[2].to_u64(), of[3].to_u64(), o)?
+            "correlation" => correlation_power(of[0], of[1].to_u64(), o)?
+            _ => groups_power(of[2..], of[0], of[1].to_u64(), c.level)?
+        }
+        assert near("${c.kind} ${of[0]} p", got, c.power)
     }
 }

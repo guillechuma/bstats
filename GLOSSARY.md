@@ -25,6 +25,14 @@ _Avoid_: Using it for two groups being compared, which is a comparison
 The number of observations with each combination of two sets of categories.
 _Avoid_: Contingency table, pivot table
 
+**Subject**:
+Whoever or whatever is measured. One subject measured several times is one observation.
+_Avoid_: Participant, sample, case
+
+**Time**:
+One of several occasions on which the same subjects are measured.
+_Avoid_: Condition, level, group
+
 **Missing**:
 A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
 _Avoid_: Null, invalid
@@ -96,6 +104,10 @@ _Avoid_: Significance, probability of being wrong
 **Tail**:
 The direction in which data counts as extreme: greater, less, or both.
 _Avoid_: Side, alternative
+
+**Power**:
+How often a test would find a difference of a given size if it is really there. It belongs to a plan, not to finished data.
+_Avoid_: Sensitivity, observed power
 
 **Comparison**:
 One question put to the data with a test. Several at once need a correction.

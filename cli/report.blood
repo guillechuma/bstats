@@ -74,10 +74,11 @@ pub struct Report {
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) predicted: Vec<Predicted>
+    @std.Json(omit_empty) plan: Option<Plan>
     @std.Json(omit_empty) notes: Vec<Problem>
 }
 
-fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, overall: .None, answers: [], line: .None, predicted: [], notes: [] } }
+fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, overall: .None, answers: [], line: .None, predicted: [], plan: .None, notes: [] } }
 
 fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
     r.notes.push(Problem { code: code.clone(), message: message.clone(), suggest: suggest.clone() })
@@ -129,6 +130,8 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .RSquared(r) => "R² ${short(r)}"
         .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
         .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
+        .PartialEtaSquared(w) => "Time accounts for about ${percent(w)} of the variation inside subjects"
+        .KendallsW(w) => "Kendall's W ${short(w)}, from 0 for no agreement between subjects to 1 for the same order in all"
         .CramersV(v) => "Cramér's V ${short(v)}, from 0 for none to 1 for complete"
     }
 }
@@ -197,6 +200,7 @@ fn Report.to_text(r: Report) -> str {
     }
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }
+    if r.plan is .Some(p) { parts.push(p.says.clone()) }
     for p in r.predicted {
         parts.push("At ${short(p.x)}: ${short(p.mean.value)}, on average ${short(p.mean.interval.low)} to ${short(p.mean.interval.high)}, a single value ${short(p.next.interval.low)} to ${short(p.next.interval.high)}")
     }

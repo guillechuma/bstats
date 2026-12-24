@@ -31,6 +31,8 @@ test "every command answers in JSON and in text" {
         let commands: Vec<Vec<str>> = [
             ["describe", "d.csv"], ["describe", "d.csv", "--by", "sex"], ["compare", "d.csv", "--value", "mass", "--by", "sex", "--method", "mann-whitney"]
             ["paired", "d.csv", "--before", "mass", "--after", "later"], ["paired", "d.csv", "--before", "mass", "--after", "later", "--method", "signed-rank"]
+            ["repeated", "d.csv", "--column", "mass", "--column", "later", "--column", "score"], ["repeated", "d.csv", "--column", "mass", "--column", "later", "--column", "score", "--method", "friedman"]
+            ["power", "compare", "--difference", "-5", "--sd", "10"], ["power", "relate", "--n", "50"], ["power", "mean", "--difference", "1", "--n", "9"]
             ["mean", "d.csv", "--value", "mass", "--against", "-1"], ["proportion", "d.csv", "--value", "sex", "--is", "f"]
             ["crosstab", "g.csv", "--rows", "g", "--columns", "h"], ["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"]
             ["relate", "d.csv", "--x", "mass", "--y", "later"], ["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"]
@@ -90,6 +92,39 @@ test "three groups are compared at once and in pairs" {
     }
 }
 
+test "repeated measurements use whole rows, and pairs without an answer are named" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("r.csv", std.bytes.of_str("a,b,c\n1,2,3\n1,2,4\n1,2,3.5\n2,3,5\n2,,5\n"))?
+        let out = bstats_with(["repeated", "r.csv", "--column", "a", "--column", "b", "--column", "c"])?.1
+        assert out.contains(r#""rows":{"read":5,"used":4}"#) && out.contains("rows_left_out") && out.contains(r#""method":"repeated_anova""#)
+        // Later minus earlier.
+        assert out.contains(r#""a":"c","b":"a""#) && out.contains("Mean change, c minus a: 2.625") && out.contains("no_pair") && !out.contains(r#""a":"b","b":"a""#)
+        assert bstats_with(["repeated", "r.csv", "--column", "a", "--column", "b"])?.1.contains("bstats paired")
+        assert bstats_with(["repeated", "r.csv", "--column", "a", "--column", "b", "--column", "a"])?.1.contains("same_column")
+    }
+}
+
+test "power answers how many, how likely and how small" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert bstats_with(["power", "compare", "--difference", "5", "--sd", "10"])?.1.contains(r#""n":64,"total":128,"#)
+        assert bstats_with(["power", "compare", "--difference", "0.5", "--n", "30"])?.1.contains("the chance to find a difference of 0.5 standard deviations between two groups is 47.8%")
+        assert bstats_with(["power", "compare", "--sd", "10", "--n", "30", "--tail", "less"])?.1.contains(r#""detectable":[-6.49"#)
+        assert bstats_with(["power", "compare", "--mean", "10", "--mean", "12", "--mean", "15", "--sd", "4"])?.1.contains(r#""n":14,"total":42,"#)
+        assert bstats_with(["power", "proportion", "--proportion", "0.02", "--n", "50"])?.1.contains("few_expected")
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["compare"], "missing_option"), (["compare", "--difference", "0"], "unreachable"), (["compare", "--difference", "5", "--tail", "less"], "unreachable")
+            (["compare", "--r", "0.3"], "conflicting_options"), (["compare", "--difference", "1", "--n", "9", "--power", "0.9"], "conflicting_options")
+            (["proportion", "--proportion", "20", "--proportion", "30"], "out_of_range"), (["paired", "--difference", "1", "--n", "1"], "too_few")
+        ]
+        for (args, code) in wrong {
+            let all: Vec<str> = ["power"]
+            for a in args { all.push(a.clone()) }
+            let (exit, out) = bstats_with(all)?
+            assert exit == 1 && out.contains(code)
+        }
+    }
+}
+
 test "cross tables count, test and warn" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\nc,z\n"))?
@@ -137,7 +172,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 11
+        assert ran == 15
     }
 }
 

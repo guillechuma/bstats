@@ -195,6 +195,88 @@ impl Continuous for FisherF {
     }
 }
 
+/// What Student's t is distributed as when there is a difference, `shift` standard errors large. Tests take
+/// the shift to be 0, and the power of a test is a tail of this.
+@derive(Copy, Eq, Show)
+pub struct NoncentralT { pub df: f64, pub shift: f64 }
+
+/// Adds up `f(s)` over every spread `s` a sample can have, as a part of the true one, weighted by how likely
+/// it is. `f` has to be between 0 and `s + 1`.
+priv fn NoncentralT.over_spreads(d: NoncentralT, x: f64, f: f64 -> f64) -> f64 {
+    // Steps this small, on the log of the spread, leave an error far below the last digit.
+    let step = 0.4 / (2.0 * d.df + x * x + d.shift * d.shift + 4.0).sqrt()
+    let half = 0.5 * d.df
+    let total = bstats.Sum.new()
+    for side in [1.0f64, -1.0] {
+        let i: f64 = if side > 0.0 { 0.0 } else { 1.0 }
+        while true {
+            let s = (side * i * step).exp()
+            let weight = d.df * bstats.special.poisson_term(half, half * s * s)
+            // Nothing further out can change the total.
+            if weight * (s + 1.0) <= 1.0e-19 * total.total() || weight == 0.0 { break }
+            total.push(weight * f(s))
+            i += 1.0
+        }
+    }
+    total.total() * step
+}
+
+impl Continuous for NoncentralT {
+    fn support(d: NoncentralT) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
+    fn middle(d: NoncentralT) -> f64 { d.shift }
+    fn pdf(d: NoncentralT, x: f64) -> f64 { d.over_spreads(x) { s => s * Normal {}.pdf(x * s - d.shift) } }
+    fn tails(d: NoncentralT, x: f64) -> bstats.special.Tails {
+        bstats.special.Tails { lower: d.over_spreads(x) { s => Normal {}.cdf(x * s - d.shift) }, upper: d.over_spreads(x) { s => Normal {}.sf(x * s - d.shift) } }
+    }
+}
+
+/// What F is distributed as when groups do differ. `shift` is the sum of the squared distances of the true
+/// means from their middle, each in standard errors.
+@derive(Copy, Eq, Show)
+pub struct NoncentralF { pub df1: f64, pub df2: f64, pub shift: f64 }
+
+/// Adds up `f(extra)`, where `extra` is half of the degrees of freedom that the shift adds, weighted by how
+/// likely each is. `f` has to be between 0 and `extra + 1`.
+priv fn NoncentralF.over_extra(d: NoncentralF, f: f64 -> f64) -> f64 {
+    let chance = Poisson { mean: 0.5 * d.shift }
+    let middle = (0.5 * d.shift).floor().to_u64()
+    let total = bstats.Sum.new()
+    let j = middle
+    while true {
+        let weight = chance.pmf(j)
+        if weight * (j.to_f64() + 1.0) <= 1.0e-19 * total.total() || weight == 0.0 { break }
+        total.push(weight * f(j.to_f64()))
+        j += 1
+    }
+    j = middle
+    while j > 0 {
+        j -= 1
+        let weight = chance.pmf(j)
+        if weight * (j.to_f64() + 1.0) <= 1.0e-19 * total.total() || weight == 0.0 { break }
+        total.push(weight * f(j.to_f64()))
+    }
+    total.total()
+}
+
+impl Continuous for NoncentralF {
+    fn support(d: NoncentralF) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: NoncentralF) -> f64 { 1.0 + d.shift / d.df1 }
+    fn pdf(d: NoncentralF, x: f64) -> f64 {
+        if x < 0.0 { return 0.0 }
+        if x == 0.0 { return FisherF { df1: d.df1, df2: d.df2 }.pdf(0.0) * (-0.5 * d.shift).exp() }
+        // F with more degrees of freedom, on a scale that keeps `df1 * x` the same.
+        d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.pdf(d.df1 * x / more) * d.df1 / more }
+    }
+    fn tails(d: NoncentralF, x: f64) -> bstats.special.Tails {
+        if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        if x == std.f64.INFINITY { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        bstats.special.Tails {
+            lower: d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.tails(d.df1 * x / more).lower }
+            upper: d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.tails(d.df1 * x / more).upper }
+        }
+    }
+}
+
 // ---- Discrete
 
 /// How many of `trials` succeed when each does with probability `p`.

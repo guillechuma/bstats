@@ -10,6 +10,7 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .TooFew { .. } => "use a method for fewer values, or collect more"
         .NoSpread => "check that this is the right column"
         .OutOfRange { name, .. } => if name == "level" { "--level 0.95" } else { "" }
+        .Unreachable { .. } => "a larger effect, or a lower --power"
         .NotFinite { .. } | .UnequalLengths { .. } => ""
     }
     let place = if e is .OutOfRange { name, .. } && name == "level" { "--level" } else { at }
@@ -242,6 +243,55 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
         if m.count() < 50 && skew.abs() > 1.0 { r.note("skewed", "there are few changes and they have a long tail, so their mean may not describe them well", "--method signed-rank, and see if the conclusion holds") }
     }
     r
+}
+
+priv fn repeated(t: Table, a: RepeatedArgs) -> Report fails { Problem } {
+    let k = a.column.len()
+    if k < 3 { fail Problem { code: "too_few_columns", at: "--column", message: "this needs at least 3 times, and there are $k", suggest: "repeat --column for each one. For 2 use `bstats paired`" } }
+    let all: Vec<Vec<Option<f64>>> = []
+    for i in 0..k {
+        if a.column.view_of()[0..i].any({ c => c == a.column[i] }) { fail Problem { code: "same_column", at: "--column", message: "`${a.column[i]}` is there twice" } }
+        all.push(t.numbers(t.find(a.column[i], "--column")?, "--column")?)
+    }
+    // Only subjects with every time can be compared with themselves.
+    let whole: Vec<u64> = [row for row in 0..t.rows if all.all({ c => c[row] is .Some(_) })]
+    let times: Vec<Vec<f64>> = [[c[row] ?? 0.0 for row in whole] for c in all]
+    let ranked = a.method is .Friedman
+    let r = Report.new()
+    r.rows = .Some(Rows { read: t.rows, used: whole.len() })
+    let found = try {
+        for i in 0..k { r.numbers.push(summary(a.column[i], Group { name: "", values: times[i].clone(), missing: 0 })?) }
+        if ranked { bstats.friedman_test(times)? } else { bstats.repeated_anova(times)? }
+    } catch { e => fail explained(e, "--column") }
+    r.overall = .Some(OverallAnswer { says: overall_sentence("Any change over the $k times", found), found: move found })
+    if ranked && whole.len() < 10 { r.note("few_subjects", "the p-value for all times at once is rough, because there are fewer than 10 subjects", "") }
+    if k > MOST_GROUPS { r.note("too_many_pairs", "with $k times there are ${k * (k - 1) / 2} pairs, so they were not compared one by one", "choose up to $MOST_GROUPS times") }
+    let tailed: Vec<str> = []
+    for i in 0..k { for j in i + 1..k {
+        if k > MOST_GROUPS { break }
+        let (before, after) = (times[i].view_of(), times[j].view_of())
+        let o = bstats.TestOptions { level: a.level }
+        let pair = "${a.column[j]} minus ${a.column[i]}"
+        let f = try { if ranked { bstats.signed_rank_test(before, after, o)? } else { bstats.paired_test(before, after, o)? } } catch { e => {
+            if !(e is .NoSpread) { fail explained(e, "--column") }
+            r.note("no_pair", "$pair has no answer, because every change is the same", "")
+            continue
+        } }
+        if f.n < whole.len() { r.note("no_change", "$pair: ${counted(whole.len() - f.n, "row")} without any change say nothing about its direction and were not ranked", "") }
+        if !ranked && whole.len() < 50 && skewed([after[s] - before[s] for s in 0..before.len()]) { tailed.push(move pair) }
+        r.answers.push(Answer { says: "", a: a.column[j].clone(), b: a.column[i].clone(), finding: move f, p_adjusted: .None })
+    } }
+    finish_pairs(mut r, if ranked { "Median change" } else { "Mean change" }, a.adjust)?
+    note_missing(mut r, t.rows - whole.len(), "had no number for one of the times, and only rows with all of them were used")
+    if tailed.len() > 0 { r.note("skewed", "there are few changes and some have a long tail (${listed(tailed)}), so their mean may not describe them well", "--method friedman, and see if the conclusion holds") }
+    r
+}
+
+/// Whether there is a tail long enough to pull the mean away.
+priv fn skewed(changes: Vec<f64>) -> bool {
+    let m = bstats.Moments.new()
+    for c in changes { m.push(c) }
+    ((try m.skewness()).ok() ?? 0.0).abs() > 1.0
 }
 
 priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {

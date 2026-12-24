@@ -16,7 +16,8 @@ from scipy import stats
 from statsmodels.api import OLS, add_constant
 from statsmodels.stats.contingency_tables import Table
 from statsmodels.stats.multitest import multipletests
-from statsmodels.stats.proportion import confint_proportions_2indep, proportion_confint, proportions_ztest
+from statsmodels.stats.power import FTestAnovaPower, TTestIndPower, TTestPower
+from statsmodels.stats.proportion import confint_proportions_2indep, power_proportions_2indep, proportion_confint, proportions_ztest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 r = random.Random(4)
@@ -223,6 +224,82 @@ def marked(m, o, n, k):
     return {"of": [m, o, n, k], "want": [float(Fraction(v, total)) for v in (ways(k), sum(map(ways, range(k + 1))), sum(map(ways, range(k + 1, n + 1))))]}
 
 
+def repeated(name, *times):
+    """Everything up to p in whole-number fractions. The correction is by its definition, from the covariances."""
+    k, n = len(times), len(times[0])
+    x = [[Fraction(v) for v in t] for t in times]
+    rows, columns = [sum(t[i] for t in x) / k for i in range(n)], [sum(t) / n for t in x]
+    middle = sum(columns) / k
+    between = n * sum((c - middle) ** 2 for c in columns)
+    left = sum((x[j][i] - rows[i] - columns[j] + middle) ** 2 for j in range(k) for i in range(n))
+    cov = [[sum((a - ma) * (b - mb) for a, b in zip(s, t)) / (n - 1) for t, mb in zip(x, columns)] for s, ma in zip(x, columns)]
+    side, whole = [sum(row) / k for row in cov], sum(map(sum, cov)) / k**2
+    center = [[cov[a][b] - side[a] - side[b] + whole for b in range(k)] for a in range(k)]
+    even = sum(center[j][j] for j in range(k)) ** 2 / ((k - 1) * sum(v * v for row in center for v in row))
+    f, df, df2 = float(between / left * (n - 1)), float((k - 1) * even), float((k - 1) * (n - 1) * even)
+    h = stats.friedmanchisquare(*times)
+    return {"name": name, "times": times, "anova": [f, stats.f.sf(f, df, df2), df, df2, float(between / (between + left))], "ranks": [h.statistic, h.pvalue, k - 1, h.statistic / (n * (k - 1))]}
+
+
+def shifted_t_above(df, shift, limit):
+    """By its definition: over every spread a sample can have."""
+    density = lambda s: 2 * mpmath.exp(df / 2 * mpmath.log(df / 2) - mpmath.loggamma(df / 2) + (df - 1) * mpmath.log(s) - df * s * s / 2)
+    wide = 12 / mpmath.sqrt(2 * df)
+    marks = [mpmath.mpf(0)] + [v for v in (1 - wide, 1 - wide / 3, mpmath.mpf(1), 1 + wide / 3, 1 + wide, 1 + 3 * wide) if v > 0]
+    return mpmath.quad(lambda s: density(s) * mpmath.ncdf(shift - limit * s) if s else 0, marks)
+
+
+def limit_t(df, out):
+    start = stats.t.isf(float(out), float(df))
+    return mpmath.findroot(lambda t: mpmath.betainc(df / 2, 0.5, 0, df / (df + t * t), regularized=True) / 2 - out, start)
+
+
+def power(kind, *of, tail="two_sided", level=0.95):
+    mpmath.mp.dps = 30
+    left, right = (mpmath.mpf(v) for v in ends(tail, level))
+    side = {"two_sided": "two-sided", "less": "smaller", "greater": "larger"}[tail]
+    if kind in ("mean", "means"):
+        effect, n = mpmath.mpf(of[0]), of[1:]
+        df = mpmath.mpf(sum(n) - len(n))
+        shift = effect / mpmath.sqrt(sum(mpmath.mpf(1) / v for v in n))
+        value = sum(shifted_t_above(df, s, limit_t(df, out)) for s, out in ((shift, left), (-shift, right)) if out)
+        near = TTestPower().power(of[0], n[0], 1 - level, alternative=side) if kind == "mean" else TTestIndPower().power(of[0], n[0], 1 - level, n[1] / n[0], alternative=side)
+    elif kind == "groups":
+        sd, n, means = of[0], of[1], [mpmath.mpf(v) for v in of[2:]]
+        k = len(means)
+        a, b, out = mpmath.mpf(k - 1), mpmath.mpf(k * (n - 1)), 1 - mpmath.mpf(level)
+        effect = sum((v - sum(means) / k) ** 2 for v in means) / mpmath.mpf(sd) ** 2
+        above = lambda x, more: mpmath.betainc(b / 2, a / 2 + more, 0, b / (b + a * x), regularized=True)
+        limit = mpmath.findroot(lambda x: above(x, 0) - out, stats.f.isf(1 - level, k - 1, k * (n - 1)))
+        half = effect * n / 2
+        value = mpmath.nsum(lambda j: mpmath.exp(-half) * half**j / mpmath.factorial(j) * above(limit, j), [0, 200], method="d")
+        near = FTestAnovaPower().power(float(mpmath.sqrt(effect / k)), n * k, 1 - level, k)
+    else:
+        z = lambda out: mpmath.sqrt(2) * mpmath.erfinv(1 - 2 * out)
+        if kind == "proportions":
+            (a, b), (na, nb) = map(mpmath.mpf, of[:2]), of[2:]
+            whole = (a * na + b * nb) / (na + nb)
+            assumed, real = mpmath.sqrt(whole * (1 - whole) * (mpmath.mpf(1) / na + mpmath.mpf(1) / nb)), mpmath.sqrt(a * (1 - a) / na + b * (1 - b) / nb)
+            shift = a - b
+            near = power_proportions_2indep(of[0] - of[1], of[1], na, nb / na, 1 - level, alternative=side, return_results=False)
+        else:
+            assumed, real, shift, near = 1, 1, mpmath.atanh(of[0]) * mpmath.sqrt(of[1] - 3), None
+        value = sum(mpmath.ncdf((s - z(out) * assumed) / real) for s, out in ((shift, left), (-shift, right)) if out)
+    assert near is None or abs(near - value) <= 1e-6 * value, f"disagrees with statsmodels: {kind} {of} {near} {value}"
+    return {"kind": kind, "of": [float(v) for v in of], "tail": tail, "level": level, "power": float(value)}
+
+
+def drift(n, *means):
+    """Subjects with their own level, and noise that carries over from one time to the next."""
+    out = [[] for _ in means]
+    for _ in range(n):
+        own, noise = r.gauss(0, 3), 0
+        for t, mean in zip(out, means):
+            noise = 0.7 * noise + r.gauss(0, 1)
+            t.append(mean + own + noise)
+    return out
+
+
 ps = [0.01, 0.04, 0.03, 0.005, 0.6, 0.03, 0.0002]
 x30 = draw(30, 50, 8)
 data = {
@@ -256,6 +333,20 @@ data = {
     "tables": [table("2 by 2", [[12, 5], [9, 20]]), table("3 by 4", [[30, 12, 8, 5], [10, 25, 9, 6], [7, 11, 30, 14]]), table("no relation", [[10, 20], [20, 40]]), table("strong", [[400, 10], [15, 380]])],
     "fisher": [fisher(8, 2, 1, 5), fisher(3, 1, 1, 3), fisher(0, 10, 6, 9), fisher(40, 60, 25, 80, "greater", 0.9), fisher(12, 30, 20, 15, "less"), fisher(300, 200, 260, 270)],
     "marked": [marked(10, 6, 9, 8), marked(50, 500, 60, 20), marked(1000, 3000, 400, 100), marked(3, 3, 5, 2)],
+    "repeated": [
+        repeated("four times", *drift(14, 5, 5.5, 6, 7)),
+        repeated("no change", *drift(9, 5, 5, 5)),
+        repeated("more times than subjects", *drift(4, 1, 2, 3, 3, 4, 5)),
+        repeated("ties", *[[float(round(v)) for v in t] for t in drift(20, 3, 3, 4)]),
+        repeated("large and far", *[[1e6 + v for v in t] for t in drift(30, 0, 1, 4)]),
+    ],
+    "powers": [
+        power("means", 0.5, 64, 64), power("means", 0.5, 20, 50, tail="greater"), power("means", 0.3, 15, 15, tail="less"), power("means", -1.2, 4, 7, level=0.99), power("means", 0.05, 4000, 4000),
+        power("mean", 0.4, 30), power("mean", 2.5, 3), power("mean", 0.2, 200, tail="greater", level=0.9),
+        power("groups", 4, 12, 10, 12, 15), power("groups", 1, 5, 0, 0, 0, 1), power("groups", 10, 60, 1, 3, 5, 7, 9),
+        power("proportions", 0.2, 0.3, 200, 200), power("proportions", 0.6, 0.5, 80, 120, tail="greater"), power("proportions", 0.01, 0.03, 1000, 1000, level=0.99),
+        power("correlation", 0.3, 85), power("correlation", -0.5, 20, tail="less"), power("correlation", 0.1, 50, level=0.9),
+    ],
     "ps": ps,
     "adjusted": [[float(v) for v in multipletests(ps, method=k)[1]] for k in ("bonferroni", "holm", "fdr_bh")],
 }

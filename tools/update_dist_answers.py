@@ -8,6 +8,7 @@
 
 The tests compare with the committed file, so running them needs neither Python nor this script.
 """
+import multiprocessing
 import pathlib
 import mpmath as m
 
@@ -74,6 +75,40 @@ def fisher(a, b, x):
     return pdf * slope, lower, upper
 
 
+def noncentral_t(v, shift, t):
+    """The usual series of beta probabilities. For t below 0 it is turned around, so that it adds up the right side."""
+    if t < 0:
+        pdf, lower, upper = noncentral_t(v, -shift, -t)
+        return pdf, upper, lower
+    with m.workdps(150):
+        half, y = shift * shift / 2, v / (v + t * t)
+        above, slope, j = m.mpf(0), m.mpf(0), 0
+        while True:
+            for a, w in ((j + m.mpf(1) / 2, half**j / m.factorial(j)), (m.mpf(j + 1), shift / m.sqrt(2) * half**j / m.gamma(j + m.mpf(3) / 2))):
+                w = w * m.exp(-half) / 2
+                density, lower, _ = beta_all(v / 2, a, y)
+                above += w * lower
+                # How fast v / (v + t^2) falls as t rises.
+                slope += w * density * 2 * t * v / (v + t * t) ** 2
+            j += 1
+            if j > half and abs(w) < m.mpf(10) ** -140:
+                break
+        return slope, 1 - above, above
+
+
+def noncentral_f(a, b, shift, x):
+    with m.workdps(150):
+        half, y = shift / 2, a * x / (a * x + b)
+        out, j = [m.mpf(0)] * 3, 0
+        while True:
+            w = m.exp(-half) * half**j / m.factorial(j)
+            pdf, lower, upper = beta_all(a / 2 + j, b / 2, y)
+            out = [o + w * v for o, v in zip(out, (pdf * a * b / (a * x + b) ** 2, lower, upper))]
+            j += 1
+            if j > half and w < m.mpf(10) ** -140:
+                return tuple(out)
+
+
 def binomial(n, p, k):
     term = lambda j: m.binomial(n, j) * p**j * (1 - p) ** (n - j)
     return term(k), m.fsum(term(j) for j in range(0, k + 1)), m.fsum(term(j) for j in range(k + 1, n + 1))
@@ -83,6 +118,12 @@ def poisson(mean, k):
     return m.exp(-mean + k * m.log(mean) - m.loggamma(k + 1)), *reversed(gamma(m.mpf(k + 1), mean))
 
 
+def spread_out(f, points):
+    """The slow ones, over a few processes. They start as copies of this one, so they have the same precision."""
+    with multiprocessing.get_context("fork").Pool(min(8, multiprocessing.cpu_count())) as pool:
+        return list(zip(points, pool.starmap(f, [[m.mpf(v) for v in p] for p in points], chunksize=1)))
+
+
 F = m.mpf
 tables = {
     "NORMAL": [((x,), normal(F(x))) for x in (-37.0, -20.0, -8.0, -2.5, -0.1, 0.0, 0.5, 1.96, 6.0, 15.0, 38.0)],
@@ -90,6 +131,8 @@ tables = {
     "CHI": [((v, x), chi(F(v), F(x))) for v in (0.3, 1.0, 2.0, 5.0, 33.3, 400.0, 20000.0) for x in (0.001, 0.4, 3.0, 9.5, 40.0, 390.0, 700.0, 20100.0)],
     "BETA": [((a, b, x), beta_all(F(a), F(b), F(x))) for a, b in ((0.2, 0.3), (0.5, 0.5), (1.0, 3.0), (2.5, 0.5), (12.0, 7.0), (50.0, 0.5), (500.0, 300.0), (3000.0, 9000.0)) for x in (0.015625, 0.25, 0.625, 0.984375)],
     "FISHER": [((a, b, x), fisher(F(a), F(b), F(x))) for a, b in ((1.0, 1.0), (1.0, 30.0), (3.0, 12.5), (10.0, 4.0), (60.0, 200.0)) for x in (0.01, 0.8, 1.7, 6.0, 90.0)],
+    "SHIFTED_T": spread_out(noncentral_t, [(v, s, t) for v, s in ((1.0, 0.5), (3.0, -2.0), (9.0, 2.5), (62.0, 2.8), (62.0, 9.0), (4000.0, 3.0)) for t in (-6.0, -1.5, 0.3, 2.0, 4.5, 12.0)]),
+    "SHIFTED_F": spread_out(noncentral_f, [(a, b, s, x) for a, b, s in ((1.0, 20.0, 3.0), (2.0, 57.0, 10.0), (4.0, 12.5, 0.2), (3.0, 400.0, 90.0)) for x in (0.05, 0.9, 3.2, 11.0, 45.0)]),
     "BINOMIAL": [((n, p, k), binomial(n, F(p), k)) for n, p, k in ((1, 0.5, 0), (10, 0.5, 5), (10, 0.03, 4), (10, 0.03, 10), (60, 0.875, 40), (344, 0.4, 0), (344, 0.4, 120), (2000, 0.001, 9), (2000, 0.5, 1200))],
     "POISSON": [((mean, k), poisson(F(mean), k)) for mean, k in ((0.1, 0), (0.1, 6), (4.0, 4), (30.0, 60), (1000.0, 900), (1000.0, 1100))],
     # The log of the gamma function, of the beta function, and nothing.

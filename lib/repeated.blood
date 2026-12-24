@@ -1,0 +1,59 @@
+/// Tests of whether anything changes when the same subjects are measured several times.
+namespace bstats
+
+/// Every time has a value for every subject.
+priv fn check_times(times: [Vec<f64>]) fails { Error } {
+    if times.len() < 2 { fail .TooFew { need: 2, got: times.len() } }
+    check(times[0], 2)?
+    for t in times { check_pairs(times[0], t, 2)? }
+}
+
+/// Whether the mean differs between any of the times, where the same position is the same subject (analysis of
+/// variance for repeated measurements). Some times can go together more than others: the degrees of freedom
+/// are always lowered for that, by Greenhouse and Geisser's method. For two times it gives the p-value of
+/// [[paired_test]].
+pub fn repeated_anova(times: [Vec<f64>]) -> Overall fails { Error } {
+    check_times(times)?
+    let (k, n) = (times.len(), times[0].len())
+    // Changes since the first time, which keep their digits when all values are large.
+    let changes: Vec<Vec<f64>> = [[t[i] - times[0][i] for i in 0..n] for t in times]
+    let subjects: Vec<f64> = [sum([changes[j][i] for j in 0..k]) / k.to_f64() for i in 0..n]
+    let middle = sum(subjects) / n.to_f64()
+    let means: Vec<f64> = [sum(c) / n.to_f64() for c in changes]
+    let between = n.to_f64() * sum([(m - middle) * (m - middle) for m in means])
+    // What is left of each value without its subject and its time.
+    let rest: Vec<Vec<f64>> = [[changes[j][i] - means[j] - (subjects[i] - middle) for i in 0..n] for j in 0..k]
+    let (within, squares) = (Sum.new(), Sum.new())
+    for a in 0..k { for b in 0..=a {
+        let both = sum([rest[a][i] * rest[b][i] for i in 0..n])
+        if a == b { within.push(both) }
+        squares.push(if a == b { both * both } else { 2.0 * both * both })
+    } }
+    let left = within.total()
+    if !(left > 0.0) { fail .NoSpread }
+    let (steps, others) = ((k - 1).to_f64(), (n - 1).to_f64())
+    // 1 when all changes vary alike, and at worst as if there were only two times.
+    let evenness = (left / squares.total() * left / steps).max(1.0 / steps).min(1.0)
+    let f = between / left * others
+    let (df, df2) = (steps * evenness, steps * others * evenness)
+    Overall { method: .RepeatedAnova, p: dist.FisherF { df1: df, df2 }.sf(f), statistic: f, df, df2: .Some(df2), effect: .PartialEtaSquared(between / (between + left)), n }
+}
+
+/// Whether values tend to be higher at some times than at others, by their ranks inside each subject
+/// (Friedman). The p-value is rough for fewer than about 10 subjects.
+pub fn friedman_test(times: [Vec<f64>]) -> Overall fails { Error } {
+    check_times(times)?
+    let (k, n) = (times.len().to_f64(), times[0].len().to_f64())
+    let totals: Vec<Sum> = [Sum.new() for _ in times]
+    let ties = Sum.new()
+    for i in 0..times[0].len() {
+        let r = Ranks.from_slice([t[i] for t in times])?
+        for j in 0..times.len() { totals[j].push(r.values[j]) }
+        ties.push(r.ties)
+    }
+    let tied = 1.0 - ties.total() / (n * k * (k * k - 1.0))
+    if !(tied > 0.0) { fail .NoSpread }
+    let off: Vec<f64> = [t.total() - n * (k + 1.0) / 2.0 for t in totals]
+    let q = 12.0 / (n * k * (k + 1.0)) * sum([d * d for d in off]) / tied
+    Overall { method: .Friedman, p: dist.ChiSquared { df: k - 1.0 }.sf(q), statistic: q, df: k - 1.0, df2: .None, effect: .KendallsW((q / (n * (k - 1.0))).min(1.0)), n: times[0].len() }
+}
