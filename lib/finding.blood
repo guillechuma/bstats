@@ -34,8 +34,10 @@ pub enum Effect {
     HedgesG(f64)
     /// The chance that a random value of the first group is above one of the second. 0.5 is no difference.
     Superiority(f64)
-    /// The share of the variation in y that x accounts for.
+    /// The share of the variation in y that x, or all predictors together, account for.
     RSquared(f64)
+    /// The share of the variation left by the other predictors that this one accounts for.
+    PartialRSquared(f64)
     /// The share of the variation that the groups account for, without the part that chance adds.
     OmegaSquared(f64)
     /// The share of the variation in ranks that the groups account for.

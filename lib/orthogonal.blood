@@ -1,0 +1,72 @@
+/// Columns as directions at right angles, which is how least squares keeps its digits.
+namespace bstats
+
+/// Columns split into `across`, directions at right angles with length 1, and `down`, how much of each
+/// direction every column has. Column j only needs the first j + 1 directions (a QR decomposition).
+@derive(Eq, Show)
+pub struct Orthogonal { priv across: Vec<Vec<f64>>, priv down: Vec<Vec<f64>> }
+
+priv fn dot(a: [f64], b: [f64]) -> f64 {
+    let s = Sum.new()
+    for i in 0..a.len() { s.push_product(a[i], b[i]) }
+    s.total()
+}
+
+priv fn squares(a: [f64]) -> f64 { dot(a, a) }
+
+/// Fails when a column has less than a share `noise` that the ones before it don't have.
+pub fn Orthogonal.from_columns(columns: [Vec<f64>], noise: f64) -> Orthogonal fails { Error } {
+    let o = Orthogonal { across: [], down: [] }
+    for j in 0..columns.len() {
+        let left = columns[j].clone()
+        let parts = Vec.filled<f64>(j + 1, 0.0)
+        // Rounding leaves a little of the other directions, and a second time takes that out.
+        for _ in 0..2 { for i in 0..j {
+            let part = dot(o.across[i], left)
+            parts[i] += part
+            for k in 0..left.len() { left[k] -= part * o.across[i][k] }
+        } }
+        let length = squares(left).sqrt()
+        if !(length > noise * squares(columns[j]).sqrt()) { fail .Redundant { at: j } }
+        parts[j] = length
+        for x in mut left { x /= length }
+        o.across.push(move left)
+        o.down.push(move parts)
+    }
+    o
+}
+
+/// How long column `j` is.
+pub fn Orthogonal.length_of(o: Orthogonal, j: u64) -> f64 { squares(o.down[j]).sqrt() }
+
+/// How much of every direction column `j` has.
+pub fn Orthogonal.down_of(o: Orthogonal, j: u64) -> Vec<f64> { [if i <= j { o.down[j][i] } else { 0.0 } for i in 0..o.down.len()] }
+
+/// How many times each column is needed for `want`, given as how much of each direction it has.
+pub fn Orthogonal.solve(o: Orthogonal, want: [f64]) -> Vec<f64> {
+    let out = want.to_vec()
+    for back in 0..want.len() {
+        let i = want.len() - 1 - back
+        let s = Sum.new()
+        s.push(want[i])
+        for j in i + 1..want.len() { s.push_product(-o.down[j][i], out[j]) }
+        out[i] = s.total() / o.down[i][i]
+    }
+    out
+}
+
+/// The direction parts of a vector whose product with every column is `want`.
+pub fn Orthogonal.solve_across(o: Orthogonal, want: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for j in 0..want.len() {
+        let s = Sum.new()
+        s.push(want[j])
+        for i in 0..j { s.push_product(-o.down[j][i], out[i]) }
+        out.push(s.total() / o.down[j][j])
+    }
+    out
+}
+
+/// Row `i` of the inverse of `down`. Its length is the error of coefficient `i` when the residuals have an
+/// sd of 1.
+pub fn Orthogonal.undone(o: Orthogonal, i: u64) -> Vec<f64> { o.solve_across([if j == i { 1.0 } else { 0.0 } for j in 0..o.down.len()]) }

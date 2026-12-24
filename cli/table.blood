@@ -106,3 +106,9 @@ pub fn Table.numbers(t: Table, column: u64, at: str) -> Vec<Option<f64>> fails {
 
 /// `1 row`, `2 rows`.
 priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// Whether any cell of a column is a number. A column without any holds categories.
+pub fn Table.any_number(t: Table, column: u64) -> bool {
+    for row in 0..t.rows { if number_in(t.cell(row, column)) is .Some(_) { return true } }
+    false
+}

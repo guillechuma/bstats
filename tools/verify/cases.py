@@ -1,5 +1,6 @@
 """Every case: real data, NIST's certified data sets, and random data with ties, tiny groups and large values."""
 import json, random, math, re, pathlib
+from fractions import Fraction
 r=random.Random(20261224); C=json.load(open("real.json")); T=["two_sided","less","greater"]; L=[.95,.9,.99,.8]
 def add(id,kind,**k): C.append(dict(id=id,kind=kind,**k))
 def draw(n,shape,at=0,s=1):
@@ -32,9 +33,23 @@ D={"normal":[(0,1),(3,.5)],"t":[(1,),(2.5,),(9,),(300,)],"chi2":[(1,),(4,),(55.5
 for name,ps in D.items():
     for q in ps:
         for p in (1e-10,1e-4,.03,.3,.5,.8,.999): add(f"dist {name} {q} {p}","dist",name=name,q=list(q),a=[p])
+for i in range(100):
+    # Predictors that overlap, a category as columns of 0 and 1, whole numbers, and values far from 0.
+    sh=SH[i%5]; k=r.choice([1,2,3,5]); n=r.choice([k+2,k+3,12,30,90,200]) if i%7 else k+2; n=max(n,k+2); X=[draw(n,sh) for _ in range(k)]
+    if k>2 and sh!="whole": X[1]=[a+r.choice([.02,.5])*r.gauss(0,1) for a in X[0]]
+    some=[0,1] if k>1 else []
+    if n>=30:
+        g=[r.randint(0,2) for _ in range(n)]; X+=[[float(x==1) for x in g],[float(x==2) for x in g]]; some=[len(X)-2,len(X)-1]
+    y=[1+r.gauss(0,1)+sum(x*(-1)**j*.4 for j,x in enumerate(row)) for row in zip(*X)]
+    if len({tuple(x) for x in X})<len(X) or any(len(set(x))<2 for x in X): continue
+    add(f"rand regress {i} {sh}","regress",groups=X,a=y,b=some,tail=T[i%3],level=L[i%4],q=[x[0]+.5 for x in X])
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
-    if n=="Norris":
+    if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):
+        i=max(i for i,l in enumerate(t) if l.startswith("Data:")); rows=[l.split() for l in t[i+1:] if l.strip()]; k={"Filip":10,"Pontius":2}.get(n,5)
+        X=[[float(w[j]) for w in rows] for j in range(1,7)] if n=="Longley" else [[float(Fraction(w[1])**p) for w in rows] for p in range(1,k+1)]
+        add("NIST "+n,"regress",a=[float(w[0]) for w in rows],groups=X,q=[x[0] for x in X],b=[0,1])
+    elif n=="Norris":
         i=max(i for i,l in enumerate(t) if l.startswith("Data:")); y,x=zip(*[map(float,l.split()) for l in t[i+1:] if l.strip()]); add("NIST Norris","pairs",a=list(x),b=list(y),q=[100.0])
     elif n in("AtmWtAg","SiRstv") or n.startswith("SmLs"):
         i=max(i for i,l in enumerate(t) if l.startswith("Data:")); g={}

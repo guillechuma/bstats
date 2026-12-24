@@ -1,0 +1,230 @@
+/// `fit`: how a number changes with one or several others.
+namespace bstats_cli
+
+/// Fewer rows than this for each coefficient, and a model follows chance too easily.
+priv const ROWS_EACH: u64 = 10
+
+/// A column to predict from. A category has its reference group first, and a column of 0 and 1 for each of
+/// the others. `first` is where its columns start.
+struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64 }
+
+priv fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else { 1 } }
+
+priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
+    if a.x.len() == 0 { fail Problem { code: "missing_option", at: "--x", message: "say which column to predict from", suggest: "--x with one of ${listed(t.names)}" } }
+    for i in 0..a.x.len() {
+        if a.x[i] == a.y { fail Problem { code: "same_column", at: "--y", message: "both are `${a.y}`" } }
+        for j in 0..i { if a.x[i] == a.x[j] { fail Problem { code: "repeated_column", at: "--x", message: "`${a.x[i]}` is there twice" } } }
+    }
+    for name in a.category { if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--category", message: "`$name` is not one of the --x columns", suggest: "add --x $name" } } }
+    let places = [t.find(name, "--x")? for name in a.x]
+    if a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    several(t, a, places)?
+}
+
+/// One number: a straight line.
+priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
+    let x = a.x[0].clone()
+    let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
+    let r = b.report(t, x, a.y)?
+    let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
+    let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
+    r.line = .Some(l)
+    r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
+    for text in a.at {
+        let named = if text.starts_with("$x=") { std.text.splitn(text, "=", 2)[1].clone() } else { text.clone() }
+        let at = number_in(named.trim()) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$text` is not a value of `$x`", suggest: "--at 40" }
+        r.predicted.push(try { Predicted { x: .Some(at), at: "", mean: l.mean_at(at, a.level)?, next: l.next_at(at, a.level)? } } catch { e => fail explained(e, "--at") })
+        note_outside(mut r, x, at)
+    }
+    r
+}
+
+priv fn note_outside(mut r: Report, name: str, x: f64) {
+    for g in r.numbers {
+        if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${short(x)} is outside the data, which has $name from ${short(g.min)} to ${short(g.max)}. The line may not go on like this", ""); return }
+    }
+}
+
+/// Categories, or several predictors at once.
+priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
+    let y = t.numbers(t.find(a.y, "--y")?, "--y")?
+    let numbers: Vec<Vec<Option<f64>>> = []
+    let predictors: Vec<Predictor> = []
+    for i in 0..places.len() {
+        let category = a.category.contains(a.x[i]) || !t.any_number(places[i])
+        if category { numbers.push([]) } else {
+            numbers.push(try { t.numbers(places[i], "--x")? } catch { e => fail Problem { suggest: "${e.suggest}, or --category ${a.x[i]} if they are names of groups", ..e } })
+        }
+        predictors.push(Predictor { name: a.x[i].clone(), place: places[i], category, groups: [], first: 0 })
+    }
+    let used: Vec<u64> = []
+    for row in 0..t.rows {
+        let whole = y[row] is .Some(_)
+        for i in 0..places.len() { if is_missing(t.cell(row, places[i])) { whole = false } }
+        if whole { used.push(row) }
+    }
+    if used.len() == 0 { fail Problem { code: "no_rows", at: "--x", message: "no row has a value for all of these columns", suggest: "leave out the one with most missing. `bstats describe FILE` counts them" } }
+    let r = Report.new()
+    r.rows = .Some(Rows { read: t.rows, used: used.len() })
+    note_missing(mut r, t.rows - used.len(), "had no value for ${listed_or(a)}")
+
+    let columns: Vec<Vec<f64>> = []
+    for i in 0..predictors.len() {
+        predictors[i].first = columns.len()
+        if predictors[i].category { add_category(mut r, t, a, mut predictors[i], used, mut columns)? } else {
+            let values = [numbers[i][row] ?? 0.0 for row in used]
+            let s = try { summary(a.x[i], Group { name: "", missing: 0, values: values.clone() })? } catch { e => fail explained(e, "--x") }
+            if s.min == s.max { fail Problem { code: "no_spread", at: "--x", message: "`${a.x[i]}` is ${short(s.min)} in every row that is used, so there is no telling what it adds", suggest: "leave it out" } }
+            r.numbers.push(move s)
+            note_codes(mut r, a.x[i], values)
+            columns.push(move values)
+        }
+    }
+    for w in a.reference { let (name, _) = reference_of(w)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x $name, and --category $name if it has numbers" } } }
+    let ys = [y[row] ?? 0.0 for row in used]
+    r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
+
+    let m = try { bstats.Regression.fit(columns, ys)? } catch {
+        bstats.Error.Redundant { at } => {
+            let p = owner(predictors, at)
+            fail Problem { code: "redundant", at: "--x", message: "`${p.name}` can be worked out from the columns before it, so there is no telling what it adds", suggest: "leave out --x ${p.name}, or one of the others" }
+        }
+        bstats.Error.TooFew { need, got } => fail Problem { code: "too_few", at: "--x", message: "with ${counted(columns.len(), "coefficient")} this needs at least $need rows, and there are $got", suggest: "use fewer --x columns" }
+        e => fail explained(e, "--x")
+    }
+    if m.residual_sd <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    answer(mut r, a, predictors, m)?
+    predict(mut r, a, predictors, m)?
+    r
+}
+
+/// A few whole numbers are often names of groups.
+priv fn note_codes(mut r: Report, name: str, values: [f64]) {
+    let seen: Vec<f64> = []
+    for x in values {
+        if x != x.floor() { return }
+        if !seen.contains(x) { seen.push(x) }
+        if seen.len() > 5 { return }
+    }
+    if seen.len() > 2 { r.note("maybe_category", "`$name` only has ${seen.len()} different values. It is taken as a number, so every step of 1 counts the same", "--category $name if they are names of groups") }
+}
+
+priv fn listed_or(a: FitArgs) -> str {
+    let names = a.x.clone()
+    names.push(a.y.clone())
+    if names.len() == 2 { "`${names[0]}` or for `${names[1]}`" } else { "one or more of ${listed(names)}" }
+}
+
+priv fn rounded(x: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out, x, 1); out }
+
+priv fn owner(predictors: [Predictor], column: u64) -> Predictor {
+    let at: u64 = 0
+    for i in 0..predictors.len() { if predictors[i].first <= column { at = i } }
+    predictors[at].clone()
+}
+
+/// `species=Adelie` in two.
+priv fn reference_of(text: str) -> (str, str) fails { Problem } {
+    let parts = std.text.splitn(text, "=", 2)
+    if parts.len() < 2 { fail Problem { code: "unreadable_option", at: "--reference", message: "`$text` has no `=`", suggest: "--reference column=group" } }
+    (parts[0].trim(), parts[1].trim())
+}
+
+/// Finds the groups of a category, puts the reference first, and adds a column for each of the others.
+priv fn add_category(mut r: Report, t: Table, a: FitArgs, mut p: Predictor, used: [u64], mut columns: Vec<Vec<f64>>) fails { Problem } {
+    let places: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    let group = [place_of(mut names, mut places, t.cell(row, p.place)) for row in used]
+    if names.len() < 2 { fail Problem { code: "too_few_groups", at: "--x", message: "`${p.name}` is `${names[0]}` in every row that is used, so there is nothing to compare", suggest: "leave it out" } }
+    if names.len() > MOST_GROUPS { fail Problem { code: "too_many_categories", at: "--x", message: "`${p.name}` has ${names.len()} groups, and at most $MOST_GROUPS are compared", suggest: "leave it out, or join groups" } }
+    let first: u64 = 0
+    for w in a.reference {
+        let (column, wanted) = reference_of(w)?
+        if column != p.name { continue }
+        first = names.find_index({ n => n == wanted }) ?? fail Problem {
+            code: "unknown_group", at: "--reference", message: "`${p.name}` has no group `$wanted`. It has ${listed(names)}"
+            suggest: { let near = closest(wanted, names); if near != "" { "--reference ${p.name}=$near" } else { "" } }
+        }
+    }
+    let counts = Vec.filled<u64>(names.len(), 0)
+    for g in group { counts[g] += 1 }
+    let small: Vec<str> = [names[i].clone() for i in 0..names.len() if counts[i] < 5]
+    if small.len() > 0 { r.note("small_groups", "${listed(small)} of `${p.name}` ${if small.len() == 1 { "has" } else { "have" }} fewer than 5 rows, so a single one can decide the difference", "") }
+    let common: Vec<Count> = [Count { value: names[i].clone(), rows: counts[i] } for i in 0..names.len()]
+    r.words.push(Words { column: p.name.clone(), n: used.len(), missing: 0, distinct: names.len(), common })
+    p.groups.push(names[first].clone())
+    for i in 0..names.len() {
+        if i == first { continue }
+        p.groups.push(names[i].clone())
+        columns.push([if g == i { 1.0 } else { 0.0 } for g in group])
+    }
+}
+
+priv fn answer(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Regression) fails { Problem } {
+    let o = bstats.TestOptions { level: a.level }
+    let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
+    try {
+        for p in predictors {
+            let at: Vec<u64> = [i for i in p.first..p.first + p.columns()]
+            for k in 0..at.len() {
+                let f = m.coefficient_test(at[k], o)?
+                if !p.category {
+                    r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of ${p.name}$equal", f, .None, true), a: p.name.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
+                    continue
+                }
+                let (this, that) = (p.groups[k + 1].clone(), p.groups[0].clone())
+                r.answers.push(Answer {
+                    says: sentence("Difference in ${a.y} by ${p.name}, $this minus $that$equal", f, .None, true)
+                    finding: bstats.Finding { measure: .MeanDifference, ..f }, a: this, b: that, by: p.name.clone(), p_adjusted: .None
+                })
+            }
+            if at.len() > 1 && predictors.len() > 1 {
+                let found = m.together_test(at)?
+                r.categories.push(CategoryAnswer { says: overall_sentence("Any difference in ${a.y} between the ${p.groups.len()} groups of ${p.name}$equal", found), category: p.name.clone(), found: move found })
+            }
+            let wider = m.widening(at)?
+            if wider > 2.0 { r.note("overlap", "`${p.name}` goes together with other columns, which makes its intervals about ${rounded(wider)} times as wide as they would be otherwise. A high p-value here doesn't mean that it has no part", "") }
+        }
+        if m.coefficients.len() > 1 {
+            let found = m.overall_test()?
+            r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. R² ${short(m.r_squared)}, or ${short(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
+        }
+    } catch { e => fail explained(e, "--x") }
+    r.model = .Some(Model { intercept: m.intercept, residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })
+    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
+    if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
+}
+
+/// The values in `age=40,sex=f`, one for each predictor. A piece without `=` belongs to the one before it, for
+/// groups with a comma in their name.
+priv fn predict(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Regression) fails { Problem } {
+    let example = std.text.join(["${p.name}=${if p.category { p.groups[0].clone() } else { "0" }}" for p in predictors], ",")
+    for text in a.at {
+        let pieces: Vec<str> = []
+        for piece in std.text.split(text, ",") {
+            if pieces.len() > 0 && !piece.contains("=") { let last = pieces.len() - 1; pieces[last] = "${pieces[last]},$piece" } else { pieces.push(piece.clone()) }
+        }
+        let xs = Vec.filled<f64>(m.coefficients.len(), 0.0)
+        let given = Vec.filled<bool>(predictors.len(), false)
+        for piece in pieces {
+            let parts = std.text.splitn(piece, "=", 2)
+            if parts.len() < 2 && predictors.len() == 1 { parts = [predictors[0].name.clone(), parts[0].clone()] }
+            if parts.len() < 2 { fail Problem { code: "unreadable_option", at: "--at", message: "`$piece` doesn't say which column it is for", suggest: "--at \"$example\"" } }
+            let (name, value) = (parts[0].trim(), parts[1].trim())
+            let names: Vec<str> = [p.name.clone() for p in predictors]
+            let i = names.find_index({ n => n == name }) ?? fail Problem { code: "unknown_column", at: "--at", message: "`$name` is not one of the --x columns, which are ${listed(names)}", suggest: "--at \"$example\"" }
+            given[i] = true
+            let p = predictors[i].clone()
+            if !p.category {
+                xs[p.first] = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`", suggest: "--at \"$example\"" }
+                note_outside(mut r, name, xs[p.first])
+                continue
+            }
+            let g = p.groups.find_index({ n => n == value }) ?? fail Problem { code: "unknown_group", at: "--at", message: "`$name` has no group `$value`. It has ${listed(p.groups)}", suggest: "--at \"$example\"" }
+            for k in 0..p.columns() { xs[p.first + k] = if g == k + 1 { 1.0 } else { 0.0 } }
+        }
+        for i in 0..given.len() { if !given[i] { fail Problem { code: "missing_option", at: "--at", message: "there is no value for `${predictors[i].name}`", suggest: "--at \"$example\"" } } }
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: m.mean_at(xs, a.level)?, next: m.next_at(xs, a.level)? } } catch { e => fail explained(e, "--at") })
+    }
+}

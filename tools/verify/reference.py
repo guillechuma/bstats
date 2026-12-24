@@ -66,6 +66,16 @@ def run(c):
             (h,n),(g,m)=c["counts"]; z,p=smp.proportions_ztest([h,g],[n,m],alternative=S[c["tail"]]); put("statsmodels",props__p=p,props__stat=z)
             if t=="two-sided": lo,hi=smp.confint_proportions_2indep(h,n,g,m,method="newcomb",compare="diff",alpha=1-lv); put("statsmodels",props__low=lo,props__high=hi)
         go(d)
+    elif k=="regress":
+        def d():
+            X=np.array(c["groups"]).T; f=sm.OLS(a,sm.add_constant(X)).fit(); p=X.shape[1]
+            put("statsmodels",reg__intercept=f.params[0],reg__r2=f.rsquared,reg__adjusted=f.rsquared_adj,reg__sd=math.sqrt(f.scale),**{f"reg__value{i}":f.params[i+1] for i in range(p)})
+            put("statsmodels",reg__all__stat=f.fvalue,reg__all__p=f.f_pvalue,**{f"reg__x{i}__se":f.bse[i+1] for i in range(p)})
+            if t=="two-sided": put("statsmodels",**{f"reg__x{i}__{n}":v[i+1] for i in range(p) for n,v in (("p",f.pvalues),("low",f.conf_int(1-lv)[:,0]),("high",f.conf_int(1-lv)[:,1]))})
+            u=f.get_prediction([[1,*q]]).summary_frame(alpha=1-lv).iloc[0]; put("statsmodels",reg__at__low=u["mean_ci_lower"],reg__at__high=u["mean_ci_upper"],reg__next__low=u["obs_ci_lower"],reg__next__high=u["obs_ci_upper"])
+            if len(b):
+                R=np.zeros((len(b),p+1)); R[range(len(b)),[int(x)+1 for x in b]]=1; z=f.f_test(R); put("statsmodels",reg__some__stat=z.fvalue,reg__some__p=z.pvalue)
+        go(d)
     elif k=="several":
         g=[np.array(x) for x in c["groups"]]
         def an():

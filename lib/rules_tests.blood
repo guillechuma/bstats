@@ -139,6 +139,69 @@ test "Hedges' g uses the exact correction" {
     assert mean_test(many)?.effect is .Some(.HedgesG(g)) && (g - m.mean() / m.sd()? * (1.0 - 0.75 / 999999.0)).abs() < 1.0e-11
 }
 
+priv fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1.0e-10 * (a.abs() + b.abs()) }
+
+test "a regression says the same as the simpler tests inside it" (seed: u64) {
+    let (a, b, c) = (some_values(seed, 9, 0.0), some_values(seed + 100, 12, 1.0), some_values(seed + 200, 7, 2.0))
+    let (x, y) = (some_values(seed + 300, 12, 0.0), b.view_of())
+    // One predictor is a straight line.
+    let (r, l) = (Regression.fit([x.clone()], y)?, Line.fit(x, y)?)
+    let (f, g) = (r.coefficient_test(0)?, l.slope_test()?)
+    assert close(r.intercept, l.intercept) && close(f.estimate.value, g.estimate.value) && close(f.p, g.p) && close(f.estimate.interval.low, g.estimate.interval.low)
+    assert close(r.next_at([1.5])?.interval.high, l.next_at(1.5)?.interval.high) && close(r.mean_at([1.5])?.interval.low, l.mean_at(1.5)?.interval.low)
+    // A category is the analysis of variance, and with two groups the pooled t-test.
+    let (all, second, third): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [])
+    for (group, xs) in [(0u64, a.clone()), (1, b.clone()), (2, c.clone())] { for v in xs {
+        all.push(v)
+        second.push(if group == 1 { 1.0 } else { 0.0 })
+        third.push(if group == 2 { 1.0 } else { 0.0 })
+    } }
+    let (many, anova) = (Regression.fit([second.clone(), third.clone()], all)?, pooled_anova([a.clone(), b.clone(), c.clone()])?)
+    assert close(many.overall_test()?.p, anova.p) && close(many.together_test([1, 0])?.p, anova.p) && close(many.intercept, mean(a)?)
+    let n = a.len() + b.len()
+    let two = Regression.fit([second.view_of()[0..n].to_vec()], all.view_of()[0..n])?.coefficient_test(0, tail: .Greater)?
+    assert close(two.p, pooled_test(b, a, tail: .Greater)?.p)
+    // The order of predictors only changes the order of coefficients, and one alone together is itself.
+    let turned = Regression.fit([third.clone(), second.clone()], all)?
+    assert close(turned.coefficients[0], many.coefficients[1]) && close(turned.widening([1])?, many.widening([0])?)
+    let (alone, itself) = (many.together_test([1])?, many.coefficient_test(1)?)
+    assert close(alone.p, itself.p) && close(alone.statistic, itself.statistic * itself.statistic)
+}
+
+test "a regression gives NIST's certified answers for Longley's data" {
+    let x: Vec<Vec<f64>> = [
+        [83.0, 88.5, 88.2, 89.5, 96.2, 98.1, 99.0, 100.0, 101.2, 104.6, 108.4, 110.8, 112.6, 114.2, 115.7, 116.9]
+        [234289.0, 259426.0, 258054.0, 284599.0, 328975.0, 346999.0, 365385.0, 363112.0, 397469.0, 419180.0, 442769.0, 444546.0, 482704.0, 502601.0, 518173.0, 554894.0]
+        [2356.0, 2325.0, 3682.0, 3351.0, 2099.0, 1932.0, 1870.0, 3578.0, 2904.0, 2822.0, 2936.0, 4681.0, 3813.0, 3931.0, 4806.0, 4007.0]
+        [1590.0, 1456.0, 1616.0, 1650.0, 3099.0, 3594.0, 3547.0, 3350.0, 3048.0, 2857.0, 2798.0, 2637.0, 2552.0, 2514.0, 2572.0, 2827.0]
+        [107608.0, 108632.0, 109773.0, 110929.0, 112075.0, 113270.0, 115094.0, 116219.0, 117388.0, 118734.0, 120445.0, 121950.0, 123366.0, 125368.0, 127852.0, 130081.0]
+        [1947.0, 1948.0, 1949.0, 1950.0, 1951.0, 1952.0, 1953.0, 1954.0, 1955.0, 1956.0, 1957.0, 1958.0, 1959.0, 1960.0, 1961.0, 1962.0]
+    ]
+    let y: Vec<f64> = [60323.0, 61122.0, 60171.0, 61187.0, 63221.0, 63639.0, 64989.0, 63761.0, 66019.0, 67857.0, 68169.0, 66513.0, 68655.0, 69564.0, 69331.0, 70551.0]
+    let r = Regression.fit(x, y)?
+    assert close(r.intercept, -3482258.63459582) && close(r.residual_sd, 304.854073561965) && close(r.r_squared, 0.995479004577296) && close(r.overall_test()?.statistic, 330.285339234588)
+    let want: Vec<(f64, f64)> = [(15.0618722713733, 84.9149257747669), (-0.0358191792925910, 0.0334910077722432), (-2.02022980381683, 0.488399681651699), (-1.03322686717359, 0.214274163161675), (-0.0511041056535807, 0.226073200069370), (1829.15146461355, 455.478499142212)]
+    for i in 0..6 {
+        let e = r.coefficient_test(i)?.estimate
+        assert close(e.value, want[i].0) && close(e.error ?? 0.0, want[i].1)
+    }
+}
+
+test "a regression without an answer fails with a reason" {
+    let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 7.0], [3.0, 1.0, 4.0, 1.0, 5.0, 9.0])
+    assert (try Regression.fit([], b)) is .Err(.TooFew { .. }) && (try Regression.fit([[1.0, 2.0]], [1.0, 5.0])) is .Err(.TooFew { need: 3, .. })
+    assert (try Regression.fit([a.clone(), [3.0 * x - 7.1 for x in a]], b)) is .Err(.Redundant { at: 1 })
+    assert (try Regression.fit([[1.0e6 + 0.1 * x for x in a], [x / 3.0 for x in a]], b)) is .Err(.Redundant { at: 1 })
+    assert (try Regression.fit([[0.1 for _ in a]], b)) is .Err(.Redundant { at: 0 })
+    // Nearly the same is not the same.
+    assert (try Regression.fit([a.clone(), [a[i] + 1.0e-6 * b[i] for i in 0..6]], [b[5 - i] for i in 0..6])) is .Ok(_)
+    // An exact relation has coefficients, but nothing to judge them by.
+    let exact = Regression.fit([a.clone(), b.clone()], [0.1 + 0.2 * a[i] - 0.3 * b[i] for i in 0..6])?
+    assert (exact.coefficients[1] + 0.3).abs() < 1.0e-14 && exact.residual_sd == 0.0 && (try exact.coefficient_test(0)) is .Err(.NoSpread) && (try exact.overall_test()) is .Err(.NoSpread)
+    let r = Regression.fit([a.clone()], b)?
+    assert (try r.coefficient_test(1)) is .Err(.OutOfRange { .. }) && (try r.together_test([])) is .Err(.TooFew { .. }) && (try r.mean_at([1.0, 2.0])) is .Err(.UnequalLengths { .. })
+}
+
 test "repeated measurements without an answer fail with a reason" {
     let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 4.0], [1.0, 2.0])
     assert code_of_overall(try repeated_anova([a.clone(), b.clone()])) == "unequal_lengths" && code_of_overall(try repeated_anova([a.clone()])) == "too_few"

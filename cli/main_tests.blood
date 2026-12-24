@@ -36,6 +36,7 @@ test "every command answers in JSON and in text" {
             ["mean", "d.csv", "--value", "mass", "--against", "-1"], ["proportion", "d.csv", "--value", "sex", "--is", "f"]
             ["crosstab", "g.csv", "--rows", "g", "--columns", "h"], ["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"]
             ["relate", "d.csv", "--x", "mass", "--y", "later"], ["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"]
+            ["fit", "d.csv", "--x", "mass", "--x", "sex", "--y", "later", "--at", "sex=f,mass=3"], ["fit", "d.csv", "--x", "sex", "--y", "later", "--at", "m"]
             ["adjust", "0.01", "0.04"], ["dist", "normal", "--p", "0.975"]
         ]
         for c in commands {
@@ -56,6 +57,41 @@ test "answers use the words of the glossary" {
         assert bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f"])?.1.contains("Proportion of f, 4 of 8: 50% (95% interval ")
         assert bstats_with(["mean", "d.csv", "--value", "mass", "--against", "3", "--tail", "greater"])?.1.contains("(95% interval: at least ")
         assert bstats_with(["fit", "d.csv", "--x", "mass", "--y", "later"])?.1.contains("sum_of_squares_x")
+    }
+}
+
+test "fit takes several columns and categories" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        // With one category it is the comparison of two groups.
+        let (_, one) = bstats_with(["fit", "d.csv", "--x", "sex", "--y", "mass"])?
+        assert one.contains("Difference in mass by sex, m minus f: 1.425 (95% interval ") && one.contains(r#""a":"m","b":"f","by":"sex","method":"least_squares","measure":"mean_difference""#)
+        assert bstats_with(["fit", "d.csv", "--x", "sex", "--y", "mass", "--reference", "sex=m"])?.1.contains("f minus m: -1.425")
+        let (code, out) = bstats_with(["fit", "d.csv", "--x", "mass", "--x", "sex", "--y", "later", "--at", "sex=f,mass=9"])?
+        assert code == 0 && out.contains(r#""rows":{"read":8,"used":7}"#) && out.contains("Change in later for each 1 of mass, with the others equal: ")
+        for note in ["few_rows", "not_corrected", "small_groups", "outside_data", "rows_left_out"] { assert out.contains(note) }
+        // Numbers can be names of groups, and a group can have a comma in its name.
+        std.sys.Fs.write("c.csv", std.bytes.of_str("site,kind,y,w\n1,\"a, b\",2,1\n2,c,3,2\n3,c,7,3\n1,c,3,4\n2,\"a, b\",4,5\n3,\"a, b\",6,6\n1,c,1,7\n2,c,5,8\n3,c,9,9\n"))?
+        assert bstats_with(["fit", "c.csv", "--x", "site", "--x", "kind", "--y", "y"])?.1.contains("maybe_category")
+        let (_, sites) = bstats_with(["fit", "c.csv", "--x", "site", "--x", "kind", "--y", "y", "--category", "site", "--at", "kind=a, b,site=2"])?
+        assert !sites.contains("maybe_category") && sites.contains("Any difference in y between the 3 groups of site, with the others equal: ") && sites.contains(r#""at":"kind=a, b,site=2""#)
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["--x", "site", "--x", "nope"], "unknown_column"), (["--x", "site", "--x", "site"], "repeated_column"), (["--x", "y"], "same_column"), (["--y", "y"], "missing_option")
+            (["--x", "site", "--x", "w", "--at", "3"], "unreadable_option"), (["--x", "site", "--x", "w", "--at", "w=3"], "no value for `site`"), (["--x", "kind", "--at", "kind=d"], "unknown_group")
+            (["--x", "kind", "--reference", "kind=d"], "unknown_group"), (["--x", "w", "--reference", "w=1"], "not a category"), (["--x", "w", "--category", "site"], "unknown_column"), (["--x", "w", "--at", "many"], "not_a_number")
+        ]
+        for (more, want) in wrong {
+            let args: Vec<str> = ["fit", "c.csv"]
+            for m in more { args.push(m.clone()) }
+            if !args.contains("--y") { args.push("--y"); args.push("y") }
+            if want == "missing_option" { args = ["fit", "c.csv", "--y", "y"] }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+        std.sys.Fs.write("r.csv", std.bytes.of_str("a,b,c,y\n1,2,5,3\n2,4,5,1\n3,6,5,4\n4,8,5,1\n5,10,5,5\n6,12,5,9\n"))?
+        assert bstats_with(["fit", "r.csv", "--x", "a", "--x", "b", "--y", "y"])?.1.contains("`b` can be worked out from the columns before it")
+        assert bstats_with(["fit", "r.csv", "--x", "a", "--x", "c", "--y", "y"])?.1.contains("`c` is 5 in every row")
+        assert bstats_with(["fit", "r.csv", "--x", "a", "--x", "y", "--y", "b"])?.1.contains("give `b` exactly")
     }
 }
 
@@ -222,7 +258,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 16
+        assert ran == 17
     }
 }
 

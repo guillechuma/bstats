@@ -1,0 +1,201 @@
+/// How a number depends on several others at once.
+namespace bstats
+
+/// y from several predictors, by least squares. Each coefficient is the change in y for 1 more of its
+/// predictor, with the other predictors equal.
+///
+///     let r = bstats.Regression.fit([age, dose], score)?
+///     r.coefficient_test(1)?.estimate.interval
+///     r.mean_at([40.0, 2.5])?
+///
+/// A category goes in as a column for each group but one, with 1 for the rows of that group and 0 for the
+/// rest. Its coefficient is the difference with the group left out, and [[Regression.together_test]] tests
+/// the whole category.
+@derive(Eq, Show)
+pub struct Regression {
+    /// One for each predictor, in the order they were given.
+    pub coefficients: Vec<f64>
+    /// y where all predictors are 0.
+    pub intercept: f64
+    /// The typical distance of values from what the predictors give.
+    pub residual_sd: f64
+    /// The share of the variation in y that the predictors account for together.
+    pub r_squared: f64
+    /// The same without the part that any extra predictor adds by chance. It can be below 0.
+    pub adjusted_r_squared: f64
+    pub n: u64
+    /// Degrees of freedom: rows that are left after one for the intercept and one for each predictor.
+    pub df: f64
+    /// The means of the predictors.
+    priv means: Vec<f64>
+    /// The sum of squares the predictors account for.
+    priv explained: f64
+    priv shape: Orthogonal
+}
+
+/// `columns` has a list for each predictor. Needs at least 2 more rows than predictors. Fails with
+/// `.Redundant` when a predictor has a single value, or can be worked out from those before it.
+pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Error } {
+    let many = columns.len()
+    if many == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { check_pairs(c, ys, many + 2)? }
+    let n = ys.len()
+    let y = Moments.from_slice(ys)?
+    let centered: Vec<Vec<f64>> = Vec.with_capacity(many)
+    let means: Vec<f64> = []
+    let noise: f64 = 1.0
+    for j in 0..many {
+        let m = Moments.from_slice(columns[j])?
+        if m.least == m.most { fail .Redundant { at: j } }
+        // Large values with little spread have fewer digits left to tell predictors apart.
+        noise = noise.max(m.least.abs().max(m.most.abs()) * (n.to_f64() / m.m2).sqrt())
+        centered.push(m.distances(columns[j]))
+        means.push(m.mean())
+    }
+    let shape = Orthogonal.from_columns(centered, 8.0 * std.f64.EPSILON * noise)?
+    let (intercept, coefficients, residuals) = settle(shape, columns, means, ys)
+    let unexplained = squares(residuals)
+    // What is left of an exact relation is only rounding.
+    let size = y.least.abs().max(y.most.abs())
+    for j in 0..many { size += coefficients[j].abs() * (means[j].abs() + (shape.length_of(j) / n.to_f64().sqrt())) }
+    if unexplained <= std.f64.pow(8.0 * std.f64.EPSILON * size, 2.0) * n.to_f64() { unexplained = 0.0 }
+    let around = y.distances(ys)
+    let explained = squares([around[i] - residuals[i] for i in 0..n])
+    let whole = explained + unexplained
+    let r_squared = if whole > 0.0 { explained / whole } else { 0.0 }
+    let df = (n - many - 1).to_f64()
+    Regression {
+        intercept, residual_sd: (unexplained / df).sqrt(), r_squared
+        adjusted_r_squared: if whole > 0.0 { 1.0 - unexplained / df / (whole / (n - 1).to_f64()) } else { 0.0 }
+        n, df, means, explained, shape, coefficients
+    }
+}
+
+/// The intercept, the coefficients and the residuals of least squares, from the shape of the centered columns.
+/// The first round is the usual answer. Each next one solves for what rounding left over, measured on the
+/// values themselves (Björck).
+priv fn settle(shape: Orthogonal, columns: [Vec<f64>], means: [f64], ys: [f64]) -> (f64, Vec<f64>, Vec<f64>) {
+    let (many, n) = (columns.len(), ys.len())
+    let intercept: f64 = 0.0
+    let times = Vec.filled<f64>(many, 0.0)
+    let left = Vec.filled<f64>(n, 0.0)
+    for _ in 0..6 {
+        let off: Vec<f64> = Vec.with_capacity(n)
+        for k in 0..n {
+            let s = Sum.new()
+            s.push(ys[k])
+            s.push(-left[k])
+            s.push(-intercept)
+            for j in 0..many { s.push_product(-times[j], columns[j][k]) }
+            off.push(s.total())
+        }
+        // Residuals should add up to 0, and have nothing in common with any column.
+        let extra = sum(left)
+        let turn = shape.solve_across([means[j] * extra - dot(columns[j], left) for j in 0..many])
+        let step = [dot(shape.across[i], off) - turn[i] for i in 0..many]
+        let more = shape.solve(step)
+        let up = (sum(off) + extra) / n.to_f64()
+        for k in 0..n {
+            let s = Sum.new()
+            s.push(left[k])
+            s.push(off[k])
+            s.push(-up)
+            for i in 0..many { s.push_product(-step[i], shape.across[i][k]) }
+            left[k] = s.total()
+        }
+        let done = true
+        let lift = Sum.new()
+        lift.push(up)
+        for j in 0..many {
+            if more[j].abs() > std.f64.EPSILON * times[j].abs() { done = false }
+            times[j] += more[j]
+            lift.push_product(-more[j], means[j])
+        }
+        intercept += lift.total()
+        if done { break }
+    }
+    (intercept, times, left)
+}
+
+priv fn Regression.errors(r: Regression) -> dist.StudentT { dist.StudentT { df: r.df } }
+
+priv fn Regression.check_place(r: Regression, at: u64) fails { Error } {
+    let most = r.coefficients.len() - 1
+    if at > most { fail .OutOfRange { name: "predictor", value: at.to_f64(), low: 0.0, high: most.to_f64() } }
+}
+
+/// Whether y changes with the predictor at this position, when the others stay equal.
+pub fn Regression.coefficient_test(r: Regression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    r.check_place(at)?
+    let value = r.coefficients[at]
+    let error = r.residual_sd * squares(r.shape.undone(at)).sqrt()
+    let found = judge(value, error, r.errors(), o)?
+    let t = value / error
+    found.finding(.LeastSquares, .Slope, o, .Some(r.df), .Some(.PartialRSquared(t * t / (t * t + r.df))), r.n)
+}
+
+/// Whether y depends on any of the predictors at all.
+pub fn Regression.overall_test(r: Regression) -> Overall fails { Error } {
+    if r.residual_sd <= 0.0 { fail .NoSpread }
+    let df = r.coefficients.len().to_f64()
+    let f = r.explained / df / (r.residual_sd * r.residual_sd)
+    Overall { method: .LeastSquares, p: dist.FisherF { df1: df, df2: r.df }.sf(f), statistic: f, df, df2: .Some(r.df), effect: .RSquared(r.r_squared), n: r.n }
+}
+
+/// Whether y depends on any of the predictors at these positions, when the others stay equal. This is how to
+/// test a category with several groups as a whole.
+pub fn Regression.together_test(r: Regression, at: [u64]) -> Overall fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    if r.residual_sd <= 0.0 { fail .NoSpread }
+    let part = r.part(at)?
+    let away = squares(part.solve_across([r.coefficients[i] for i in at]))
+    let df = at.len().to_f64()
+    let f = away / df / (r.residual_sd * r.residual_sd)
+    Overall { method: .LeastSquares, p: dist.FisherF { df1: df, df2: r.df }.sf(f), statistic: f, df, df2: .Some(r.df), effect: .PartialRSquared(df * f / (df * f + r.df)), n: r.n }
+}
+
+/// How the errors of some coefficients go together.
+priv fn Regression.part(r: Regression, at: [u64]) -> Orthogonal fails { Error } {
+    for i in at { r.check_place(i)? }
+    Orthogonal.from_columns([r.shape.undone(i) for i in at], std.f64.EPSILON)?
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones. 1 is
+/// no overlap. For one predictor it is the root of the variance inflation factor, and for several it is the
+/// average width (Fox and Monette).
+pub fn Regression.widening(r: Regression, at: [u64]) -> f64 fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    let part = r.part(at)?
+    let alone = Orthogonal.from_columns([r.shape.down_of(i) for i in at], std.f64.EPSILON)?
+    let wider: f64 = 0.0
+    for i in 0..at.len() { wider += part.down[i][i].ln() + alone.down[i][i].ln() }
+    (wider / at.len().to_f64()).exp().max(1.0)
+}
+
+/// What the predictors give for these values, one for each predictor.
+pub fn Regression.at(r: Regression, xs: [f64]) -> f64 fails { Error } {
+    if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
+    check(xs, 1)?
+    let s = Sum.new()
+    s.push(r.intercept)
+    for j in 0..xs.len() { s.push_product(r.coefficients[j], xs[j]) }
+    s.total()
+}
+
+/// The variance of the average at `xs`, in units of the residual variance.
+priv fn Regression.unsure_at(r: Regression, xs: [f64]) -> f64 {
+    1.0 / r.n.to_f64() + squares(r.shape.solve_across([xs[j] - r.means[j] for j in 0..xs.len()]))
+}
+
+/// The average y where the predictors have these values, with its interval.
+pub fn Regression.mean_at(r: Regression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let value = r.at(xs)?
+    judge(value, r.residual_sd * r.unsure_at(xs).sqrt(), r.errors(), TestOptions { level })?.estimate
+}
+
+/// A single new y where the predictors have these values, with the interval for it. That is wider than the
+/// one for the average.
+pub fn Regression.next_at(r: Regression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let value = r.at(xs)?
+    judge(value, r.residual_sd * (1.0 + r.unsure_at(xs)).sqrt(), r.errors(), TestOptions { level })?.estimate
+}

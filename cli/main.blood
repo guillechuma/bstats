@@ -1,7 +1,7 @@
 /// The `bstats` program: arguments, files and output. The statistics are in `bstats`.
 namespace bstats_cli
 
-priv const VERSION: str = "0.1.0"
+priv const VERSION: str = "0.2.0"
 
 @derive(Copy, Eq, Show, cli.Value)
 pub enum CompareMethod { Welch, Pooled, MannWhitney }
@@ -36,6 +36,7 @@ Examples (from the repository root):
   bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
+  bstats fit examples/penguins.csv --y body_mass_g --x sex --x species --x flipper_length_mm --at sex=female,species=Gentoo,flipper_length_mm=210
   bstats proportion examples/penguins.csv --value sex --is male --by species
   bstats mean examples/penguins.csv --value body_mass_g --against 4000
   bstats power compare --difference 5 --sd 10
@@ -63,7 +64,7 @@ pub enum Bstats {
     Crosstab(CrosstabArgs)
     /// Do two numbers go together? Correlation of two columns.
     Relate(RelateArgs)
-    /// How much does y change with x? A straight line, and what it predicts.
+    /// How much does y change with x, and with several at once? Straight lines, and what they predict.
     Fit(FitArgs)
     /// How many observations does a study need, or what can it find? Give the command it is planned for.
     Power(PowerArgs)
@@ -174,9 +175,11 @@ pub struct RelateArgs {
 @derive(cli.Command)
 pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
-    @cli.Command(value_name: "COLUMN", help: "Column to predict from") pub x: str
-    @cli.Command(value_name: "COLUMN", help: "Column to predict") pub y: str
-    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x. Can be repeated") pub at: Vec<f64>
+    @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict") pub y: str
+    @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
+    @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one. The first in the data unless given") pub reference: Vec<str>
+    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
@@ -231,7 +234,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats proportion FILE --value COLUMN --is TEXT     what proportion has it?
   bstats crosstab FILE --rows COLUMN --columns COLUMN do categories go together?
   bstats relate FILE --x NUMBER --y NUMBER            do numbers go together?
-  bstats fit FILE --x NUMBER --y NUMBER               how much does y change with x?
+  bstats fit FILE --x COLUMN --y NUMBER               how much does y change with x? Repeat --x for several at once
   bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times
   bstats dist NAME                                    probabilities and quantiles

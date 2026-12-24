@@ -16,6 +16,9 @@ pub enum Error {
     UnequalLengths { left: u64, right: u64 }
     /// An option or argument is outside the range that makes sense.
     OutOfRange { name: str, value: f64, low: f64, high: f64 }
+    /// The predictor at this position has a single value, or can be worked out from the ones before it, so
+    /// there is no telling what it adds.
+    Redundant { at: u64 }
     /// No number of observations, or no effect in range, gives a test this power.
     Unreachable { power: f64 }
 }
@@ -28,6 +31,7 @@ pub fn Error.code(e: Error) -> str {
         .NoSpread => "no_spread"
         .UnequalLengths { .. } => "unequal_lengths"
         .OutOfRange { .. } => "out_of_range"
+        .Redundant { .. } => "redundant"
         .Unreachable { .. } => "unreachable"
     }
 }
@@ -40,6 +44,7 @@ pub fn Error.message(e: Error) -> str {
         .NoSpread => "all values, or all in a group, are equal, so there is no spread to compare with"
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
+        .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }
 }

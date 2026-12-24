@@ -33,6 +33,28 @@ for i,c in C.items():
         judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx); se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)
         q=F(c["q"][0]); at=my+s*(q-mx); av=m.mpf(at.numerator)/at.denominator; T=m.findroot(lambda t:m.betainc((n-2)/m.mpf(2),.5,0,(n-2)/(n-2+t*t),regularized=True)-(1-m.mpf(c["level"])),B[i]["at.high"] and abs((B[i]["at.high"]-B[i]["at.value"]))/float(root(rss/(n-2)*(F(1,n)+(q-mx)**2/sx))))
         for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
+    if c["kind"]=="regress":
+        X=[[F(v) for v in x] for x in c["groups"]]; y=[F(v) for v in c["a"]]; n,p=len(y),len(X); g=[F(v) for v in c["q"]]
+        mx=[sum(x)/n for x in X]; my=sum(y)/n; Z=[[v-u for v in x] for x,u in zip(X,mx)]; w=[v-my for v in y]; dot=lambda a,b:sum(s*t for s,t in zip(a,b))
+        A=[[dot(a,b) for b in Z]+[dot(a,w)]+[F(i==j) for j in range(p)] for i,a in enumerate(Z)]
+        for i in range(p):
+            j=next(j for j in range(i,p) if A[j][i]); A[i],A[j]=A[j],A[i]; e=A[i][i]; A[i]=[v/e for v in A[i]]
+            for j in range(p):
+                if j!=i and A[j][i]: e=A[j][i]; A[j]=[u-e*v for u,v in zip(A[j],A[i])]
+        co=[A[i][p] for i in range(p)]; V=[A[i][p+1:] for i in range(p)]; left=[v-dot(co,row) for v,row in zip(w,zip(*Z))]; rss=dot(left,left); yy=dot(w,w); df=n-p-1; s2=rss/df
+        judge(i:=c["id"],"reg.intercept",my-dot(co,mx)); judge(i,"reg.r2",1-rss/yy); judge(i,"reg.adjusted",1-s2/(yy/(n-1))); judge(i,"reg.sd",root(s2) if rss>F(1,10**20)*yy else F(0))
+        for j in range(p): judge(i,f"reg.value{j}",co[j])
+        if rss:
+            judge(i,"reg.all.stat",(yy-rss)/p/s2); at=my+dot(co,[a-b for a,b in zip(g,mx)]); judge(i,"reg.at.value",at)
+            for j in range(p): se=root(s2*V[j][j]); judge(i,f"reg.x{j}.value",co[j]); judge(i,f"reg.x{j}.se",se); q2=co[j]**2/(s2*V[j][j]); judge(i,f"reg.x{j}.effect",q2/(q2+df)); judge(i,f"reg.x{j}.stat",m.mpf(co[j].numerator)/co[j].denominator/se); judge(i,f"reg.wider{j}",root(V[j][j]*dot(Z[j],Z[j])))
+            if "NIST" in i:
+                both=lambda t:m.betainc(m.mpf(df)/2,.5,0,df/(df+t*t),regularized=True); T=m.findroot(lambda t:both(t)-(1-m.mpf(c["level"])),2.2); d=[a-b for a,b in zip(g,mx)]; e=F(1,n)+sum(d[j]*V[j][k]*d[k] for j in range(p) for k in range(p)); av=m.mpf(at.numerator)/at.denominator
+                for nm,u in (("at",e),("next",1+e)): h=T*root(s2*u); judge(i,f"reg.{nm}.low",av-h); judge(i,f"reg.{nm}.high",av+h)
+                for j in range(p):
+                    b=m.mpf(co[j].numerator)/co[j].denominator; se=root(s2*V[j][j]); u=b/se; judge(i,f"reg.x{j}.p",both(u)); judge(i,f"reg.x{j}.low",b-T*se); judge(i,f"reg.x{j}.high",b+T*se)
+                # The two coefficients tested together.
+                (a,b_),(_,d_)=[[V[x][z] for z in (0,1)] for x in (0,1)]; det=a*d_-b_*b_; f=(co[0]**2*d_-2*co[0]*co[1]*b_+co[1]**2*a)/det/2/s2; x=dot(Z[0],Z[0])*dot(Z[1],Z[1])-dot(Z[0],Z[1])**2
+                judge(i,"reg.some.stat",f); judge(i,"reg.some.effect",2*f/(2*f+df)); judge(i,"reg.some.p",m.betainc(m.mpf(df)/2,1,0,m.mpf(df)/(df+2*m.mpf(f.numerator)/f.denominator),regularized=True)); judge(i,"reg.somewider",m.sqrt(root(det*x)))
     if c["kind"]=="two":
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (a,p),(b,q)=mom(x),mom(y); n,k=len(x),len(y); d=a-b; dv=m.mpf(d.numerator)/d.denominator
         judge(i,"welch.value",d); judge(i,"pooled.value",d); judge(i,"pooled.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.stat",dv/root(p/(n-1)/n+q/(k-1)/k)); judge(i,"pooled.stat",dv/root((p+q)/(n+k-2)*(F(1,n)+F(1,k))))

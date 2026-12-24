@@ -18,13 +18,14 @@ IMAGE = "rocker/tidyverse:4.5.0"
 PACKAGES = "effectsize DescTools pwr e1071 afex statpsych".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
-       [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + ["lls/data/LINKS/DATA/Norris"]
+       [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
 LONG = "--value weight --subject Chick --time Time"
 PROGRAM = [
     "compare air.csv --value Ozone --by Month", "compare air.csv --value Ozone --by Month --method mann-whitney", "relate air.csv --x Temp --y Ozone",
     "fit air.csv --x Temp --y Ozone --at 80", f"repeated chick.csv {LONG} --at 0 --at 10 --at 21", f"paired chick.csv {LONG} --before 0 --after 21",
     "crosstab cars.csv --rows cyl --columns gear", "crosstab cars.csv --rows am --columns vs --method fisher", "proportion cars.csv --value am --is 1",
     "mean air.csv --value Wind --against 10", "describe air.csv",
+    "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --reference Month=7 --at Wind=10,Month=9,Temp=80",
 ]
 
 

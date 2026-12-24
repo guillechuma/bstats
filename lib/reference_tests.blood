@@ -27,7 +27,9 @@ struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: V
 @derive(std.Json)
 struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: f64 }
 @derive(std.Json)
-struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct RegressionCase { name: str, columns: Vec<Vec<f64>>, y: Vec<f64>, level: f64, each: Vec<Vec<f64>>, whole: Vec<f64>, some: Vec<f64>, at: Vec<f64> }
+@derive(std.Json)
+struct Answers { regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -110,7 +112,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -171,5 +173,26 @@ test "power matches 30-digit integrals and statsmodels" {
             _ => groups_power(of[2..], of[0], of[1].to_u64(), c.level)?
         }
         assert near("${c.kind} ${of[0]} p", got, c.power)
+    }
+}
+
+test "regressions match statsmodels" {
+    for c in answers()?.regressions {
+        let r = Regression.fit(c.columns, c.y)?
+        let f = r.overall_test()?
+        let whole = [r.intercept, r.residual_sd, r.r_squared, r.adjusted_r_squared, f.statistic, f.p]
+        for i in 0..6 { assert near("${c.name} whole $i", whole[i], c.whole[i]) }
+        for i in 0..c.columns.len() {
+            let one = r.coefficient_test(i, level: c.level)?
+            let e = one.estimate
+            let got = [e.value, e.error ?? 0.0, one.p, e.interval.low, e.interval.high]
+            for k in 0..5 { assert near("${c.name} predictor $i number $k", got[k], c.each[i][k]) }
+        }
+        let some = r.together_test([c.columns.len() - 2, c.columns.len() - 1])?
+        assert near("${c.name} some", some.statistic, c.some[0]) && near("${c.name} some p", some.p, c.some[1])
+        let xs = [x[0] + 0.5 for x in c.columns]
+        let (m, n) = (r.mean_at(xs, c.level)?, r.next_at(xs, c.level)?)
+        let got = [m.value, m.interval.low, m.interval.high, n.interval.low, n.interval.high]
+        for k in 0..5 { assert near("${c.name} at $k", got[k], c.at[k]) }
     }
 }

@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -100,6 +100,33 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
         }
         "prop" => o.finding("prop", try bstats.proportion_test(c.counts[0][0], c.counts[0][1], c.against, t))
         "props" => o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+        "regress" => {
+            let r = bstats.Regression.fit(c.groups, c.a)?
+            o.put("reg.intercept", r.intercept)
+            o.put("reg.r2", r.r_squared)
+            o.put("reg.adjusted", r.adjusted_r_squared)
+            o.put("reg.sd", r.residual_sd)
+            for i in 0..c.groups.len() { o.put("reg.value$i", r.coefficients[i]) }
+            // An exact fit has no errors to test with.
+            if r.residual_sd > 0.0 {
+                o.overall("reg.all", try r.overall_test())
+                for i in 0..c.groups.len() {
+                    o.finding("reg.x$i", try r.coefficient_test(i, t))
+                    o.put("reg.wider$i", r.widening([i])?)
+                }
+                let (m, n) = (r.mean_at(c.q, c.level)?, r.next_at(c.q, c.level)?)
+                o.put("reg.at.value", m.value)
+                o.put("reg.at.low", m.interval.low)
+                o.put("reg.at.high", m.interval.high)
+                o.put("reg.next.low", n.interval.low)
+                o.put("reg.next.high", n.interval.high)
+                if c.b.len() > 0 {
+                    let at: Vec<u64> = [x.to_u64() for x in c.b]
+                    o.overall("reg.some", try r.together_test(at))
+                    o.put("reg.somewider", r.widening(at)?)
+                }
+            }
+        }
         "several" => {
             o.overall("welch", try bstats.welch_anova(c.groups))
             o.overall("pooled", try bstats.pooled_anova(c.groups))

@@ -15,7 +15,7 @@ _Avoid_: Using it for a single value
 
 **Group**:
 The observations that share a value in one column.
-_Avoid_: Class, level, category, arm
+_Avoid_: Class, level, arm
 
 **Pair**:
 Two measurements of the same subject.
@@ -32,6 +32,18 @@ _Avoid_: Participant, sample, case
 **Time**:
 One of several occasions on which the same subjects are measured.
 _Avoid_: Condition, level, group
+
+**Predictor**:
+A column that y is worked out from, together with the others.
+_Avoid_: Independent variable, covariate, feature
+
+**Category**:
+A predictor that says which group a row is in, as opposed to a number.
+_Avoid_: Factor, dummy variable
+
+**Reference group**:
+The group of a category that the other ones are compared with.
+_Avoid_: Baseline, which is also a time
 
 **Missing**:
 A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
@@ -82,6 +94,14 @@ _Avoid_: Change, for groups that are not pairs
 **Median difference**:
 Between groups, the median of every difference between a value of one and a value of the other. It is not the difference between their two medians.
 _Avoid_: Difference in medians
+
+**Coefficient**:
+How much y changes for 1 more of a predictor, with the other predictors equal. For a category, the difference with the reference group.
+_Avoid_: Effect, beta, weight
+
+**Overlap**:
+How far a predictor can be worked out from the other ones. The more, the wider its interval.
+_Avoid_: Collinearity, confounding, which is about causes
 
 **Proportion**:
 The part of observations that have a certain value, from 0 to 1.

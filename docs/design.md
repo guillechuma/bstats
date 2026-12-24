@@ -35,6 +35,8 @@ writes that sentence, because it is what people copy into reports.
 | Holm's correction for several groups | As safe as Bonferroni's and never weaker |
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
+| A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
+| No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | Fixed seed for resampling | The same data gives the same answer |
 
 ## Numbers
@@ -43,7 +45,12 @@ Tails come from continued fractions and series on the side that is small, multip
 density. That keeps about 13 digits, also at 1e-250 and with a million degrees of freedom.
 `tools/update_dist_answers.py` works out the same with 340 digits to check it.
 
-`tools/verify` compares about 2,300 cases with R, Python and NIST's certified data. Where they disagree, exact
+`Regression` splits the columns into directions at right angles, and then solves again for what rounding left over.
+On NIST's eight harder sets every coefficient has at least 14 digits of the exact answer for the numbers as stored.
+On the hardest, a polynomial of degree 10, R's `lm` gets 7 and statsmodels none. The errors of its coefficients
+have 8 digits, because they are not solved for again.
+
+`tools/verify` compares about 2,400 cases with R, Python and NIST's certified data. Where they disagree, exact
 fractions or long integrals decide. Two differences have no exact answer, and were settled by simulation:
 
 - **Welch's omega squared** uses the number of observations. R's `effectsize` uses the second degrees of freedom,
@@ -53,4 +60,5 @@ fractions or long integrals decide. Two differences have no exact answer, and we
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), density curves and loess, and regression with several predictors.
+Repeated measurements in groups or with gaps (mixed models), density curves and loess, predictors whose
+effect depends on another one (interactions), and outcomes that are yes or no (logistic regression).

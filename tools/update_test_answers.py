@@ -350,6 +350,32 @@ data = {
     "ps": ps,
     "adjusted": [[float(v) for v in multipletests(ps, method=k)[1]] for k in ("bonferroni", "holm", "fdr_bh")],
 }
+
+
+def regression(name, columns, y, level=0.95):
+    """For each column value, error, p, low and high. Then the whole, the last two columns together, and a prediction."""
+    fit = OLS(y, add_constant(np.array(columns).T)).fit()
+    k = len(columns)
+    ends = fit.conf_int(1 - level)
+    at = [c[0] + 0.5 for c in columns]
+    f = fit.get_prediction([[1, *at]]).summary_frame(alpha=1 - level).iloc[0]
+    some = fit.f_test(np.eye(k + 1)[-2:])
+    return {
+        "name": name, "columns": columns, "y": y, "level": level,
+        "each": [[fit.params[i], fit.bse[i], fit.pvalues[i], *ends[i]] for i in range(1, k + 1)],
+        "whole": [fit.params[0], math.sqrt(fit.scale), fit.rsquared, fit.rsquared_adj, fit.fvalue, fit.f_pvalue],
+        "some": [some.fvalue, some.pvalue], "at": [f["mean"], f["mean_ci_lower"], f["mean_ci_upper"], f["obs_ci_lower"], f["obs_ci_upper"]],
+    }
+
+
+def predictors(n):
+    age, group = draw(n, 40, 12, 1), [r.randrange(3) for _ in range(n)]
+    dose = [round(a / 10 + r.gauss(0, 1), 2) for a in age]
+    y = [round(5 + 0.2 * a - 0.8 * d + 2 * (g == 1) + r.gauss(0, 2), 2) for a, d, g in zip(age, dose, group)]
+    return [age, dose, [float(g == 1) for g in group], [float(g == 2) for g in group]], y
+
+
+data["regressions"] = [regression("a category and two numbers", *predictors(40)), regression("few rows", *predictors(9), level=0.9), regression("two numbers", *(lambda x, y: (x[:2], y))(*predictors(25)), level=0.99)]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

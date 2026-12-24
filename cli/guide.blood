@@ -51,6 +51,7 @@ priv const CHOOSE: str = """
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
+| Does the treatment still matter when age and sex are taken into account? | `fit FILE --y score --x treatment --x age --x sex` |
 | How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
 | What can 30 per group show? | `power compare --sd 10 --n 30` |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
@@ -68,7 +69,9 @@ Watch out for:
 - **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
   third thing is.
 - **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
-  and deeper within every species. When there are groups, look inside each one too.
+  and deeper within every species. When there are groups, look inside each one too, or add them to `fit`.
+- **Taking something into account can also hide an effect.** Leave out of `fit` what the treatment itself
+  changes, such as blood pressure when asking whether a pressure drug prevents strokes.
 - **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
   would matter, the data can't tell.
 - **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
@@ -89,7 +92,10 @@ priv const REPORTS: str = """
 | `answers[].p` | How often chance alone gives a result at least this extreme, if the true value is `against` |
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
 | `answers[].effect` | The size without units, see below |
-| `line`, `predicted` | From `fit`. `mean` is where the average y is, and `next` where a single one is |
+| `answers[].by` | The category that `a` and `b` are groups of, when `fit` has one |
+| `line` | From `fit` with one column of numbers |
+| `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all |
+| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power |
 | `notes` | What was left out, and what could mislead |
 
@@ -100,7 +106,9 @@ difference.
 - `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
   large, but what matters depends on the subject.
 - `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
-- `r_squared`: the share of the variation in y that x accounts for.
+- `r_squared`: the share of the variation in y that x, or all columns together, account for. It goes up with
+  every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
+- `partial_r_squared`: the share of the variation left by the other columns that this one accounts for.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
 - `partial_eta_squared`: the share of the variation inside subjects that time accounts for. A little too high
@@ -134,6 +142,9 @@ priv const METHODS: str = """
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright).
+- **fit** is least squares. With several columns each answer is for that column with the others equal. A category
+  is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight,
+  and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
 - **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
 - Nothing switches methods because of a test on the data. Notes point out what to check.
 """
@@ -143,7 +154,7 @@ priv const LIBRARY: str = """
 
 Everything here is also a library without any access to files or the network. In `package.blood`:
 
-    Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.1.0", path: "lib" }, caps: [] }
+    Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.2.0", path: "lib" }, caps: [] }
 
     let f = bstats.welch_test(a, b, tail: .Greater)?
     f.estimate.interval.low
@@ -164,6 +175,8 @@ The parts the tests are made of are there to build with:
 | `Crosstab`, `chi_squared_test`, `fisher_test` | Counts of categories, what was expected, and tests of them |
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
+| `Regression` | The same from several columns, with tests of one, of some, and of all |
+| `Orthogonal` | Least squares and overlap for columns of your own |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |
 | `adjust`, `wilson_interval`, `special` | Corrections, proportions, and gamma and beta functions |
 

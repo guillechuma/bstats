@@ -2,12 +2,14 @@
 import collections, json, math, re
 
 LIMIT = 1e-9
+# A polynomial of degree 10, whose columns are almost the same. No method in double precision keeps more digits.
+LOOSER = {"regress: NIST Filip": 3e-7}
 # Libraries that search for an answer and stop early, or use another approximation. Agreeing with one counts,
 # and disagreeing with one says nothing.
 ROUGH = {"R (search)", "pwr (other approximation)"}
 load = lambda name: json.load(open(name + ".json"))
 exact, python, r = load("exact"), load("python"), load("r")
-kind = lambda i, k: (i.split(":")[0], re.sub(r"\d+$", "", k))
+kind = lambda i, k: (i.split(":")[0], re.sub(r"\d+(?=$|\.)", "", k))
 number = lambda v: v if isinstance(v, (int, float)) and math.isfinite(v) else None
 
 
@@ -43,7 +45,7 @@ for case in load("bstats"):
                     a[0], a[1] = a[0] + 1, max(a[1], d)
         # The exact answer decides where there is one.
         best = others["exact"] if "exact" in others else min(others.values())
-        if best > LIMIT:
+        if best > LOOSER.get(i, LIMIT):
             # Zero but for rounding: the data is symmetric, and no two programs give the same.
             tiny = key == "skew" and "NumAcc" in i
             if set(others) <= ROUGH or tiny: open_[" ".join(kind(i, key))] += 1

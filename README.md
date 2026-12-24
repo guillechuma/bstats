@@ -28,7 +28,7 @@ Agents can use the [skill](skills/bstats/SKILL.md).
 The library can't touch files or the network. Add it to `package.blood`:
 
 ```blood
-Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.1.0", path: "lib" }, caps: [] }
+Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.2.0", path: "lib" }, caps: [] }
 ```
 
 ```blood

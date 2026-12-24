@@ -17,6 +17,13 @@ pub fn Sum.push(mut s: Sum, x: f64) {
     s.rounded = next
 }
 
+/// Adds `a * b`, with what rounding the product lost.
+pub fn Sum.push_product(mut s: Sum, a: f64, b: f64) {
+    let product = a * b
+    s.push(product)
+    s.lost += std.f64.fma(a, b, -product)
+}
+
 /// Adds everything another total has seen, for work split into parts.
 pub fn Sum.merge(mut s: Sum, other: Sum) {
     s.push(other.rounded)

@@ -65,6 +65,9 @@ pub fn Moments.merge(mut m: Moments, other: Moments) {
     m = Moments { n: m.n + other.n, center: m.center, fine: m.fine + d * b / n, m2: m.m2 + other.m2 + part * d, m3, m4, least: m.least.min(other.least), most: m.most.max(other.most) }
 }
 
+/// How far each value is from the mean.
+pub fn Moments.distances(m: Moments, xs: [f64]) -> Vec<f64> { [(x - m.center) - m.fine for x in xs] }
+
 pub fn Moments.count(m: Moments) -> u64 { m.n }
 /// NaN when there are no values.
 pub fn Moments.mean(m: Moments) -> f64 { if m.n == 0 { std.f64.NAN } else { m.center + m.fine } }
