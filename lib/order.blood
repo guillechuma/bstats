@@ -89,3 +89,25 @@ pub fn Ranks.from_slice(xs: [f64]) -> Ranks fails { Error } {
     }
     Ranks { values: move values, ties }
 }
+
+/// Each `after` minus its `before`, minus `against`. Changes whose sizes differ only because decimals are
+/// rounded, such as 0.9 - 0.2 and 0.8 - 0.1, come out the same, and those that are 0 but for that come out as 0.
+/// Without this, ties would be missed and equal changes would seem to have a spread.
+pub fn changes(before: [f64], after: [f64], against: f64 = 0.0) -> Vec<f64> fails { Error } {
+    check_pairs(before, after, 1)?
+    let out: Vec<f64> = [after[i] - before[i] - against for i in 0..before.len()]
+    // How far off rounding can make each one.
+    let slack: Vec<f64> = [2.0 * std.f64.EPSILON * (before[i].abs().max(after[i].abs()) + against.abs()) for i in 0..before.len()]
+    let order: Vec<u64> = [i for i in 0..out.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => out[a].abs().cmp(out[b].abs()) })
+    // The size that the ones before it had, and how far off the last of them could be.
+    let (size, last, loose): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for i in order {
+        let own = out[i].abs()
+        if own - last > slack[i] + loose { size = own }
+        last = own
+        loose = slack[i]
+        out[i] = if size == 0.0 { 0.0 } else if out[i] < 0.0 { -size } else { size }
+    }
+    out
+}

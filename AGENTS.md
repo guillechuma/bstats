@@ -24,6 +24,7 @@ Each file uses only those above it.
 - **One word for each idea.** Names, docs and output use the terms in `GLOSSARY.md`. Read it before naming something, and add a term there when its meaning is settled.
 - **The library is pure.** `caps: []` stays empty. Files, printing and advice in words belong in `cli/`.
 - **No NaN as an answer.** Fail with a `bstats.Error` that carries the numbers.
+- **Changes come from `changes`.** Subtracting decimals directly hides ties and turns rounding into spread.
 - **Small tails stay exact.** Use `sf` or the smaller side of `Tails`. `1 - cdf` is 0 below about 1e-16.
 - **Nothing silent.** The program reports every row it leaves out and every choice it makes, in `notes`.
 - **No method switches itself** because of a test on the data. Add a note instead.

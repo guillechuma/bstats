@@ -104,6 +104,56 @@ test "repeated measurements use whole rows, and pairs without an answer are name
     }
 }
 
+priv fn joined(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out = a.clone()
+    for x in b { out.push(x.clone()) }
+    out
+}
+
+/// Whether both reports have the same values after every `key`.
+priv fn same_numbers(a: str, b: str, key: str) -> bool {
+    let (left, right) = (a.split(key), b.split(key))
+    if left.len() != right.len() || left.len() < 2 { return false }
+    for i in 1..left.len() { if left[i].split(",")[0] != right[i].split(",")[0] { return false } }
+    true
+}
+
+test "both layouts of repeated measurements give the same answers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("w.csv", std.bytes.of_str("id,2,10\na,1.5,2.5\nb,2,2.2\nc,3,4.1\nd,1,\ne,2.5,2.4\n"))?
+        // Out of order, with a time nobody asked for, a missing number and a row without a subject.
+        std.sys.Fs.write("l.csv", std.bytes.of_str("id,t,x\nb,10,2.2\na,2,1.5\na,10,2.5\nb,2,2\nc,2,3\nd,2,1\nc,10,4.1\ne,10,2.4\ne,2,2.5\nd,10,NA\na,30,9\n,2,7\n"))?
+        for method in ["t", "signed-rank"] {
+            let (_, wide) = bstats_with(["paired", "w.csv", "--before", "2", "--after", "10", "--method", method.clone()])?
+            let (code, long) = bstats_with(["paired", "l.csv", "--value", "x", "--subject", "id", "--time", "t", "--before", "2", "--after", "10", "--method", method.clone()])?
+            assert code == 0 && same_numbers(wide, long, r#""p":"#) && same_numbers(wide, long, r#""value":"#) && same_numbers(wide, long, r#""low":"#)
+            // 12 rows: 8 used, and 1 without a subject, 1 at another time, 1 without a number, and 1 alone.
+            assert long.contains(r#""rows":{"read":12,"used":8}"#) && long.contains("1 of 5 subjects had no number for one of the times, so the numbers they do have, in 1 row,")
+            assert long.split("rows_left_out").len() == 4
+        }
+    }
+}
+
+test "times in rows are put in order, chosen and checked" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("l.csv", std.bytes.of_str("id,t,x\na,10,3\na,2,1\na,1,2\nb,10,5\nb,2,2\nb,1,2\nc,1,1\nc,2,3\nc,10,4\n"))?
+        let long: Vec<str> = ["repeated", "l.csv", "--value", "x", "--subject", "id", "--time", "t"]
+        // As numbers, and not as text or as they come.
+        assert bstats_with(long)?.1.contains("in the order `1`, `2`, `10`")
+        let (_, turned) = bstats_with(joined(long, ["--at", "10", "--at", "1", "--at", "2"]))?
+        assert turned.contains(r#""a":"1","b":"10""#) && !turned.contains("times_in_order")
+        std.sys.Fs.write("twice.csv", std.bytes.of_str("id,t,x\na,1,3\na,2,1\na,1,2\n"))?
+        std.sys.Fs.write("others.csv", std.bytes.of_str("id,t,x\na,1,3\nb,2,1\nc,1,2\nd,2,2\n"))?
+        let pair: Vec<str> = ["--value", "x", "--subject", "id", "--time", "t", "--before", "1", "--after", "2"]
+        assert bstats_with(joined(["paired", "twice.csv"], pair))?.1.contains("in rows 1 and 3")
+        assert bstats_with(joined(["paired", "others.csv"], pair))?.1.contains("bstats compare")
+        assert bstats_with(["paired", "l.csv", "--value", "x", "--before", "1", "--after", "2"])?.1.contains("missing_option")
+        assert bstats_with(joined(long, ["--at", "1", "--at", "3", "--at", "2"]))?.1.contains("unknown_time")
+        assert bstats_with(joined(long, ["--at", "1", "--at", "2"]))?.1.contains("too_few_times")
+        assert bstats_with(joined(long, ["--column", "x"]))?.1.contains("conflicting_options")
+    }
+}
+
 test "power answers how many, how likely and how small" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         assert bstats_with(["power", "compare", "--difference", "5", "--sd", "10"])?.1.contains(r#""n":64,"total":128,"#)
@@ -172,7 +222,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 15
+        assert ran == 16
     }
 }
 

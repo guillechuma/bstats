@@ -32,6 +32,7 @@ Examples (from the repository root):
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
   bstats paired examples/pain.csv --before week0 --after week8
   bstats repeated examples/pain.csv --column week0 --column week4 --column week8
+  bstats repeated examples/pain_rows.csv --value pain --subject subject --time week
   bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
@@ -50,9 +51,9 @@ pub enum Bstats {
     Describe(DescribeArgs)
     /// Do groups differ? Compares a number between the groups of a column: all at once, and every pair.
     Compare(CompareArgs)
-    /// Did it change? Compares two columns measured on the same subjects, one per row.
+    /// Did it change? Compares two measurements of the same subjects, in columns or in rows.
     Paired(PairedArgs)
-    /// Did it change over three or more times? Compares columns measured on the same subjects, one per row.
+    /// Did it change over three or more times? Compares measurements of the same subjects, in columns or in rows.
     Repeated(RepeatedArgs)
     /// What is the average, and how sure is that?
     Mean(MeanArgs)
@@ -100,8 +101,11 @@ pub struct CompareArgs {
 @derive(cli.Command)
 pub struct PairedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
-    @cli.Command(value_name: "COLUMN", help: "Column with the first measurement") pub before: str
-    @cli.Command(value_name: "COLUMN", help: "Column with the second measurement") pub after: str
+    @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "Column with the first measurement. With --time, the text in that column instead") pub before: str
+    @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "The same for the second measurement") pub after: str
+    @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says when") pub time: Option<str>
     @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
@@ -112,6 +116,10 @@ pub struct PairedArgs {
 pub struct RepeatedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says when") pub time: Option<str>
+    @cli.Command(value_name: "TIME", allow_hyphen_values: true, help: "With --time: only these times, in this order. Repeat it for each time") pub at: Vec<str>
     @cli.Command(help: "anova compares means, friedman compares ranks. The matching test for pairs follows", default: "anova") pub method: RepeatedMethod
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment

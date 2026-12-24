@@ -58,4 +58,4 @@ blood build --release bstats_cli.main -o target/bstats
 Results are checked against SciPy, statsmodels, pandas, and distributions worked out with 340 digits.
 [Design notes](docs/design.md) · [Working on the code](AGENTS.md)
 
-`examples/pain.csv` is made up. The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).
+The two `examples/pain` files are made up, and hold the same data in both layouts. The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).

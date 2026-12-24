@@ -16,7 +16,7 @@ pub fn repeated_anova(times: [Vec<f64>]) -> Overall fails { Error } {
     check_times(times)?
     let (k, n) = (times.len(), times[0].len())
     // Changes since the first time, which keep their digits when all values are large.
-    let changes: Vec<Vec<f64>> = [[t[i] - times[0][i] for i in 0..n] for t in times]
+    let changes: Vec<Vec<f64>> = [changes(times[0], t)? for t in times]
     let subjects: Vec<f64> = [sum([changes[j][i] for j in 0..k]) / k.to_f64() for i in 0..n]
     let middle = sum(subjects) / n.to_f64()
     let means: Vec<f64> = [sum(c) / n.to_f64() for c in changes]
@@ -30,7 +30,10 @@ pub fn repeated_anova(times: [Vec<f64>]) -> Overall fails { Error } {
         squares.push(if a == b { both * both } else { 2.0 * both * both })
     } }
     let left = within.total()
-    if !(left > 0.0) { fail .NoSpread }
+    // Less than this is what rounding leaves when every subject changes alike.
+    let largest: f64 = 0.0
+    for t in times { for x in t { largest = largest.max(x.abs()) } }
+    if (left / (n * k).to_f64()).sqrt() <= 4.0 * std.f64.EPSILON * largest { fail .NoSpread }
     let (steps, others) = ((k - 1).to_f64(), (n - 1).to_f64())
     // 1 when all changes vary alike, and at worst as if there were only two times.
     let evenness = (left / squares.total() * left / steps).max(1.0 / steps).min(1.0)

@@ -30,6 +30,7 @@ writes that sentence, because it is what people copy into reports.
 | Pairs are compared whatever the overall test says | Holm's correction already covers them, and a gate would hide real differences |
 | Chi-squared without Yates's correction | The correction makes p-values too high. For small counts there is Fisher's test |
 | Greenhouse and Geisser's correction, always | Without it p-values are too low when some times go together more than others, and testing for that first would be a method that switches itself |
+| A subject with two numbers for one time is an error | Averaging them or taking the first would be a choice nobody sees |
 | No power from finished data | It says nothing that the p-value and interval don't |
 | Holm's correction for several groups | As safe as Bonferroni's and never weaker |
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |

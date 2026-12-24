@@ -1,8 +1,9 @@
 /// Tests about means.
 namespace bstats
 
-/// Turns a difference in standard deviations into Hedges' g, which small samples don't exaggerate.
-priv fn hedges(d: f64, df: f64) -> Option<Effect> { .Some(.HedgesG(d * (1.0 - 3.0 / (4.0 * df - 1.0)))) }
+/// Turns a difference in standard deviations into Hedges' g, which small samples don't exaggerate. Two values
+/// say too little about the spread to have one.
+priv fn hedges(d: f64, df: f64) -> Option<Effect> { if df < 2.0 { .None } else { .Some(.HedgesG(d * (1.0 - 3.0 / (4.0 * df - 1.0)))) } }
 
 /// Whether the mean is `against`, with Student's t.
 pub fn mean_test(xs: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
@@ -16,8 +17,7 @@ pub fn mean_test(xs: [f64], o: TestOptions = TestOptions {}) -> Finding fails { 
 /// The mean change from `before` to `after`, where the same position is the same subject.
 pub fn paired_test(before: [f64], after: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_pairs(before, after, 2)?
-    let changes: Vec<f64> = [after[i] - before[i] for i in 0..before.len()]
-    Finding { method: .PairedT, measure: .MeanDifference, ..mean_test(changes, o)? }
+    Finding { method: .PairedT, measure: .MeanDifference, ..mean_test(changes(before, after)?, o)? }
 }
 
 /// The mean of `a` minus the mean of `b`. The groups can have different spreads (Welch's test), so this is

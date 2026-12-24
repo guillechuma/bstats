@@ -36,7 +36,7 @@ pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) ->
 pub fn signed_rank_test(before: [f64], after: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_share("level", o.level)?
     check_pairs(before, after, 1)?
-    let changes: Vec<f64> = [after[i] - before[i] - o.against for i in 0..before.len() if after[i] - before[i] != o.against]
+    let changes: Vec<f64> = [c for c in changes(before, after, o.against)? if c != 0.0]
     if changes.len() == 0 { fail .NoSpread }
     let ranks = Ranks.from_slice([c.abs() for c in changes])?
     let count = changes.len()

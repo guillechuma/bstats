@@ -1,0 +1,153 @@
+/// The same subjects measured several times, from either layout of a file.
+namespace bstats_cli
+
+/// The numbers of every subject that has one for each time. The same position is the same subject.
+struct Times {
+    names: Vec<str>
+    values: Vec<Vec<f64>>
+    /// What was measured, when the file says so.
+    what: str
+    /// What one subject is in the file, for sentences.
+    each: str
+    /// The option to blame when there is no answer.
+    at: str
+    rows: Rows
+    notes: Vec<Problem>
+}
+
+fn Times.subjects(m: Times) -> u64 { m.values[0].len() }
+
+/// The start of a sentence about a change.
+fn Times.change(m: Times, ranked: bool) -> str { "${if ranked { "Median" } else { "Mean" }} change${if m.what == "" { "" } else { " in ${m.what}" }}" }
+
+/// A report with the rows, a summary of each time, and what was left out.
+fn Times.report(m: Times) -> Report fails { Problem } {
+    let r = Report.new()
+    r.rows = .Some(m.rows)
+    for i in 0..m.names.len() {
+        let g = Group { name: if m.what == "" { "" } else { m.names[i].clone() }, values: m.values[i].clone(), missing: 0 }
+        r.numbers.push(try { summary(if m.what == "" { m.names[i] } else { m.what }, g)? } catch { e => fail explained(e, m.at) })
+    }
+    for n in m.notes { r.notes.push(n.clone()) }
+    r
+}
+
+/// One row for each subject, and one column for each time.
+priv fn times_in_columns(t: Table, columns: Vec<Named>) -> Times fails { Problem } {
+    let all: Vec<Vec<Option<f64>>> = []
+    for i in 0..columns.len() {
+        let c = columns[i]
+        for j in 0..i { if columns[j].name == c.name { fail Problem { code: "same_column", at: c.at.clone(), message: "`${c.name}` is there twice" } } }
+        all.push(t.numbers(t.find(c.name, c.at)?, c.at)?)
+    }
+    // Only subjects with every time can be compared with themselves.
+    let whole: Vec<u64> = [row for row in 0..t.rows if all.all({ c => c[row] is .Some(_) })]
+    let notes: Vec<Problem> = []
+    if whole.len() < t.rows { notes.push(left_out(t.rows - whole.len(), "had no number for one of the times, and only rows with all of them were used")) }
+    Times {
+        names: [c.name.clone() for c in columns], values: [[c[row] ?? 0.0 for row in whole] for c in all]
+        what: "", each: "row", at: columns[columns.len() - 1].at.clone(), rows: Rows { read: t.rows, used: whole.len() }, notes: move notes
+    }
+}
+
+/// The columns that say what each row is, when every measurement has its own.
+struct RowsOf { value: str, subject: str, time: str }
+
+/// The three options go together. `.None` when none of them is there.
+priv fn rows_of(value: Option<str>, subject: Option<str>, time: Option<str>) -> Option<RowsOf> fails { Problem } {
+    if value is .None && subject is .None && time is .None { return .None }
+    .Some(RowsOf {
+        value: (value ?? fail needed("--value")).clone()
+        subject: (subject ?? fail needed("--subject")).clone()
+        time: (time ?? fail needed("--time")).clone()
+    })
+}
+
+priv fn needed(name: str) -> Problem { Problem { code: "missing_option", at: name.clone(), message: "when each measurement has its own row, this needs --value, --subject and --time" } }
+
+/// One row for each measurement. Uses the times in `wanted`, or all of them when there are none in it.
+priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>) -> Times fails { Problem } {
+    let (value, subject, time) = (t.find(of.value, "--value")?, t.find(of.subject, "--subject")?, t.find(of.time, "--time")?)
+    if subject == value || subject == time { fail Problem { code: "same_column", at: "--subject", message: "`${of.subject}` can't be two things at once" } }
+    if time == value { fail Problem { code: "same_column", at: "--time", message: "`${of.time}` can't be two things at once" } }
+    let numbers = t.numbers(value, "--value")?
+    let (subjects, times): (Vec<str>, Vec<str>) = ([], [])
+    let (subject_at, time_at): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    // The subject and time of each row.
+    let places: Vec<Option<(u64, u64)>> = Vec.with_capacity(t.rows)
+    for row in 0..t.rows {
+        let (who, when) = (t.cell(row, subject), t.cell(row, time))
+        places.push(if is_missing(who) || is_missing(when) { .None } else { .Some((place_of(mut subjects, mut subject_at, who), place_of(mut times, mut time_at, when))) })
+        if wanted.len() == 0 && times.len() > MOST_CATEGORIES { fail Problem { code: "too_many_categories", at: "--time", message: "`${of.time}` has more than $MOST_CATEGORIES different values", suggest: "choose the times with --at" } }
+    }
+    let notes: Vec<Problem> = []
+    let chosen = if wanted.len() > 0 { chosen_times(times, wanted, of.time)? } else {
+        let order = in_order(times)
+        let names: Vec<str> = ["`${times[i]}`" for i in order]
+        notes.push(Problem { code: "times_in_order", message: "the times were taken in the order ${std.text.join(names, ", ")}", suggest: "--at for each time, for another order or only some" })
+        order
+    }
+    // Where each time goes, and the row that filled each place.
+    let k = chosen.len()
+    let column: Vec<Option<u64>> = [.None for _ in times]
+    for i in 0..k { column[chosen[i]] = .Some(i) }
+    let filled = Vec.filled<Option<u64>>(subjects.len() * k, .None)
+    let (nowhere, elsewhere, empty): (u64, u64, u64) = (0, 0, 0)
+    for row in 0..t.rows {
+        let (who, when) = places[row] ?? { nowhere += 1; continue }
+        let i = column[when] ?? { elsewhere += 1; continue }
+        if numbers[row] is .None { empty += 1; continue }
+        if filled[who * k + i] is .Some(first) {
+            fail Problem {
+                code: "measured_twice", at: "--subject", message: "`${subjects[who]}` has more than one number for `${times[when]}`, in rows ${first + 1} and ${row + 1}"
+                suggest: "check that --subject tells all subjects apart. If they were measured more than once, average that first"
+            }
+        }
+        filled[who * k + i] = .Some(row)
+    }
+    let whole: Vec<u64> = [s for s in 0..subjects.len() if filled.view_of()[s * k..s * k + k].all({ x => x is .Some(_) })]
+    if whole.len() < 2 {
+        fail Problem {
+            code: "too_few", at: "--subject", message: "${counted(whole.len(), "subject")} of ${subjects.len()} ${if whole.len() == 1 { "has" } else { "have" }} a number for every time, and this needs at least 2"
+            suggest: "check that a subject has the same `${of.subject}` at every time. For different subjects use `bstats compare`"
+        }
+    }
+    let used = whole.len() * k
+    if nowhere > 0 { notes.push(left_out(nowhere, "had no `${of.subject}` or no `${of.time}`")) }
+    if elsewhere > 0 { notes.push(left_out(elsewhere, "had a time that was not asked for")) }
+    if empty > 0 { notes.push(left_out(empty, "had no `${of.value}`")) }
+    if whole.len() < subjects.len() {
+        let rest = t.rows - used - nowhere - elsewhere - empty
+        notes.push(Problem { code: "subjects_left_out", message: "${subjects.len() - whole.len()} of ${counted(subjects.len(), "subject")} had no number for one of the times, so the numbers they do have, in ${counted(rest, "row")}, were not used" })
+    }
+    Times {
+        names: [times[i].clone() for i in chosen]
+        values: [[match filled[s * k + i] { .Some(row) => numbers[row] ?? 0.0, .None => 0.0 } for s in whole] for i in 0..k]
+        what: of.value.clone(), each: "subject", at: "--value", rows: Rows { read: t.rows, used }, notes: move notes
+    }
+}
+
+/// The positions of the times asked for.
+priv fn chosen_times(times: Vec<str>, wanted: Vec<Named>, column: str) -> Vec<u64> fails { Problem } {
+    let out: Vec<u64> = []
+    for w in wanted {
+        let i = times.find_index({ x => x == w.name }) ?? {
+            let near = closest(w.name, times)
+            fail Problem { code: "unknown_time", at: w.at.clone(), message: "`$column` has no `${w.name}`. It has ${listed(times)}", suggest: if near != "" { "${w.at} $near" } else { "" } }
+        }
+        if out.contains(i) { fail Problem { code: "same_time", at: w.at.clone(), message: "`${w.name}` is there twice" } }
+        out.push(i)
+    }
+    out
+}
+
+/// By size when all times are numbers, and otherwise as the file has them.
+priv fn in_order(times: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..times.len()]
+    let sizes: Vec<f64> = []
+    for x in times { if number_in(x) is .Some(v) { sizes.push(v) } }
+    if sizes.len() == times.len() { out.sort_by({ (a: u64, b: u64) -> std.Ordering => sizes[a].cmp(sizes[b]) }) }
+    out
+}
+
+priv fn left_out(rows: u64, why: str) -> Problem { Problem { code: "rows_left_out", message: "${counted(rows, "row")} $why" } }
