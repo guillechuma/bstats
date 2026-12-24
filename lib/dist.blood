@@ -1,0 +1,219 @@
+/// Probability distributions. Every one answers the same questions, so code can take any of them:
+///
+///     let t = bstats.dist.StudentT { df: 9.0 }
+///     t.quantile(0.975)                               // 2.262157...
+///     bstats.dist.p_value(t, 2.5, .TwoSided)
+///     bstats.dist.central(t, 0.95)                    // the middle 95%
+namespace bstats.dist
+
+/// Which outcomes count as at least as extreme as the one seen.
+@derive(Copy, Eq, Show, std.Json, cli.Value)
+@std.Json(rename_all: "snake_case")
+pub enum Tail { TwoSided, Less, Greater }
+
+/// A distribution over a range of numbers.
+pub trait Continuous {
+    /// The lowest and highest possible value.
+    fn support(d: Self) -> (f64, f64);
+    /// The height of the density curve at x.
+    fn pdf(d: Self, x: f64) -> f64;
+    /// The probability of less than x, and of more than x.
+    fn tails(d: Self, x: f64) -> bstats.special.Tails;
+    /// A place inside the support to start looking for quantiles.
+    fn middle(d: Self) -> f64;
+    /// The probability of at most x.
+    fn cdf(d: Self, x: f64) -> f64 { d.tails(x).lower }
+    /// The probability of more than x. Right for tiny probabilities, where `1 - cdf` is 0.
+    fn sf(d: Self, x: f64) -> f64 { d.tails(x).upper }
+    /// The value with probability p below it. NaN when p is not between 0 and 1.
+    fn quantile(d: Self, p: f64) -> f64 { solve(d, p, false) }
+    /// The value with probability p above it.
+    fn upper_quantile(d: Self, p: f64) -> f64 { solve(d, p, true) }
+}
+
+/// A distribution over whole numbers from 0.
+pub trait Discrete {
+    /// The probability of exactly k.
+    fn pmf(d: Self, k: u64) -> f64;
+    /// The probability of at most k, and of more than k.
+    fn tails(d: Self, k: u64) -> bstats.special.Tails;
+    fn cdf(d: Self, k: u64) -> f64 { d.tails(k).lower }
+    fn sf(d: Self, k: u64) -> f64 { d.tails(k).upper }
+}
+
+/// The probability of a result at least as extreme as `x`. Two-sided doubles the smaller side, which is
+/// exact for symmetric distributions.
+pub fn p_value<D: Continuous>(d: D, x: f64, tail: Tail) -> f64 {
+    let t = d.tails(x)
+    match tail {
+        .Less => t.lower
+        .Greater => t.upper
+        .TwoSided => (2.0 * t.lower.min(t.upper)).min(1.0)
+    }
+}
+
+/// The ends that leave out equal parts on both sides, with `level` in between.
+pub fn central<D: Continuous>(d: D, level: f64) -> (f64, f64) {
+    let out = (1.0 - level) / 2.0
+    (d.quantile(out), d.upper_quantile(out))
+}
+
+/// Finds where a tail has probability `p`: Newton's method on the log of the tail, which is nearly
+/// straight far out, and halving whenever a step would leave the bracket.
+priv fn solve<D: Continuous + ?Discard>(d: D, p: f64, upper: bool) -> f64 {
+    let (low, high) = d.support()
+    if !(p >= 0.0 && p <= 1.0) { return std.f64.NAN }
+    if p == 0.0 { return if upper { high } else { low } }
+    if p == 1.0 { return if upper { low } else { high } }
+    // Work on the smaller side, where the digits are.
+    if p > 0.5 { return solve(d, 1.0 - p, !upper) }
+    let x = d.middle()
+    for _ in 0..2000 {
+        let t = d.tails(x)
+        let tail = if upper { t.upper } else { t.lower }
+        if tail == p { return x }
+        if (tail > p) == upper { low = x } else { high = x }
+        let step = (tail / p).ln() * tail / d.pdf(x)
+        let next = if upper { x + step } else { x - step }
+        if !(next > low && next < high) { next = between(low, high) }
+        if (next - x).abs() <= std.f64.EPSILON * x.abs() || next == low || next == high { return next }
+        x = next
+    }
+    x
+}
+
+/// A place between two ends, of which one can be infinite.
+priv fn between(low: f64, high: f64) -> f64 {
+    if high == std.f64.INFINITY { low + low.abs() + 1.0 } else if low == std.f64.NEG_INFINITY { high - high.abs() - 1.0 } else { low + 0.5 * (high - low) }
+}
+
+// ---- Continuous
+
+/// The normal distribution. `Normal {}` is the standard one.
+@derive(Copy, Eq, Show)
+pub struct Normal { pub mean: f64 = 0.0, pub sd: f64 = 1.0 }
+
+impl Continuous for Normal {
+    fn support(d: Normal) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
+    fn middle(d: Normal) -> f64 { d.mean }
+    fn pdf(d: Normal, x: f64) -> f64 {
+        let z = (x - d.mean) / d.sd
+        (-0.5 * z * z).exp() / (d.sd * std.f64.TAU.sqrt())
+    }
+    fn tails(d: Normal, x: f64) -> bstats.special.Tails {
+        let z = (x - d.mean) / d.sd / 2.0f64.sqrt()
+        bstats.special.Tails { lower: 0.5 * std.f64.erfc(-z), upper: 0.5 * std.f64.erfc(z) }
+    }
+}
+
+/// Student's t distribution. `df` doesn't have to be whole.
+@derive(Copy, Eq, Show)
+pub struct StudentT { pub df: f64 }
+
+impl Continuous for StudentT {
+    fn support(d: StudentT) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
+    fn middle(d: StudentT) -> f64 { 0.0 }
+    fn pdf(d: StudentT, x: f64) -> f64 {
+        let off = -0.5 * (d.df + 1.0) * std.f64.log1p(x * x / d.df) - bstats.special.ln_beta(0.5 * d.df, 0.5)
+        off.exp() / d.df.sqrt()
+    }
+    fn tails(d: StudentT, x: f64) -> bstats.special.Tails {
+        let square = x * x
+        let outside = if square == std.f64.INFINITY { 0.0 } else {
+            0.5 * bstats.special.beta_tails(0.5 * d.df, 0.5, d.df / (d.df + square), square / (d.df + square)).lower
+        }
+        let t = bstats.special.Tails { lower: 1.0 - outside, upper: outside }
+        if x < 0.0 { t.flip() } else { t }
+    }
+}
+
+/// The gamma distribution.
+@derive(Copy, Eq, Show)
+pub struct Gamma { pub shape: f64, pub scale: f64 = 1.0 }
+
+impl Continuous for Gamma {
+    fn support(d: Gamma) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: Gamma) -> f64 { d.shape * d.scale }
+    fn pdf(d: Gamma, x: f64) -> f64 {
+        if x < 0.0 { return 0.0 }
+        if x == 0.0 { return if d.shape < 1.0 { std.f64.INFINITY } else if d.shape == 1.0 { 1.0 / d.scale } else { 0.0 } }
+        bstats.special.poisson_term(d.shape, x / d.scale) * d.shape / x
+    }
+    fn tails(d: Gamma, x: f64) -> bstats.special.Tails { bstats.special.gamma_tails(d.shape, x / d.scale) }
+}
+
+/// The chi-squared distribution.
+@derive(Copy, Eq, Show)
+pub struct ChiSquared { pub df: f64 }
+
+pub fn ChiSquared.as_gamma(d: ChiSquared) -> Gamma { Gamma { shape: 0.5 * d.df, scale: 2.0 } }
+
+impl Continuous for ChiSquared {
+    fn support(d: ChiSquared) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: ChiSquared) -> f64 { d.df }
+    fn pdf(d: ChiSquared, x: f64) -> f64 { d.as_gamma().pdf(x) }
+    fn tails(d: ChiSquared, x: f64) -> bstats.special.Tails { d.as_gamma().tails(x) }
+}
+
+/// The beta distribution, over 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Beta { pub a: f64, pub b: f64 }
+
+impl Continuous for Beta {
+    fn support(d: Beta) -> (f64, f64) { (0.0, 1.0) }
+    fn middle(d: Beta) -> f64 { d.a / (d.a + d.b) }
+    fn pdf(d: Beta, x: f64) -> f64 {
+        if x < 0.0 || x > 1.0 { return 0.0 }
+        if x == 0.0 || x == 1.0 {
+            let power = if x == 0.0 { d.a } else { d.b }
+            return if power < 1.0 { std.f64.INFINITY } else if power > 1.0 { 0.0 } else { if x == 0.0 { d.b } else { d.a } }
+        }
+        bstats.special.binomial_term(d.a, d.a + d.b, x, 1.0 - x) * d.a * (d.b / (d.a + d.b)) / (x * (1.0 - x))
+    }
+    fn tails(d: Beta, x: f64) -> bstats.special.Tails { bstats.special.beta_tails(d.a, d.b, x, 1.0 - x) }
+}
+
+/// Fisher's F distribution, for a ratio of variances.
+@derive(Copy, Eq, Show)
+pub struct FisherF { pub df1: f64, pub df2: f64 }
+
+impl Continuous for FisherF {
+    fn support(d: FisherF) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: FisherF) -> f64 { 1.0 }
+    fn pdf(d: FisherF, x: f64) -> f64 {
+        if x < 0.0 { return 0.0 }
+        if x == 0.0 { return if d.df1 < 2.0 { std.f64.INFINITY } else if d.df1 == 2.0 { 1.0 } else { 0.0 } }
+        let whole = d.df2 + d.df1 * x
+        let (a, b) = (0.5 * d.df1, 0.5 * d.df2)
+        bstats.special.binomial_term(a, a + b, d.df1 * x / whole, d.df2 / whole) * a * (b / (a + b)) / x
+    }
+    fn tails(d: FisherF, x: f64) -> bstats.special.Tails {
+        if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        if x == std.f64.INFINITY { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        let whole = d.df2 + d.df1 * x
+        bstats.special.beta_tails(0.5 * d.df1, 0.5 * d.df2, d.df1 * x / whole, d.df2 / whole)
+    }
+}
+
+// ---- Discrete
+
+/// How many of `trials` succeed when each does with probability `p`.
+@derive(Copy, Eq, Show)
+pub struct Binomial { pub trials: u64, pub p: f64 }
+
+impl Discrete for Binomial {
+    fn pmf(d: Binomial, k: u64) -> f64 { bstats.special.binomial_term(k.to_f64(), d.trials.to_f64(), d.p, 1.0 - d.p) }
+    fn tails(d: Binomial, k: u64) -> bstats.special.Tails {
+        if k >= d.trials { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        bstats.special.beta_tails(k.to_f64() + 1.0, (d.trials - k).to_f64(), d.p, 1.0 - d.p).flip()
+    }
+}
+
+/// How many events happen when `mean` are expected.
+@derive(Copy, Eq, Show)
+pub struct Poisson { pub mean: f64 }
+
+impl Discrete for Poisson {
+    fn pmf(d: Poisson, k: u64) -> f64 { bstats.special.poisson_term(k.to_f64(), d.mean) }
+    fn tails(d: Poisson, k: u64) -> bstats.special.Tails { bstats.special.gamma_tails(k.to_f64() + 1.0, d.mean).flip() }
+}

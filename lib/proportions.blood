@@ -1,0 +1,83 @@
+/// Tests about shares: how many out of how many.
+namespace bstats
+
+priv fn check_hits(hits: u64, n: u64) fails { Error } {
+    if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    if hits > n { fail .OutOfRange { name: "hits", value: hits.to_f64(), low: 0.0, high: n.to_f64() } }
+}
+
+/// The likely range of a share, by Wilson's method. It works for few values and near 0% and 100%, where
+/// the textbook formula doesn't.
+pub fn wilson_interval(hits: u64, n: u64, o: TestOptions = TestOptions {}) -> Interval fails { Error } {
+    check_hits(hits, n)?
+    check_share("level", o.level)?
+    let (left, right) = o.outside()
+    let low = if left > 0.0 { wilson_end(hits, n, dist.Normal {}.quantile(left)) } else { 0.0 }
+    let high = if right > 0.0 { wilson_end(hits, n, dist.Normal {}.upper_quantile(right)) } else { 1.0 }
+    Interval { low, high, level: o.level }
+}
+
+/// The share that lies `z` standard errors from the one seen.
+priv fn wilson_end(hits: u64, n: u64, z: f64) -> f64 {
+    let (share, whole, zz) = (hits.to_f64() / n.to_f64(), n.to_f64(), z * z)
+    if hits == 0 && z < 0.0 { return 0.0 }
+    if hits == n && z > 0.0 { return 1.0 }
+    (share + zz / (2.0 * whole) + z * (share * (1.0 - share) / whole + zz / (4.0 * whole * whole)).sqrt()) / (1.0 + zz / whole)
+}
+
+/// Whether the true share is `against`. The p-value is exact. `against` is its own
+/// argument because there is no share that suits as a default.
+pub fn proportion_test(hits: u64, n: u64, against: f64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let interval = wilson_interval(hits, n, o)?
+    if o.against != 0.0 { fail .OutOfRange { name: "options.against", value: o.against, low: 0.0, high: 0.0 } }
+    if !(against >= 0.0 && against <= 1.0) { fail .OutOfRange { name: "against", value: against, low: 0.0, high: 1.0 } }
+    let d = dist.Binomial { trials: n, p: against }
+    let at_least = if hits == 0 { 1.0 } else { d.sf(hits - 1) }
+    let p = match o.tail {
+        .Less => d.cdf(hits)
+        .Greater => at_least
+        .TwoSided => as_unlikely(d, hits)
+    }
+    let estimate = Estimate { value: hits.to_f64() / n.to_f64(), error: .None, interval }
+    Judgement { estimate, p, statistic: hits.to_f64() }.finding(.BinomialExact, .Proportion, TestOptions { against, ..o }, .None, .None, n)
+}
+
+/// The probability of all counts that are no more likely than `k`: the side k is on, and the part of the
+/// other side that is just as unlikely.
+priv fn as_unlikely(d: dist.Binomial, k: u64) -> f64 {
+    // Equal probabilities can differ in their last digits.
+    let limit = d.pmf(k) * (1.0 + 1.0e-7)
+    let middle = d.trials.to_f64() * d.p
+    if k.to_f64() == middle { return 1.0 }
+    if k.to_f64() < middle {
+        // The lowest count above the middle that is as unlikely.
+        let (low, high) = (middle.ceil().to_u64(), d.trials + 1)
+        while low < high { let mid = low + (high - low) / 2; if d.pmf(mid) <= limit { high = mid } else { low = mid + 1 } }
+        return (d.cdf(k) + if low > d.trials { 0.0 } else { d.sf(low - 1) }).min(1.0)
+    }
+    // One more than the highest count below the middle that is as unlikely.
+    let (low, high) = (0u64, middle.floor().to_u64() + 1)
+    while low < high { let mid = low + (high - low) / 2; if d.pmf(mid) <= limit { low = mid + 1 } else { high = mid } }
+    (d.sf(k - 1) + if low == 0 { 0.0 } else { d.cdf(low - 1) }).min(1.0)
+}
+
+/// The first share minus the second. The interval is Newcombe's, made from the two Wilson intervals. The
+/// p-value takes the shares to be equal, so `against` has to stay 0.
+pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
+    let a = wilson_interval(hits_a, n_a, o)?
+    let (na, nb) = (n_a.to_f64(), n_b.to_f64())
+    let (pa, pb) = (hits_a.to_f64() / na, hits_b.to_f64() / nb)
+    let value = pa - pb
+    let whole = (hits_a + hits_b).to_f64() / (na + nb)
+    let error = (whole * (1.0 - whole) * (1.0 / na + 1.0 / nb)).sqrt()
+    if !(error > 0.0) { fail .NoSpread }
+    let (left, right) = o.outside()
+    // The low end is a's low minus b's high, so b's interval has to be open on the other side.
+    let b = wilson_interval(hits_b, n_b, TestOptions { tail: match o.tail { .Less => .Greater, .Greater => .Less, .TwoSided => .TwoSided }, ..o })?
+    let low = if left > 0.0 { value - std.f64.hypot(pa - a.low, b.high - pb) } else { -1.0 }
+    let high = if right > 0.0 { value + std.f64.hypot(a.high - pa, pb - b.low) } else { 1.0 }
+    let statistic = value / error
+    let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
+    Judgement { estimate, p: dist.p_value(dist.Normal {}, statistic, o.tail), statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
+}

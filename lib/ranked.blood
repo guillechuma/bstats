@@ -1,0 +1,195 @@
+/// Tests that only use the order of values, so extreme ones have no extra pull.
+namespace bstats
+
+/// Up to this many values in a group, and without ties, p-values count every possible order.
+priv const EXACT_LIMIT: u64 = 50
+
+/// Whether values of `a` tend to be above those of `b` (Mann-Whitney, also called Wilcoxon's rank sum).
+/// The estimate is the median of all differences between a value of `a` and one of `b`.
+pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    check_share("level", o.level)?
+    let (x, y) = (Sorted.from_slice(a)?, Sorted.from_slice(b)?)
+    let (na, nb) = (a.len(), b.len())
+    let pairs = na * nb
+    let all = Vec.with_capacity<f64>(na + nb)
+    for v in a { all.push(v - o.against) }
+    for v in b { all.push(v) }
+    let ranks = Ranks.from_slice(all)?
+    let (n1, n2, n) = (na.to_f64(), nb.to_f64(), (na + nb).to_f64())
+    let u = sum(ranks.values.view_of()[0..na]) - n1 * (n1 + 1.0) / 2.0
+    let differences = Pairs { left: x, right: y, sign: -1.0 }
+    let superiority: Option<Effect> = .Some(.Superiority(u / (n1 * n2)))
+    if ranks.ties == 0.0 && na < EXACT_LIMIT && nb < EXACT_LIMIT {
+        let ways = Ways.subsets(na, na + nb)
+        let j = Judgement { estimate: differences.estimate(pairs, o) { q => ways.below(q) }, p: ways.p_value(u.to_u64(), o.tail), statistic: u }
+        return j.finding(.MannWhitneyExact, .MedianDifference, o, .None, superiority, na + nb)
+    }
+    let spread = (n1 * n2 / 12.0 * (n + 1.0 - ranks.ties / (n * (n - 1.0)))).sqrt()
+    if !(spread > 0.0) { fail .NoSpread }
+    let middle = n1 * n2 / 2.0
+    let estimate = differences.estimate(pairs, o) { q => normal_below(q, middle, spread) }
+    Judgement { estimate, p: p_with_step(u - middle, spread, o.tail), statistic: u }.finding(.MannWhitneyNormal, .MedianDifference, o, .None, superiority, na + nb)
+}
+
+/// Whether paired changes tend to be above or below `against` (Wilcoxon's signed ranks). Changes equal to
+/// it say nothing and are left out, so `n` can be lower than the number of pairs.
+pub fn signed_rank_test(before: [f64], after: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    check_share("level", o.level)?
+    check_pairs(before, after, 1)?
+    let changes: Vec<f64> = [after[i] - before[i] - o.against for i in 0..before.len() if after[i] - before[i] != o.against]
+    if changes.len() == 0 { fail .NoSpread }
+    let ranks = Ranks.from_slice([c.abs() for c in changes])?
+    let count = changes.len()
+    let n = count.to_f64()
+    let w = sum([ranks.values[i] for i in 0..count if changes[i] > 0.0])
+    let kept = Sorted.from_vec([c + o.against for c in changes])?
+    let averages = Pairs { left: kept, right: kept, sign: 1.0 }
+    let pairs = count * (count + 1) / 2
+    if ranks.ties == 0.0 && count == before.len() && count < EXACT_LIMIT {
+        let ways = Ways.sums(count)
+        let j = Judgement { estimate: averages.estimate(pairs, o) { q => ways.below(q) }, p: ways.p_value(w.to_u64(), o.tail), statistic: w }
+        return j.finding(.WilcoxonExact, .MedianDifference, o, .None, .None, count)
+    }
+    let spread = (n * (n + 1.0) * (2.0 * n + 1.0) / 24.0 - ranks.ties / 48.0).sqrt()
+    let middle = n * (n + 1.0) / 4.0
+    let estimate = averages.estimate(pairs, o) { q => normal_below(q, middle, spread) }
+    Judgement { estimate, p: p_with_step(w - middle, spread, o.tail), statistic: w }.finding(.WilcoxonNormal, .MedianDifference, o, .None, .None, count)
+}
+
+/// The normal p-value of a count that moves in whole steps, so half a step counts as no evidence.
+priv fn p_with_step(off: f64, spread: f64, tail: dist.Tail) -> f64 {
+    let n = dist.Normal {}
+    match tail {
+        .Greater => n.sf((off - 0.5) / spread)
+        .Less => n.cdf((off + 0.5) / spread)
+        .TwoSided => (2.0 * n.sf((off.abs() - 0.5) / spread)).min(1.0)
+    }
+}
+
+/// How many of the pairs an interval leaves out on a side, from the normal distribution.
+priv fn normal_below(q: f64, middle: f64, spread: f64) -> u64 {
+    (middle + spread * dist.Normal {}.quantile(q)).round().max(0.0).to_u64()
+}
+
+/// In how many ways a rank statistic can have each value when the groups don't differ.
+priv struct Ways { counts: Vec<f64>, total: f64 }
+
+/// For the Mann-Whitney count: all ways to choose `k` of the ranks 1 to `n`. Only additions, so nothing
+/// cancels.
+priv fn Ways.subsets(k: u64, n: u64) -> Ways {
+    let most = k * (n - k)
+    // at[j * (most + 1) + u]: ways to choose j ranks whose sum is u above the lowest possible.
+    let wide = most + 1
+    let at = Vec.filled<f64>((k + 1) * wide, 0.0)
+    at[0] = 1.0
+    for rank in 1..=n {
+        for step in 0..std.num.min(k, rank) {
+            let j = std.num.min(k, rank) - step
+            // A rank chosen as the j-th lowest adds what it is above j.
+            let extra = rank - j
+            for u in extra..wide { at[j * wide + u] += at[(j - 1) * wide + u - extra] }
+        }
+    }
+    Ways.new(at.view_of()[k * wide..].to_vec())
+}
+
+/// For signed ranks: all ways to choose any of the ranks 1 to `n`, by their sum.
+priv fn Ways.sums(n: u64) -> Ways {
+    let most = n * (n + 1) / 2
+    let counts = Vec.filled<f64>(most + 1, 0.0)
+    counts[0] = 1.0
+    for rank in 1..=n { for back in 0..most + 1 - rank { counts[most - back] += counts[most - back - rank] } }
+    Ways.new(move counts)
+}
+
+priv fn Ways.new(move counts: Vec<f64>) -> Ways {
+    let total = sum(counts)
+    Ways { counts: move counts, total }
+}
+
+/// The probability of at most `u`. The counts are symmetric, so this is also that of `most - u` or more.
+priv fn Ways.at_most(w: Ways, u: u64) -> f64 { sum(w.counts.view_of()[0..u + 1]) / w.total }
+
+priv fn Ways.p_value(w: Ways, u: u64, tail: dist.Tail) -> f64 {
+    let most = w.counts.len() - 1
+    match tail {
+        .Less => w.at_most(u)
+        .Greater => w.at_most(most - u)
+        .TwoSided => (2.0 * w.at_most(std.num.min(u, most - u))).min(1.0)
+    }
+}
+
+/// The lowest count with a probability of at least `q` at or below it.
+priv fn Ways.below(w: Ways, q: f64) -> u64 {
+    let so_far: f64 = 0.0
+    for u in 0..w.counts.len() {
+        so_far += w.counts[u]
+        if so_far / w.total >= q { return u }
+    }
+    w.counts.len() - 1
+}
+
+/// All differences between two groups, or all averages within one, without making a list of them.
+@derive(Copy)
+priv struct Pairs {
+    left: view Sorted
+    right: view Sorted
+    /// -1 for `left - right`, and 1 for the average of two values of the same group, each pair once.
+    sign: f64
+}
+
+priv fn Pairs.value(p: Pairs, i: u64, j: u64) -> f64 {
+    if p.sign < 0.0 { p.left.values[i] - p.right.values[j] } else { 0.5 * p.left.values[i] + 0.5 * p.right.values[j] }
+}
+
+/// How many pairs are at most `x`. One walk along both sorted lists.
+priv fn Pairs.count_at_most(p: Pairs, x: f64) -> u64 {
+    let (n, m) = (p.left.len(), p.right.len())
+    let count: u64 = 0
+    if p.sign < 0.0 {
+        let j: u64 = 0
+        for i in 0..n {
+            while j < m && p.value(i, j) > x { j += 1 }
+            count += m - j
+        }
+        return count
+    }
+    let j = m
+    for i in 0..n {
+        while j > 0 && p.value(i, j - 1) > x { j -= 1 }
+        // Only partners from i on, so that each pair counts once.
+        if j <= i { break }
+        count += j - i
+    }
+    count
+}
+
+/// The `k`-th lowest pair, from 0. Halves the range of floating-point numbers, so it is exact.
+priv fn Pairs.kth(p: Pairs, k: u64) -> f64 {
+    let (a, b) = (p.left, p.right)
+    let (low, high): (f64, f64) = if p.sign < 0.0 { (a.min() - b.max(), a.max() - b.min()) } else { (a.min(), a.max()) }
+    let (from, to) = (place(low), place(high))
+    while from < to {
+        let mid = from + (to - from) / 2
+        if p.count_at_most(at_place(mid)) > k { to = mid } else { from = mid + 1 }
+    }
+    at_place(from)
+}
+
+/// Numbers in order get places in order, one apart when no other number fits in between.
+priv fn place(x: f64) -> u64 {
+    let bits = (x + 0.0).to_bits()
+    if bits >> 63 == 0 { bits + (1 << 63) } else { ~bits }
+}
+
+priv fn at_place(p: u64) -> f64 { std.f64.from_bits(if p >> 63 == 1 { p - (1 << 63) } else { ~p }) }
+
+/// The median pair, with an interval that leaves out `below(q)` pairs on each side.
+priv fn Pairs.estimate(p: Pairs, pairs: u64, o: TestOptions, below: f64 -> u64) -> Estimate {
+    let value = 0.5 * p.kth((pairs - 1) / 2) + 0.5 * p.kth(pairs / 2)
+    let (left, right) = o.outside()
+    // Leaving out no pairs at all still gives a finite end, the most extreme pair.
+    let low = if left > 0.0 { p.kth(std.num.max(below(left), 1) - 1) } else { std.f64.NEG_INFINITY }
+    let high = if right > 0.0 { p.kth(pairs - std.num.max(below(right), 1)) } else { std.f64.INFINITY }
+    Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
+}

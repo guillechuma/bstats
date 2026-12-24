@@ -1,0 +1,99 @@
+/// What every test and interval gives back.
+namespace bstats
+
+/// Where the true value probably is. With a one-sided test one end is infinite, which is `null` in JSON.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Interval { pub low: f64, pub high: f64, pub level: f64 }
+
+pub fn Interval.contains(i: Interval, x: f64) -> bool { x >= i.low && x <= i.high }
+
+/// A number worked out from a sample, and how far it can be from the truth.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Estimate {
+    pub value: f64
+    /// The standard error. Missing when the method doesn't work with one.
+    @std.Json(omit_empty) pub error: Option<f64>
+    pub interval: Interval
+}
+
+/// What an estimate is about.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares }
+
+/// The size of a difference in terms that don't depend on the unit.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Effect {
+    /// The difference in standard deviations, corrected for small samples (Hedges' g).
+    HedgesG(f64)
+    /// The chance that a random value of the first group is above one of the second. 0.5 is no difference.
+    Superiority(f64)
+    /// The share of the variation in y that x accounts for.
+    RSquared(f64)
+}
+
+/// The answer of a test: what was estimated, how sure it is, how large, and how surprising.
+@derive(Eq, Show, std.Json)
+pub struct Finding {
+    pub method: Method
+    pub measure: Measure
+    pub estimate: Estimate
+    /// How surprising the data would be if the true value were `against`.
+    pub p: f64
+    pub against: f64
+    pub tail: dist.Tail
+    pub statistic: f64
+    /// Degrees of freedom, for tests that have them.
+    @std.Json(omit_empty) pub df: Option<f64>
+    @std.Json(omit_empty) pub effect: Option<Effect>
+    /// How many values or pairs were used.
+    pub n: u64
+}
+
+/// Choices every test takes. Write only the ones to change: `welch_test(a, b, tail: .Greater)`.
+@derive(Copy, Eq, Show)
+pub struct TestOptions {
+    /// `.Greater` asks whether the true value is above `against`, `.Less` whether it is below.
+    pub tail: dist.Tail = .TwoSided
+    /// The confidence level of the interval.
+    pub level: f64 = 0.95
+    /// The true value to test against.
+    pub against: f64 = 0.0
+}
+
+/// An estimate and how surprising it is, before it is known what it is about.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Judgement { pub estimate: Estimate, pub p: f64, pub statistic: f64 }
+
+/// The interval and p-value for any estimate whose error follows a known distribution. Most tests here
+/// are this function with different inputs, and new ones can be too:
+///
+///     bstats.judge(0.8, 0.3, bstats.dist.Normal {})?.p
+pub fn judge<D: dist.Continuous>(value: f64, error: f64, d: D, o: TestOptions = TestOptions {}) -> Judgement fails { Error } {
+    check_share("level", o.level)?
+    if !(error > 0.0) { fail .NoSpread }
+    let statistic = (value - o.against) / error
+    let (below, above) = o.outside()
+    let interval = Interval { low: value + error * d.quantile(below), high: value + error * d.upper_quantile(above), level: o.level }
+    Judgement { estimate: Estimate { value, error: .Some(error), interval }, p: dist.p_value(d, statistic, o.tail), statistic }
+}
+
+/// The shares an interval leaves out below and above it. A side without an end leaves out nothing.
+pub fn TestOptions.outside(o: TestOptions) -> (f64, f64) {
+    let out = 1.0 - o.level
+    match o.tail {
+        .TwoSided => (out / 2.0, out / 2.0)
+        .Less => (0.0, out)
+        .Greater => (out, 0.0)
+    }
+}
+
+/// Says what the judgement is about.
+pub fn Judgement.finding(j: Judgement, method: Method, measure: Measure, o: TestOptions, df: Option<f64>, effect: Option<Effect>, n: u64) -> Finding {
+    Finding { method, measure, estimate: j.estimate, p: j.p, against: o.against, tail: o.tail, statistic: j.statistic, df, effect, n }
+}

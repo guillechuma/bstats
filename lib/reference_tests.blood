@@ -1,0 +1,96 @@
+/// Compares with SciPy and statsmodels. See tools/update_test_answers.py.
+namespace bstats
+
+@derive(Copy, std.Json)
+struct Want { value: f64, low: Option<f64>, high: Option<f64>, p: f64, statistic: f64 }
+@derive(std.Json)
+struct SummaryCase { name: str, xs: Vec<f64>, numbers: Vec<f64>, quantiles: Vec<f64>, ranks: Vec<f64> }
+@derive(std.Json)
+struct GroupsCase { name: str, a: Vec<f64>, b: Vec<f64>, tail: dist.Tail, level: f64, welch: Want, pooled: Want, ranks: Want, superiority: f64, hedges: f64 }
+@derive(std.Json)
+struct PairsCase { name: str, x: Vec<f64>, y: Vec<f64>, tail: dist.Tail, level: f64, paired: Want, signed: Want, pearson: Want, spearman: Want, line: Vec<f64>, at: Vec<f64> }
+@derive(std.Json)
+struct ShareCase { hits: u64, n: u64, against: f64, tail: dist.Tail, want: Want }
+@derive(std.Json)
+struct SharesCase { hits: Vec<u64>, n: Vec<u64>, want: Want }
+@derive(std.Json)
+struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+
+priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
+
+/// Whether two numbers agree to about 11 digits, saying so when they don't.
+priv fn near(what: str, got: f64, want: f64) -> bool {
+    // Only numbers that should be about 0 may be a little off it. A tiny p-value has to be right.
+    let ok = got == want || (got - want).abs() <= 1.0e-11 * want.abs() || (!what.ends_with(" p") && (got - want).abs() < 1.0e-14)
+    if !ok { let _ = dbg("$what: got $got, want $want") }
+    ok
+}
+
+/// Without the first `&&` that fails hiding the others.
+priv fn matches(what: str, f: Finding, w: Want) -> bool {
+    let i = f.estimate.interval
+    let parts: Vec<bool> = [
+        near("$what value", f.estimate.value, w.value), near("$what p", f.p, w.p), near("$what statistic", f.statistic, w.statistic)
+        near("$what low", i.low, w.low ?? std.f64.NEG_INFINITY), near("$what high", i.high, w.high ?? std.f64.INFINITY)
+    ]
+    !parts.contains(false)
+}
+
+test "summaries match pandas and NumPy" {
+    for c in answers()?.summaries {
+        let (m, s) = (Moments.from_slice(c.xs)?, Sorted.from_slice(c.xs)?)
+        let got = [m.mean(), m.variance()?, m.standard_error()?, m.skewness()?, m.excess_kurtosis()?, s.mad()]
+        // Far from zero pandas itself loses digits, so only the exact cases are compared there.
+        for i in 0..got.len() { if c.name != "far from zero" || i < 3 || i == 5 { assert near("${c.name} number $i", got[i], c.numbers[i]) } }
+        for (i, p) in [(0u64, 0.0f64), (1, 0.1), (2, 0.25), (3, 0.5), (4, 0.75), (5, 0.99), (6, 1.0)] { assert near("${c.name} quantile $p", s.quantile(p), c.quantiles[i]) }
+        assert Ranks.from_slice(c.xs)?.values == c.ranks
+    }
+}
+
+test "two groups match SciPy" {
+    for c in answers()?.groups {
+        let o = TestOptions { tail: c.tail, level: c.level }
+        let w = welch_test(c.a, c.b, o)?
+        assert matches("${c.name} welch", w, c.welch)
+        assert matches("${c.name} pooled", pooled_test(c.a, c.b, o)?, c.pooled)
+        assert w.effect is .Some(.HedgesG(g)) && near("${c.name} g", g, c.hedges)
+        let r = mann_whitney_test(c.a, c.b, o)?
+        assert matches("${c.name} ranks", r, c.ranks)
+        assert r.effect is .Some(.Superiority(s)) && near("${c.name} superiority", s, c.superiority)
+    }
+}
+
+test "pairs and lines match SciPy and statsmodels" {
+    for c in answers()?.pairs {
+        let o = TestOptions { tail: c.tail, level: c.level }
+        assert matches("${c.name} paired", paired_test(c.x, c.y, o)?, c.paired)
+        assert matches("${c.name} signed", signed_rank_test(c.x, c.y, o)?, c.signed)
+        assert matches("${c.name} pearson", pearson_test(c.x, c.y, o)?, c.pearson)
+        assert matches("${c.name} spearman", spearman_test(c.x, c.y, o)?, c.spearman)
+        let l = Line.fit(c.x, c.y)?
+        let s = l.slope_test(level: c.level)?
+        let got = [l.slope, l.intercept, l.residual_sd, l.r_squared, s.estimate.error ?? 0.0, s.p, s.estimate.interval.low, s.estimate.interval.high]
+        for i in 0..got.len() { assert near("${c.name} line $i", got[i], c.line[i]) }
+        let (mean, next) = (l.mean_at(c.at[0], c.level)?, l.next_at(c.at[0], c.level)?)
+        let ends = [mean.value, mean.interval.low, mean.interval.high, next.interval.low, next.interval.high]
+        for i in 0..ends.len() { assert near("${c.name} at $i", ends[i], c.at[i + 1]) }
+    }
+}
+
+test "shares match SciPy and statsmodels" {
+    let all = answers()?
+    for c in all.shares {
+        let f = proportion_test(c.hits, c.n, c.against, tail: c.tail)?
+        // SciPy ends one-sided intervals at 0 and 1 too.
+        assert matches("${c.hits} of ${c.n}", f, c.want)
+    }
+    for c in all.two_shares { assert matches("${c.hits[0]} against ${c.hits[1]}", proportion_difference_test(c.hits[0], c.n[0], c.hits[1], c.n[1])?, c.want) }
+}
+
+test "adjusted p-values match statsmodels" {
+    let all = answers()?
+    for (i, method) in [(0u64, Adjustment.Bonferroni), (1, .Holm), (2, .BenjaminiHochberg)] {
+        let got = adjust(all.ps, method)?
+        for k in 0..got.len() { assert near("$method $k", got[k], all.adjusted[i][k]) }
+    }
+}

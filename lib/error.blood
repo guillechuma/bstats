@@ -1,0 +1,59 @@
+/// Statistics from small parts: sums, moments, order, distributions, and the tests and intervals built
+/// on them. Nothing here reads files, prints or keeps state.
+namespace bstats
+
+/// Why there is no answer. Every function that can't give a meaningful number fails with one of these,
+/// so a NaN never comes out by surprise.
+@derive(Eq, Show, std.Json)
+pub enum Error {
+    /// Fewer values than the method needs.
+    TooFew { need: u64, got: u64 }
+    /// The value at this position is NaN or infinite. Leave missing values out first.
+    NotFinite { at: u64 }
+    /// All values are equal, so there is nothing to measure a difference against.
+    NoSpread
+    /// Two lists that go together in pairs have different lengths.
+    UnequalLengths { left: u64, right: u64 }
+    /// An option or argument is outside the range that makes sense.
+    OutOfRange { name: str, value: f64, low: f64, high: f64 }
+}
+
+/// A stable name for the kind of error, for programs to match on.
+pub fn Error.code(e: Error) -> str {
+    match e {
+        .TooFew { .. } => "too_few"
+        .NotFinite { .. } => "not_finite"
+        .NoSpread => "no_spread"
+        .UnequalLengths { .. } => "unequal_lengths"
+        .OutOfRange { .. } => "out_of_range"
+    }
+}
+
+/// The error as a sentence.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .TooFew { need, got } => "this needs at least $need values, and there are $got"
+        .NotFinite { at } => "value ${at + 1} is not a finite number"
+        .NoSpread => "all values are equal, so there is no spread to compare with"
+        .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
+        .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
+    }
+}
+
+/// Fails unless there are at least `need` values and all of them are finite.
+pub fn check(xs: [f64], need: u64) fails { Error } {
+    if xs.len() < need { fail .TooFew { need, got: xs.len() } }
+    for i in 0..xs.len() { if !xs[i].is_finite() { fail .NotFinite { at: i } } }
+}
+
+/// Fails unless the lists have the same length, at least `need`, and all values are finite.
+pub fn check_pairs(xs: [f64], ys: [f64], need: u64) fails { Error } {
+    if xs.len() != ys.len() { fail .UnequalLengths { left: xs.len(), right: ys.len() } }
+    check(xs, need)?
+    check(ys, need)?
+}
+
+/// Fails unless `value` is strictly between 0 and 1, as a confidence level has to be.
+priv fn check_share(name: str, value: f64) fails { Error } {
+    if !(value > 0.0 && value < 1.0) { fail .OutOfRange { name: name.clone(), value, low: 0.0, high: 1.0 } }
+}

@@ -1,0 +1,91 @@
+/// What sorting tells: medians, quantiles, ranks and outliers.
+namespace bstats
+
+/// At least one finite number, in order. Having one means the values were checked, so its methods can't
+/// fail and don't sort again.
+@derive(Eq, Show)
+pub struct Sorted { priv values: Vec<f64> }
+
+/// Copies and sorts the values.
+pub fn Sorted.from_slice(xs: [f64]) -> Sorted fails { Error } { Sorted.from_vec(xs.to_vec())? }
+
+/// Sorts the values in place, without a copy.
+pub fn Sorted.from_vec(move xs: Vec<f64>) -> Sorted fails { Error } {
+    check(xs, 1)?
+    std.slice.sort_f64(mut xs)
+    Sorted { values: move xs }
+}
+
+pub fn Sorted.len(s: Sorted) -> u64 { s.values.len() }
+pub fn Sorted.as_slice(s: Sorted) -> [f64] { s.values.view_of() }
+pub fn Sorted.min(s: Sorted) -> f64 { s.values[0] }
+pub fn Sorted.max(s: Sorted) -> f64 { s.values[s.values.len() - 1] }
+
+/// The value with a share `p` of the others below it, straight between neighbors as in R and NumPy. A p
+/// outside 0 to 1 gives the nearest end.
+pub fn Sorted.quantile(s: Sorted, p: f64) -> f64 {
+    let last = s.values.len() - 1
+    let at = p.max(0.0).min(1.0) * last.to_f64()
+    let i = std.num.min(at.floor().to_u64(), last)
+    if i == last { return s.values[last] }
+    s.values[i] + (at - i.to_f64()) * (s.values[i + 1] - s.values[i])
+}
+
+pub fn Sorted.median(s: Sorted) -> f64 { s.quantile(0.5) }
+
+/// The first and third quartile.
+pub fn Sorted.quartiles(s: Sorted) -> (f64, f64) { (s.quantile(0.25), s.quantile(0.75)) }
+
+/// The width of the middle half.
+pub fn Sorted.iqr(s: Sorted) -> f64 { let (low, high) = s.quartiles(); high - low }
+
+/// The median distance from the median. One wild value hardly moves it.
+pub fn Sorted.mad(s: Sorted) -> f64 {
+    let middle = s.median()
+    let far: Vec<f64> = [(x - middle).abs() for x in s.values]
+    std.slice.sort_f64(mut far)
+    Sorted { values: move far }.median()
+}
+
+/// How many values are at most `x`.
+pub fn Sorted.count_at_most(s: Sorted, x: f64) -> u64 {
+    let (low, high): (u64, u64) = (0, s.values.len())
+    while low < high {
+        let mid = low + (high - low) / 2
+        if s.values[mid] <= x { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Values more than 1.5 times the width of the middle half away from it, as in a box plot.
+pub fn Sorted.outliers(s: Sorted) -> Vec<f64> {
+    let (low, high) = s.quartiles()
+    let reach = 1.5 * (high - low)
+    [x for x in s.values if x < low - reach || x > high + reach]
+}
+
+/// The place of each value when sorted, from 1. Equal values share the average of their places.
+@derive(Eq, Show)
+pub struct Ranks {
+    pub values: Vec<f64>
+    /// The sum of `t^3 - t` over groups of t equal values, which corrections for ties need. 0 without ties.
+    pub ties: f64
+}
+
+pub fn Ranks.from_slice(xs: [f64]) -> Ranks fails { Error } {
+    check(xs, 1)?
+    let order: Vec<u64> = [i for i in 0..xs.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => xs[a].cmp(xs[b]) })
+    let values = Vec.filled<f64>(xs.len(), 0.0)
+    let ties: f64 = 0.0
+    let from: u64 = 0
+    while from < order.len() {
+        let to = from + 1
+        while to < order.len() && xs[order[to]] == xs[order[from]] { to += 1 }
+        let t = (to - from).to_f64()
+        for i in from..to { values[order[i]] = (from + to + 1).to_f64() / 2.0 }
+        ties += t * t * t - t
+        from = to
+    }
+    Ranks { values: move values, ties }
+}

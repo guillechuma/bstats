@@ -1,0 +1,32 @@
+/// Sums that don't lose small numbers next to large ones.
+namespace bstats
+
+/// A running total that also adds up what rounding lost (Neumaier's method).
+///
+///     let s = bstats.Sum.new()
+///     for x in xs { s.push(x) }
+///     s.total()
+@derive(Copy, Eq, Show)
+pub struct Sum { priv rounded: f64, priv lost: f64 }
+
+pub fn Sum.new() -> Sum { Sum { rounded: 0.0, lost: 0.0 } }
+
+pub fn Sum.push(mut s: Sum, x: f64) {
+    let next = s.rounded + x
+    s.lost += if s.rounded.abs() >= x.abs() { (s.rounded - next) + x } else { (x - next) + s.rounded }
+    s.rounded = next
+}
+
+/// Adds everything another total has seen, for work split into parts.
+pub fn Sum.merge(mut s: Sum, other: Sum) {
+    s.push(other.rounded)
+    s.lost += other.lost
+}
+
+pub fn Sum.total(s: Sum) -> f64 { s.rounded + s.lost }
+
+pub fn sum(xs: [f64]) -> f64 {
+    let s = Sum.new()
+    for x in xs { s.push(x) }
+    s.total()
+}

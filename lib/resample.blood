@@ -1,0 +1,94 @@
+/// Intervals and tests for any statistic, by drawing from the data again and again. The same seed always
+/// gives the same answer.
+namespace bstats
+
+@derive(Copy, Eq, Show)
+pub struct ResampleOptions {
+    pub seed: u64 = 1
+    /// How often to draw. More is slower and steadier.
+    pub draws: u64 = 10000
+    pub level: f64 = 0.95
+}
+
+priv fn check_draws(o: ResampleOptions) fails { Error } {
+    check_share("level", o.level)?
+    if o.draws < 100 { fail .OutOfRange { name: "draws", value: o.draws.to_f64(), low: 100.0, high: std.f64.INFINITY } }
+}
+
+/// An interval for any number worked out from one list (bootstrap, corrected for bias and skew: BCa).
+///
+///     bstats.bootstrap(xs, bstats.ResampleOptions { seed: 7 }) { s => my_statistic(s) }?
+///
+/// The statistic gets unsorted values, and should give a finite number for any of them.
+pub fn bootstrap(xs: [f64], o: ResampleOptions = ResampleOptions {}, statistic: [f64] -> f64) -> Estimate fails { Error } {
+    check(xs, 3)?
+    check_draws(o)?
+    let value = statistic(xs)
+    let r = std.rand.seeded(o.seed)
+    let draw = xs.to_vec()
+    let seen = Vec.with_capacity<f64>(o.draws)
+    let (below, equal): (u64, u64) = (0, 0)
+    for _ in 0..o.draws {
+        for x in mut draw { x = xs[r.below(xs.len())] }
+        let s = statistic(draw)
+        if s < value { below += 1 } else if s == value { equal += 1 }
+        seen.push(s)
+    }
+    let spread = Moments.from_slice(seen)?
+    let sorted = Sorted.from_vec(move seen)?
+    if sorted.min() == sorted.max() { fail .NoSpread }
+    // How far the draws are off to one side of the value.
+    let share = (below.to_f64() + 0.5 * equal.to_f64()) / o.draws.to_f64()
+    let half = 0.5 / o.draws.to_f64()
+    let normal = dist.Normal {}
+    let bias = normal.quantile(share.max(half).min(1.0 - half))
+    // How the spread changes with the value, from leaving out one value at a time.
+    let without: Vec<f64> = []
+    let rest = xs[1..].to_vec()
+    for i in 0..xs.len() {
+        without.push(statistic(rest))
+        if i < rest.len() { rest[i] = xs[i] }
+    }
+    let m = Moments.from_slice(without)?
+    let skew = if m.m2 > 0.0 { -m.m3 / (6.0 * std.f64.pow(m.m2, 1.5)) } else { 0.0 }
+    let out = (1.0 - o.level) / 2.0
+    let low = end_at(sorted, normal, bias, skew, normal.quantile(out))
+    let high = end_at(sorted, normal, bias, skew, normal.upper_quantile(out))
+    Estimate { value, error: .Some(spread.sd()?), interval: Interval { low, high, level: o.level } }
+}
+
+priv fn end_at(sorted: Sorted, normal: dist.Normal, bias: f64, skew: f64, z: f64) -> f64 {
+    sorted.quantile(normal.cdf(bias + (bias + z) / (1.0 - skew * (bias + z))))
+}
+
+/// How often shuffling who is in which group gives a difference at least as large as the real one. The
+/// p-value is never 0: with 10,000 draws the lowest is about 0.0001.
+///
+///     bstats.permutation_test(a, b) { x, y => middle(x) - middle(y) }?
+///
+/// The statistic should be around 0 when the groups don't differ.
+pub fn permutation_test(a: [f64], b: [f64], tail: dist.Tail = .TwoSided, o: ResampleOptions = ResampleOptions {}, statistic: ([f64], [f64]) -> f64) -> f64 fails { Error } {
+    check(a, 1)?
+    check(b, 1)?
+    check_draws(o)?
+    let seen = statistic(a, b)
+    // Sums in another order can differ in their last digits.
+    let slack = 1.0e-12 * seen.abs()
+    let all = a.to_vec()
+    for x in b { all.push(x) }
+    let r = std.rand.seeded(o.seed)
+    let (above, below): (u64, u64) = (0, 0)
+    for _ in 0..o.draws {
+        r.shuffle(mut all)
+        let s = statistic(all[0..a.len()], all[a.len()..])
+        if s >= seen - slack { above += 1 }
+        if s <= seen + slack { below += 1 }
+    }
+    // The real grouping is one of the possible ones, so it counts too.
+    let whole = (o.draws + 1).to_f64()
+    match tail {
+        .Greater => (above + 1).to_f64() / whole
+        .Less => (below + 1).to_f64() / whole
+        .TwoSided => (2.0 * (std.num.min(above, below) + 1).to_f64() / whole).min(1.0)
+    }
+}

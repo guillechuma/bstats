@@ -1,0 +1,46 @@
+/// Corrections for looking at many p-values at once. Of 20 tests without any real effect, one is below
+/// 0.05 on average.
+namespace bstats
+
+@derive(Copy, Eq, Show, std.Json, cli.Value)
+@std.Json(rename_all: "snake_case")
+pub enum Adjustment {
+    None
+    /// Controls the chance of any false finding. Simple, but never better than Holm.
+    Bonferroni
+    /// Controls the chance of any false finding. For a handful of planned comparisons.
+    Holm
+    /// Controls the share of false findings among all findings. For screening many things.
+    BenjaminiHochberg
+}
+
+/// The adjusted p-values, in the order given. Compare them with the same limit as before.
+pub fn adjust(ps: [f64], method: Adjustment) -> Vec<f64> fails { Error } {
+    for p in ps { if !(p >= 0.0 && p <= 1.0) { fail .OutOfRange { name: "p", value: p, low: 0.0, high: 1.0 } } }
+    let n = ps.len()
+    let order: Vec<u64> = [i for i in 0..n]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => ps[a].cmp(ps[b]) })
+    let out = ps.to_vec()
+    match method {
+        .None => ()
+        .Bonferroni => for p in mut out { p = (p * n.to_f64()).min(1.0) }
+        // From the lowest up: none can end up below one that was lower.
+        .Holm => {
+            let least: f64 = 0.0
+            for i in 0..n {
+                least = least.max((ps[order[i]] * (n - i).to_f64()).min(1.0))
+                out[order[i]] = least
+            }
+        }
+        // From the highest down: none can end up above one that was higher.
+        .BenjaminiHochberg => {
+            let most: f64 = 1.0
+            for back in 0..n {
+                let i = n - 1 - back
+                most = most.min(ps[order[i]] * n.to_f64() / (i + 1).to_f64())
+                out[order[i]] = most
+            }
+        }
+    }
+    out
+}

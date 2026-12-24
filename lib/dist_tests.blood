@@ -1,0 +1,56 @@
+namespace bstats.dist
+
+/// How far `got` is from `want`, as a share of `want`.
+priv fn off(got: f64, want: f64) -> f64 { if got == want { 0.0 } else { (got - want).abs() / want.abs() } }
+
+/// Compares one distribution with the exact answers at one point, and its quantiles with the point.
+priv fn agrees<D: Continuous>(name: str, d: D, x: f64, pdf: f64, lower: f64, upper: f64, limit: f64) -> bool {
+    let t = d.tails(x)
+    let worst = off(d.pdf(x), pdf).max(off(t.lower, lower)).max(off(t.upper, upper))
+    let back = if lower < upper { d.quantile(lower) } else { d.upper_quantile(upper) }
+    // A quantile can only be as exact as the tail allows: far from flat, and not where x is 0.
+    let slack = limit * (1.0 + lower.min(upper) / (pdf * x.abs()))
+    let ok = worst <= limit && (x == 0.0 || off(back, x) <= slack)
+    if !ok { let _ = dbg("$name at $x: density and tails off by $worst, quantile gives $back") }
+    ok
+}
+
+test "distributions agree with exact answers, and quantiles find the way back" {
+    let bad: u64 = 0
+    for (x, p, l, u) in NORMAL { if !agrees("normal", Normal {}, x, p, l, u, 2.0e-13) { bad += 1 } }
+    for (v, x, p, l, u) in STUDENT { if !agrees("t $v", StudentT { df: v }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (v, x, p, l, u) in CHI { if !agrees("chi $v", ChiSquared { df: v }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (a, b, x, p, l, u) in BETA { if !agrees("beta $a $b", Beta { a, b }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (a, b, x, p, l, u) in FISHER { if !agrees("F $a $b", FisherF { df1: a, df2: b }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    assert bad == 0
+}
+
+test "counts agree with exact answers" {
+    let bad: u64 = 0
+    for (n, p, k, pmf, l, u) in BINOMIAL {
+        let d = Binomial { trials: n.to_u64(), p }
+        let t = d.tails(k.to_u64())
+        let worst = off(d.pmf(k.to_u64()), pmf).max(off(t.lower, l)).max(off(t.upper, u))
+        if worst > 1.0e-13 { bad += 1; let _ = dbg("binomial $n $p at $k is off by $worst") }
+    }
+    for (mean, k, pmf, l, u) in POISSON {
+        let d = Poisson { mean }
+        let t = d.tails(k.to_u64())
+        let worst = off(d.pmf(k.to_u64()), pmf).max(off(t.lower, l)).max(off(t.upper, u))
+        if worst > 1.0e-13 { bad += 1; let _ = dbg("poisson $mean at $k is off by $worst") }
+    }
+    for (a, b, gamma, beta, _) in LOGS {
+        let worst = off(bstats.special.ln_gamma(a), gamma).max(off(bstats.special.ln_beta(a, b), beta))
+        if worst > 1.0e-14 { bad += 1; let _ = dbg("logs of $a $b are off by $worst") }
+    }
+    assert bad == 0
+}
+
+test "quantiles at the ends" {
+    let n = Normal {}
+    assert n.quantile(0.0) == std.f64.NEG_INFINITY && n.upper_quantile(0.0) == std.f64.INFINITY
+    assert n.quantile(0.5) == 0.0 && n.quantile(1.5).is_nan()
+    assert ChiSquared { df: 3.0 }.quantile(0.0) == 0.0
+    let (low, high) = central(StudentT { df: 9.0 }, 0.95)
+    assert low == -high && (high - 2.2621571627982055).abs() < 1.0e-14
+}
