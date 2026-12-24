@@ -60,6 +60,11 @@ for f in sorted(pathlib.Path("nist").glob("*.dat")):
         add("NIST "+n,"several",groups=list(g.values()))
     else:
         i=max(i for i,l in enumerate(t) if set(l.strip())=={"-"}); add("NIST "+n,"describe",a=[float(l) for l in t[i+1:] if l.strip()],q=[.5])
+q=random.Random(77)
+for i in range(60):
+    n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]
+    y=[x**3+x for x in a] if i%7==0 else [x+q.gauss(0,q.choice([.3,2])) if i%4 else float(round(x+q.gauss(0,1))) for x in a]
+    if len(set(y))>1: add(f"few pairs {i}","pairs",a=a,b=y,tail=T[i%3],level=L[i%4],q=[a[0]+.5])
 for c in C:
     for k,v in dict(name="",a=[],b=[],groups=[],counts=[],tail="two_sided",level=.95,against=0.0,q=[]).items(): c.setdefault(k,v)
     for k in ("a","b","q"): c[k]=[float(x) for x in c[k]]

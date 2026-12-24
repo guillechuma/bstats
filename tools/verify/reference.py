@@ -48,7 +48,7 @@ def run(c):
         go(signed)
         def corr():
             r=stats.pearsonr(a,b,alternative=t); ci=r.confidence_interval(lv); put("scipy",pearson__value=r.statistic,pearson__p=r.pvalue,pearson__low=ci.low,pearson__high=ci.high)
-            r=stats.spearmanr(a,b,alternative=t); put("scipy",spearman__value=r.statistic,spearman__p=r.pvalue)
+            r=stats.spearmanr(a,b,alternative=t); put("scipy",spearman__value=r.statistic,**({"spearman__p":r.pvalue} if len(a)>12 else {}))
         go(corr)
         def line():
             r=stats.linregress(a,b,alternative=t); put("scipy",slope__value=r.slope,slope__p=r.pvalue,slope__se=r.stderr,line__intercept=r.intercept,line__r2=r.rvalue**2)

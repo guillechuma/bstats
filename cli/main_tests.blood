@@ -120,6 +120,17 @@ test "compare takes two categories" {
     }
 }
 
+test "relate is careful with perfect order and exact lines" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("p.csv", std.bytes.of_str("x,bent,line\n1,2,2.54\n2,5,5.08\n3,6,7.62\n4,9,10.16\n5,30,12.7\n"))?
+        let (_, ranked) = bstats_with(["relate", "p.csv", "--x", "x", "--y", "bent", "--method", "spearman"])?
+        assert ranked.contains(r#""method":"spearman_exact""#) && ranked.contains("p = 0.017") && !ranked.contains("exact_line")
+        assert bstats_with(["relate", "p.csv", "--x", "x", "--y", "line"])?.1.contains("exact_line")
+        let (_, all) = bstats_with(["relate", "p.csv"])?
+        assert all.contains("one line for `x and line`")
+    }
+}
+
 test "relate compares every pair" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?

@@ -99,6 +99,22 @@ def two_groups(name, a, b, tail="two_sided", level=0.95):
     return out
 
 
+def orders_p(a, b, tail):
+    """The p-value from every order of `b`, counted by which of them are used up."""
+    a, b = [int(2 * v) for v in a], [int(2 * v) for v in b]
+    at = {(0, 0): 1}
+    for v in a:
+        new = {}
+        for (used, s), ways in at.items():
+            for j, w in enumerate(b):
+                if not used >> j & 1: new[used | 1 << j, s + v * w] = new.get((used | 1 << j, s + v * w), 0) + ways
+        at = new
+    seen, total = sum(v * w for v, w in zip(a, b)), math.factorial(len(a))
+    below = Fraction(sum(w for (_, s), w in at.items() if s <= seen), total)
+    above = Fraction(sum(w for (_, s), w in at.items() if s >= seen), total)
+    return float({"less": below, "greater": above, "two_sided": min(2 * min(below, above), 1)}[tail])
+
+
 def pairs(name, x, y, tail="two_sided", level=0.95):
     out = {"name": name, "x": x, "y": y, "tail": tail, "level": level}
     side = SIDES[tail]
@@ -125,9 +141,14 @@ def pairs(name, x, y, tail="two_sided", level=0.95):
     out["pearson"] = want(c.statistic, c.confidence_interval(level), c.pvalue, stat(c.statistic))
     s = stats.spearmanr(x, y, alternative=side)
     left, right = ends(tail, level)
-    spread = math.sqrt((1 + s.statistic**2 / 2) / (n0 - 3))
-    at = lambda q: math.tanh(math.atanh(s.statistic) + spread * q)
-    out["spearman"] = want(s.statistic, (at(stats.norm.ppf(left)) if left else -1, at(stats.norm.isf(right)) if right else 1), s.pvalue, stat(s.statistic))
+    sure = 1 - 6 / (n0**3 - n0)
+    near = max(min(s.statistic, sure), -sure)
+    spread = math.sqrt((1 + near**2 / 2) / (n0 - 3))
+    at = lambda q: math.tanh(math.atanh(near) + spread * q)
+    a, b = stats.rankdata(x), stats.rankdata(y)
+    p, by = (orders_p(a, b, tail), float(sum((a - b) ** 2))) if n0 <= 12 else (s.pvalue, stat(s.statistic))
+    if n0 <= 9: assert abs(p - min(1, stats.permutation_test((b,), lambda v: np.dot(a, v), permutation_type="pairings", n_resamples=np.inf, alternative=side).pvalue)) < 1e-9, name
+    out["spearman"] = want(s.statistic, (at(stats.norm.ppf(left)) if left else -1, at(stats.norm.isf(right)) if right else 1), p, by)
     fit = OLS(y, add_constant(x)).fit()
     line = stats.linregress(x, y)
     out["line"] = [fit.params[1], fit.params[0], math.sqrt(fit.scale), fit.rsquared, fit.bse[1], line.pvalue, *fit.conf_int(1 - level)[1]]
@@ -369,6 +390,9 @@ data = {
     ],
     "pairs": [
         pairs("small", x := draw(8, 10, 2), [v + r.gauss(0.8, 1) for v in x]),
+        pairs("few ties", [1, 2, 2, 4, 5, 7, 7, 8.5], [2, 1, 3, 3, 6, 5, 9, 9]),
+        pairs("few ties less", [1, 2, 2, 4, 5, 7, 7, 8], [6, 9, 5, 5, 3, 4, 1, 2], "less"),
+        pairs("twelve", [3, 1, 4, 1.5, 9, 2.6, 5, 3.5, 8, 9.7, 9.3, 2.3], [2, 7, 1, 8, 2.8, 1.8, 2.8, 4, 5, 9, 0.4, 5.2], "greater", 0.9),
         pairs("line", x30, [2 + 0.7 * v + r.gauss(0, 4) for v in x30]),
         pairs("falling", x30, [90 - 0.9 * v + r.gauss(0, 9) for v in x30], "less", 0.9),
         pairs("ties", x := draw(60, 5, 2, 0), [v + round(r.gauss(0.4, 1)) for v in x]),

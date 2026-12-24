@@ -8,12 +8,80 @@ pub fn pearson_test(xs: [f64], ys: [f64], o: TestOptions = TestOptions {}) -> Fi
     correlated(r, xs.len(), 1.0, .Pearson, .Correlation, o)?
 }
 
+/// Up to this many pairs, the p-value of a rank correlation counts every possible order.
+priv const EVERY_ORDER: u64 = 12
+
 /// Whether one goes up when the other does, straight or not (Spearman's correlation).
 pub fn spearman_test(xs: [f64], ys: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_pairs(xs, ys, 4)?
-    let r = Comoments.from_slices(Ranks.from_slice(xs)?.values, Ranks.from_slice(ys)?.values)?.correlation()?
+    let (a, b) = (Ranks.from_slice(xs)?.values, Ranks.from_slice(ys)?.values)
+    let r = Comoments.from_slices(a, b)?.correlation()?
+    let size = xs.len().to_f64()
+    // A few pairs in perfect order don't show that all others are. They count as half a step short of it.
+    let sure = 1.0 - 6.0 / (size * size * size - size)
+    let near = r.max(-sure).min(sure)
     // Ranks vary a bit more than normal values do (Bonett and Wright).
-    correlated(r, xs.len(), 1.0 + r * r / 2.0, .Spearman, .RankCorrelation, o)?
+    let f = correlated(near, xs.len(), 1.0 + near * near / 2.0, .Spearman, .RankCorrelation, o)?
+    f.estimate.value = r
+    f.estimate.interval.low = f.estimate.interval.low.min(r)
+    f.estimate.interval.high = f.estimate.interval.high.max(r)
+    if xs.len() <= EVERY_ORDER {
+        f.method = .SpearmanExact
+        f.p = p_of_every_order(a, b, o.tail)
+        f.statistic = sum([(a[i] - b[i]) * (a[i] - b[i]) for i in 0..a.len()])
+        f.df = .None
+        return f
+    }
+    f.statistic = r * ((size - 2.0) / ((1.0 - r) * (1.0 + r))).sqrt()
+    // No order is less likely than one of all, and Student's t doesn't know that.
+    let least = (-special.ln_gamma(size + 1.0)).exp()
+    let p = dist.p_value(dist.StudentT { df: size - 2.0 }, f.statistic, o.tail)
+    f.p = p.max(if o.tail is .TwoSided { 2.0 * least } else { least })
+    f
+}
+
+/// How often ranks in a random order go together at least this much. It also holds with ties.
+priv fn p_of_every_order(xs: [f64], ys: [f64], tail: dist.Tail) -> f64 {
+    let (a, b) = (in_steps(xs), in_steps(ys))
+    let n = a.len()
+    // ways[set][s]: orders that give the first xs the ys of `set`, with s as the sum of products.
+    let all = 1u64 << n
+    let ways: Vec<Vec<f64>> = [[] for _ in 0..all]
+    ways[0] = [1.0]
+    for set in 0..all - 1 {
+        let from = std.mem.take(mut ways[set])
+        let next = set.popcount()
+        for j in 0..n {
+            if (set >> j) & 1 == 1 { continue }
+            let (to, more) = (set | (1u64 << j), a[next] * b[j])
+            while ways[to].len() < from.len() + more { ways[to].push(0.0) }
+            for s in 0..from.len() { ways[to][s + more] += from[s] }
+        }
+    }
+    let seen: u64 = 0
+    for i in 0..n { seen += a[i] * b[i] }
+    let (total, below, above): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for s in 0..ways[all - 1].len() {
+        let w = ways[all - 1][s]
+        total += w
+        if s <= seen { below += w }
+        if s >= seen { above += w }
+    }
+    match tail {
+        .Less => below / total
+        .Greater => above / total
+        .TwoSided => (2.0 * below.min(above) / total).min(1.0)
+    }
+}
+
+/// Ranks as whole numbers from 0, as small as they go. Ties give halves.
+priv fn in_steps(ranks: [f64]) -> Vec<u64> {
+    let least = std.f64.INFINITY
+    for r in ranks { least = least.min(r) }
+    let out: Vec<u64> = [(2.0 * (r - least)).to_u64() for r in ranks]
+    let shared: u64 = 0
+    for x in out { let (p, q) = (shared, x); while q != 0 { let left = p % q; p = q; q = left }; shared = p }
+    [x / std.num.max(shared, 1) for x in out]
 }
 
 /// The interval comes from Fisher's transform, where a correlation has nearly normal errors.

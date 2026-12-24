@@ -1,7 +1,7 @@
 """The exact answer for the cases where libraries lose digits: fractions, and integrals with 30 digits or more."""
 import json, collections
 from fractions import Fraction as F
-import mpmath as m
+import mpmath as m, numpy as np
 m.mp.dps=50
 B={r["id"]:dict(zip(r["keys"],r["values"])) for r in json.load(open("bstats.json"))}; C={c["id"]:c for c in json.load(open("cases.json"))}
 out={i:{} for i in C}
@@ -37,6 +37,20 @@ for i,c in C.items():
     if c["kind"]=="describe":
         e=[B[i][k] for k in B[i] if k.startswith("edge")]
         for j in range(len(e)-1): judge(i,f"bin{j}",sum(e[j]<=v<e[j+1] for v in c["a"]))
+    if c["kind"]=="pairs":
+        n=len(c["a"]); rank=lambda x:[2*sum(w<v for w in x)+sum(w==v for w in x)-1 for v in x]; a,b=rank(c["a"]),rank(c["b"]); seen=sum(v*w for v,w in zip(a,b)); share=None
+        if n<=12:
+            top=sum(v*w for v,w in zip(sorted(a),sorted(b)))+1; at={0:np.eye(1,top,dtype=np.int64)[0]}
+            for v in a:
+                new={}
+                for used,ways in at.items():
+                    for j,w in enumerate(b):
+                        if used>>j&1: continue
+                        to=new.setdefault(used|1<<j,np.zeros(top,dtype=np.int64)); to[v*w:]+=ways[:top-v*w]
+                at=new
+            ways=at[(1<<n)-1]; total=int(ways.sum()); share=F(int(ways[:seen+1].sum()),total),F(int(ways[seen:].sum()),total)
+        elif len(set(a))==len(set(b))==n and (a==b or a==[2*n-2-v for v in b]): share=(F(1),F(1,int(m.factorial(n))))[::1 if a==b else -1]
+        if share: below,above=share; judge(i,"spearman.p",{"less":below,"greater":above,"two_sided":min(2*min(below,above),F(1))}[c["tail"]])
     if c["kind"]=="crossed":
         g=[[F(x) for x in v] for v in c["groups"]]; n=[len(v) for v in g]; mu=[sum(v)/len(v) for v in g]; V=[sum((x-k)**2 for x in v)/(len(v)-1) for v,k in zip(g,mu)]
         rows,wide=int(c["q"][0]),int(c["q"][1]); k=rows*wide; N=sum(n); pooled=sum(v*(x-1) for v,x in zip(V,n))/(N-k); w=[F(x) for x in c["b"]]; value=sum(x*y for x,y in zip(w,mu))

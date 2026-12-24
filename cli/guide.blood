@@ -158,7 +158,8 @@ priv const METHODS: str = """
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
-- **relate** has Fisher's interval, wider for ranks (Bonett and Wright).
+- **relate** has Fisher's interval, wider for ranks (Bonett and Wright). For ranks of up to 12 rows the p-value
+  counts every possible order, also with ties. Above that it comes from Student's t, as in SciPy.
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
   is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight,
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.

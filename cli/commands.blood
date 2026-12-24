@@ -396,8 +396,12 @@ priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
     let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of $x and $y"
     r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None })
     if a.method is .Pearson && (p - s).abs() > 0.15 { r.note("not_straight", "the rank correlation is ${short(s)}, quite different from ${short(p)}, so the relation is bent or a few points decide it", "--method spearman, and plot the points") }
+    if a.method is .Pearson && p.abs() > EXACT_LINE { r.note("exact_line", "every point is on one line, so one column is probably worked out from the other. The p-value and interval mean nothing then", "") }
     r
 }
+
+/// A correlation beyond this is a line, apart from rounding.
+priv const EXACT_LINE: f64 = 0.999999999999
 
 /// Every pair of columns with numbers, or of the ones asked for. Each pair uses the rows that have both.
 priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
@@ -427,7 +431,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     if names.len() > MOST_GROUPS { fail Problem { code: "too_many_pairs", at: "--column", message: "${names.len()} columns make ${names.len() * (names.len() - 1) / 2} pairs", suggest: "choose up to $MOST_GROUPS with --column" } }
     if dropped.len() > 0 { r.note("columns_left_out", "${listed(dropped)} ${if dropped.len() == 1 { "is" } else { "are" }} not numbers, or the same in every row", "") }
     let table: Vec<Vec<Option<f64>>> = [[if i == j { Option.Some(1.0f64) } else { .None } for j in 0..names.len()] for i in 0..names.len()]
-    let bent: Vec<str> = []
+    let (bent, lines): (Vec<str>, Vec<str>) = ([], [])
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     let rows = Vec.filled<bool>(t.rows, false)
     let (fewest, most) = (t.rows, 0u64)
@@ -445,6 +449,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
         most = std.num.max(most, x.len())
         let (straight, ranked) = found
         if a.method is .Pearson && (straight.estimate.value - ranked.estimate.value).abs() > 0.15 { bent.push("${names[i]} and ${names[j]}") }
+        if a.method is .Pearson && straight.estimate.value.abs() > EXACT_LINE { lines.push("${names[i]} and ${names[j]}") }
         let f = match a.method { .Pearson => straight.clone(), .Spearman => ranked.clone() }
         table[i][j] = .Some(f.estimate.value)
         table[j][i] = .Some(f.estimate.value)
@@ -465,6 +470,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     }
     note_corrected(mut r, several)
     if bent.len() > 0 { r.note("not_straight", "the rank correlation is quite different for ${listed(bent)}, so those relations are bent or a few points decide them", "--method spearman, and plot the points") }
+    if lines.len() > 0 { r.note("exact_line", "every point is on one line for ${listed(lines)}, so one column is probably worked out from the other. Their p-values and intervals mean nothing then", "") }
     r.correlations = .Some(Correlations { columns: move names, values: move table })
     r
 }

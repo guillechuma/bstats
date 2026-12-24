@@ -37,6 +37,7 @@ writes that sentence, because it is what people copy into reports.
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
 | A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
 | Welch and James for two categories | With uneven spreads and sizes, classic analysis of variance had p < 0.05 in 12% to 27% of simulations without a difference. This had 4% to 6% with 8 or more values in each combination |
+| Few rows in perfect order get an interval below 1 | From 1 to 1 it held the truth in 45% to 86% of simulations with 4 rows, for true rank correlations from 0.48 to 0.95. Half a step short of perfect, 99% or more |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | Fixed seed for resampling | The same data gives the same answer |
 
