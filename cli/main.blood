@@ -10,6 +10,8 @@ pub enum PairedMethod { T, SignedRank }
 @derive(Copy, Eq, Show, cli.Value)
 pub enum RelateMethod { Pearson, Spearman }
 @derive(Copy, Eq, Show, cli.Value)
+pub enum CrosstabMethod { ChiSquared, Fisher }
+@derive(Copy, Eq, Show, cli.Value)
 pub enum DistName { Normal, T, ChiSquared, F, Beta, Gamma }
 
 /// Answer statistical questions about a CSV or TSV file.
@@ -22,6 +24,7 @@ Examples (from the repository root):
   bstats describe examples/penguins.csv --column body_mass_g --by species
   bstats compare examples/penguins.csv --value body_mass_g --by sex
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
+  bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
   bstats proportion examples/penguins.csv --value sex --is male --by species
@@ -35,7 +38,7 @@ Output is text in a terminal, and JSON when piped or with --json.
 pub enum Bstats {
     /// Summarize columns: counts, mean, spread, quartiles, missing values and outliers.
     Describe(DescribeArgs)
-    /// Do groups differ? Compares a number between the groups of a column, every pair of them.
+    /// Do groups differ? Compares a number between the groups of a column: all at once, and every pair.
     Compare(CompareArgs)
     /// Did it change? Compares two columns measured on the same subjects, one per row.
     Paired(PairedArgs)
@@ -43,6 +46,8 @@ pub enum Bstats {
     Mean(MeanArgs)
     /// What proportion of rows has a value, and does it differ between groups?
     Proportion(ProportionArgs)
+    /// Do two sets of categories go together? Counts every combination and tests it.
+    Crosstab(CrosstabArgs)
     /// Do two numbers go together? Correlation of two columns.
     Relate(RelateArgs)
     /// How much does y change with x? A straight line, and what it predicts.
@@ -71,7 +76,7 @@ pub struct CompareArgs {
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Column with the groups") pub by: str
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group") pub group: Vec<str>
-    @cli.Command(help: "welch compares means, mann-whitney compares ranks", default: "welch") pub method: CompareMethod
+    @cli.Command(help: "welch compares means, mann-whitney compares ranks. With 3 or more groups, the matching test of all at once comes first", default: "welch") pub method: CompareMethod
     @cli.Command(help: "Ask whether the first group is greater or less than the second", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
@@ -109,6 +114,17 @@ pub struct ProportionArgs {
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct CrosstabArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the categories for rows") pub rows: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: str
+    @cli.Command(help: "fisher is exact and gives an odds ratio, for two rows and two columns", default: "chi-squared") pub method: CrosstabMethod
+    @cli.Command(help: "With fisher, ask whether the odds ratio is above or below 1") pub tail: Option<bstats.dist.Tail>
+    @cli.Command(value_name: "LEVEL", help: "Confidence level for fisher, such as 0.99") pub level: Option<f64>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -165,7 +181,8 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats paired FILE --before COLUMN --after COLUMN   did it change?
   bstats mean FILE --value NUMBER                     what is the average?
   bstats proportion FILE --value COLUMN --is TEXT     what proportion has it?
-  bstats relate FILE --x NUMBER --y NUMBER            do they go together?
+  bstats crosstab FILE --rows COLUMN --columns COLUMN do categories go together?
+  bstats relate FILE --x NUMBER --y NUMBER            do numbers go together?
   bstats fit FILE --x NUMBER --y NUMBER               how much does y change with x?
   bstats adjust P P P                                 correct for looking many times
   bstats dist NAME                                    probabilities and quantiles
@@ -196,6 +213,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Paired(a) => a.json
         .Mean(a) => a.json
         .Proportion(a) => a.json
+        .Crosstab(a) => a.json
         .Relate(a) => a.json
         .Fit(a) => a.json
         .Adjust(a) => a.json
@@ -219,6 +237,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
         .Paired(a) => paired(load(a.file)?, a)?
         .Mean(a) => mean(load(a.file)?, a)?
         .Proportion(a) => proportion(load(a.file)?, a)?
+        .Crosstab(a) => crosstab(load(a.file)?, a)?
         .Relate(a) => relate(load(a.file)?, a)?
         .Fit(a) => fit(load(a.file)?, a)?
         .Adjust(a) => return adjusted(a, json)?

@@ -62,6 +62,40 @@ test "resampling agrees with formulas and repeats itself" {
     assert (p - pooled_test(a, c)?.p).abs() < 0.01
 }
 
+test "for two groups the tests of several say the same as those of two" (seed: u64) {
+    let (a, b) = (some_values(seed, 12, 0.0), some_values(seed + 100, 15, 1.0))
+    let both = [a.clone(), b.clone()]
+    let (w, p) = (welch_test(a, b)?, pooled_test(a, b)?)
+    let (many, same) = (welch_anova(both)?, pooled_anova(both)?)
+    assert (many.p / w.p - 1.0).abs() < 1.0e-10 && (many.statistic / (w.statistic * w.statistic) - 1.0).abs() < 1.0e-10
+    assert (same.p / p.p - 1.0).abs() < 1.0e-10
+    // The order of groups doesn't matter.
+    let turned = kruskal_wallis_test([b.clone(), a.clone()])?
+    assert (turned.p / kruskal_wallis_test(both)?.p - 1.0).abs() < 1.0e-10
+}
+
+test "swapping rows turns an odds ratio over, and Fisher's interval agrees with one-sided p-values" {
+    let (f, g) = (fisher_test(TwoByTwo { a: 12, b: 5, c: 9, d: 20 })?, fisher_test(TwoByTwo { a: 9, b: 20, c: 12, d: 5 })?)
+    assert (f.estimate.value * g.estimate.value - 1.0).abs() < 1.0e-10 && (f.estimate.interval.low * g.estimate.interval.high - 1.0).abs() < 1.0e-10
+    assert (f.p - g.p).abs() < 1.0e-14
+    let above = fisher_test(TwoByTwo { a: 12, b: 5, c: 9, d: 20 }, tail: .Greater)?.p
+    assert f.estimate.interval.contains(1.0) == (above > 0.025)
+    let all = fisher_test(TwoByTwo { a: 6, b: 0, c: 2, d: 7 })?
+    assert all.estimate.value == std.f64.INFINITY && all.estimate.interval.high == std.f64.INFINITY && all.estimate.interval.low > 1.0
+}
+
+priv fn code_of_overall(f: Result<Overall, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
+
+test "several groups without an answer fail with a reason" {
+    let (one, same, fine): (Vec<f64>, Vec<f64>, Vec<f64>) = ([1.0], [2.0, 2.0, 2.0], [1.0, 2.0, 4.0])
+    assert code_of_overall(try welch_anova([fine.clone()])) == "too_few" && code_of_overall(try welch_anova([fine.clone(), one.clone()])) == "too_few"
+    assert code_of_overall(try welch_anova([fine.clone(), same.clone()])) == "no_spread" && code_of_overall(try pooled_anova([fine.clone(), same.clone()])) == "ok"
+    assert code_of_overall(try pooled_anova([same.clone(), same.clone()])) == "no_spread" && code_of_overall(try kruskal_wallis_test([same.clone(), same.clone()])) == "no_spread"
+    assert (try Crosstab.from_counts([[1, 0], [2, 0]])) is .Err(.NoSpread)
+    assert (try Crosstab.from_counts([[1, 2], [2]])) is .Err(.UnequalLengths { .. })
+    assert code_of(try fisher_test(TwoByTwo { a: 0, b: 0, c: 1, d: 2 })) == "no_spread"
+}
+
 priv fn code_of(f: Result<Finding, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
 
 test "data without an answer fails with a reason" {

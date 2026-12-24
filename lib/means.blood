@@ -9,8 +9,8 @@ pub fn mean_test(xs: [f64], o: TestOptions = TestOptions {}) -> Finding fails { 
     check(xs, 2)?
     let m = Moments.from_slice(xs)?
     let df = (m.n - 1).to_f64()
-    let found = judge(m.center, m.standard_error()?, dist.StudentT { df }, o)?
-    found.finding(.OneSampleT, .Mean, o, .Some(df), hedges((m.center - o.against) / m.sd()?, df), m.n)
+    let found = judge(m.mean(), m.standard_error()?, dist.StudentT { df }, o)?
+    found.finding(.OneSampleT, .Mean, o, .Some(df), hedges((m.mean() - o.against) / m.sd()?, df), m.n)
 }
 
 /// The mean change from `before` to `after`, where the same position is the same subject.
@@ -30,7 +30,7 @@ pub fn welch_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) -> Findin
     // Shares of the variance, so that nothing overflows or vanishes when it is squared.
     let (sa, sb) = (va / whole, vb / whole)
     let df = 1.0 / (sa * sa / (x.n - 1).to_f64() + sb * sb / (y.n - 1).to_f64())
-    let found = judge(x.center - y.center, whole.sqrt(), dist.StudentT { df }, o)?
+    let found = judge(x.minus(y), whole.sqrt(), dist.StudentT { df }, o)?
     found.finding(.WelchT, .MeanDifference, o, .Some(df), pooled_effect(x, y, o.against), x.n + y.n)
 }
 
@@ -39,7 +39,7 @@ pub fn pooled_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) -> Findi
     let (x, y) = two_groups(a, b)?
     let df = (x.n + y.n - 2).to_f64()
     let error = ((x.m2 + y.m2) / df * (1.0 / x.n.to_f64() + 1.0 / y.n.to_f64())).sqrt()
-    let found = judge(x.center - y.center, error, dist.StudentT { df }, o)?
+    let found = judge(x.minus(y), error, dist.StudentT { df }, o)?
     found.finding(.PooledT, .MeanDifference, o, .Some(df), pooled_effect(x, y, o.against), x.n + y.n)
 }
 
@@ -51,5 +51,5 @@ priv fn two_groups(a: [f64], b: [f64]) -> (Moments, Moments) fails { Error } {
 
 priv fn pooled_effect(x: Moments, y: Moments, against: f64) -> Option<Effect> {
     let df = (x.n + y.n - 2).to_f64()
-    hedges((x.center - y.center - against) / ((x.m2 + y.m2) / df).sqrt(), df)
+    hedges((x.minus(y) - against) / ((x.m2 + y.m2) / df).sqrt(), df)
 }

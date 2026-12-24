@@ -21,7 +21,7 @@ priv const QUICK: str = """
 1. See what is in the file: `bstats describe data.csv`. Use the column names it lists.
 2. Choose the command for the question: `bstats guide choose`.
 3. Run it, for example `bstats compare data.csv --value mass --by sex`.
-4. Read `answers[].says`, then every entry in `notes`. A note can change the conclusion.
+4. Read `overall.says` when it is there and `answers[].says`, then every entry in `notes`. A note can change the conclusion.
 
 Say how large the difference is and how sure that is, not only whether p is low. For example:
 "Males are 683 g heavier on average (95% interval 526 to 841)".
@@ -39,11 +39,14 @@ priv const CHOOSE: str = """
 | What is in this file? | `describe FILE` |
 | What is typical for each group? | `describe FILE --column mass --by sex` |
 | Does a number differ between groups? | `compare FILE --value mass --by sex` |
+| Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
 | Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
+| Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome` |
+| The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
@@ -71,6 +74,8 @@ priv const REPORTS: str = """
 |---|---|
 | `rows` | How many were `read` and `used` |
 | `numbers` | A summary of each group or column that was used |
+| `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
+| `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
 | `answers[].says` | The answer as a sentence |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
@@ -80,12 +85,17 @@ priv const REPORTS: str = """
 | `line`, `predicted` | From `fit`. `mean` is where the average y is, and `next` where a single one is |
 | `notes` | What was left out, and what could mislead |
 
-An end of an interval that is `null` is open: a one-sided test only limits one side.
+An end of an interval that is `null` is open: a one-sided test only limits one side, and an odds ratio has no
+upper limit when a count is 0. An odds ratio is for the first column, first row against second, and 1 is no
+difference.
 
 - `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
   large, but what matters depends on the subject.
 - `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
 - `r_squared`: the share of the variation in y that x accounts for.
+- `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
+  groups account for.
+- `cramers_v`: how strongly categories go together, from 0 to 1.
 
 Without `--against`, `mean` and `proportion` still have a `p`, against 0 and 0.5. Ignore it.
 """
@@ -101,6 +111,10 @@ priv const METHODS: str = """
 - **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
   distribution with corrections for ties and steps otherwise. Their estimate is the median of all pairwise
   differences (Hodges-Lehmann), which is not the difference of the medians.
+- **Three or more groups** are first tested all at once: Welch's analysis of variance for `welch`, the
+  original one for `pooled`, and Kruskal-Wallis for `mann-whitney`. The pairs are compared whatever it says.
+- **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
+  is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright).
 - **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
@@ -124,7 +138,9 @@ The parts the tests are made of are there to build with:
 | `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
 | `Sorted`, `Ranks` | Quantiles, medians, outliers, and ranks with ties |
 | `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
-| `dist.Binomial`, `Poisson` | `pmf`, `cdf`, `sf` |
+| `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
+| `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
+| `Crosstab`, `chi_squared_test`, `fisher_test` | Counts of categories, what was expected, and tests of them |
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |

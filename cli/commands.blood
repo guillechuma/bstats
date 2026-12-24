@@ -1,7 +1,7 @@
 /// One function for each command, from a table to a report.
 namespace bstats_cli
 
-/// More groups than this give too many pairs to be useful.
+/// More groups than this give too many pairs to be useful. They are only compared all at once.
 priv const MOST_GROUPS: u64 = 12
 
 /// Turns an error of the library into a problem with a place in the command line or the data.
@@ -105,7 +105,11 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     }
     r.rows = .Some(Rows { read: t.rows, used })
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
+    if groups.len() > 2 { overall(mut r, a, [g.values.clone() for g in groups]) }
+    let paired_up = groups.len() <= MOST_GROUPS
+    if !paired_up { r.note("too_many_pairs", "with ${groups.len()} groups there are ${groups.len() * (groups.len() - 1) / 2} pairs, so they were not compared one by one", "choose up to $MOST_GROUPS groups with --group") }
     for i in 0..groups.len() { for j in i + 1..groups.len() {
+        if !paired_up { break }
         let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
         let f = try {
             match a.method {
@@ -123,6 +127,27 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     r
 }
 
+/// The test of all groups at once that goes with the method for pairs.
+priv fn overall(mut r: Report, a: CompareArgs, groups: Vec<Vec<f64>>) {
+    let found = try {
+        match a.method {
+            .Welch => bstats.welch_anova(groups)?
+            .Pooled => bstats.pooled_anova(groups)?
+            .MannWhitney => bstats.kruskal_wallis_test(groups)?
+        }
+    } catch { e => {
+        // Pairs can still have an answer, for example when only one group has no spread.
+        r.note("no_overall", "there is no test of all groups at once: ${e.message()}", "")
+        return
+    } }
+    if a.method is .MannWhitney {
+        for g in groups { if g.len() < 5 { r.note("small_groups", "the p-value for all groups at once is rough, because a group has fewer than 5 values", ""); break } }
+    }
+    if !(a.tail is .TwoSided) { r.note("overall_has_no_direction", "the test of all groups at once ignores --tail, because it has no direction", "") }
+    let what = "Any difference in ${a.value} between the ${groups.len()} groups"
+    r.overall = .Some(OverallAnswer { says: overall_sentence(what, found), found: move found })
+}
+
 /// The groups to compare, in the order asked for.
 priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str) -> Vec<Group> fails { Problem } {
     let names: Vec<str> = [g.name.clone() for g in all]
@@ -137,7 +162,6 @@ priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str) -> Vec<Gr
     }
     if wanted.len() == 0 { out = move all }
     if out.len() < 2 { fail Problem { code: "too_few_groups", at: if wanted.len() > 0 { "--group" } else { "--by" }, message: "a comparison needs at least 2 groups, and `$by` gives ${out.len()}", suggest: if wanted.len() > 0 { "repeat --group for each one" } else { "choose another column" } } }
-    if out.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`$by` has ${out.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "choose some with --group. For two columns of numbers use `bstats relate`" } }
     out
 }
 
@@ -220,6 +244,69 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     r
 }
 
+priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
+    let (rows, columns) = (t.find(a.rows, "--rows")?, t.find(a.columns, "--columns")?)
+    if rows == columns { fail Problem { code: "same_column", at: "--columns", message: "both are `${a.rows}`" } }
+    let exact = a.method is .Fisher
+    if !exact && (a.tail is .Some(_) || a.level is .Some(_)) {
+        fail Problem { code: "conflicting_options", at: if a.tail is .Some(_) { "--tail" } else { "--level" }, message: "the chi-squared test has no direction and no interval", suggest: "--method fisher, or leave it out" }
+    }
+    let (down, across): (Vec<str>, Vec<str>) = ([], [])
+    let (down_at, across_at): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    let cells: Vec<(u64, u64)> = []
+    for row in 0..t.rows {
+        let (p, q) = (t.cell(row, rows), t.cell(row, columns))
+        if is_missing(p) || is_missing(q) { continue }
+        cells.push((place_of(mut down, mut down_at, p), place_of(mut across, mut across_at, q)))
+        if down.len() > MOST_CATEGORIES || across.len() > MOST_CATEGORIES {
+            fail Problem { code: "too_many_categories", at: if down.len() > MOST_CATEGORIES { "--rows" } else { "--columns" }, message: "there are more than $MOST_CATEGORIES different values", suggest: "for numbers use `bstats relate`, or `bstats compare` for numbers in groups" }
+        }
+    }
+    for (names, name, at) in [(down.len(), a.rows.clone(), "--rows"), (across.len(), a.columns.clone(), "--columns")] {
+        if names < 2 { fail Problem { code: "too_few_groups", at: at.clone(), message: "`$name` has $names different ${if names == 1 { "value" } else { "values" }} in the rows used, and this needs at least 2" } }
+    }
+    let counts: Vec<Vec<u64>> = [Vec.filled<u64>(across.len(), 0) for _ in down]
+    for (p, q) in cells { counts[p][q] += 1 }
+    let r = Report.new()
+    r.rows = .Some(Rows { read: t.rows, used: cells.len() })
+    let tab = try { bstats.Crosstab.from_counts(counts.clone())? } catch { e => fail explained(e, "--rows") }
+    let what = "${a.rows} and ${a.columns}"
+    let two_by_two = down.len() == 2 && across.len() == 2
+    if exact {
+        if !two_by_two { fail Problem { code: "not_two_by_two", at: "--method", message: "Fisher's test here needs 2 rows and 2 columns, and there are ${down.len()} and ${across.len()}", suggest: "--method chi-squared" } }
+        let o = bstats.TestOptions { tail: a.tail ?? .TwoSided, level: a.level ?? 0.95 }
+        let f = try { bstats.fisher_test(bstats.TwoByTwo { a: counts[0][0], b: counts[0][1], c: counts[1][0], d: counts[1][1] }, o)? } catch { e => fail explained(e, "--method") }
+        let says = sentence("Odds ratio of ${across[0]} rather than ${across[1]}, ${down[0]} against ${down[1]}", f, .None, true)
+        r.answers.push(Answer { says, a: down[0].clone(), b: down[1].clone(), finding: move f, p_adjusted: .None })
+    } else {
+        let found = bstats.chi_squared_test(tab)
+        r.overall = .Some(OverallAnswer { says: overall_sentence("Any relation between $what", found), found: move found })
+        let few: u64 = 0
+        let least = std.f64.INFINITY
+        for i in 0..tab.rows() { for j in 0..tab.columns() { let e = tab.expected(i, j); least = least.min(e); if e < 5.0 { few += 1 } } }
+        let all = tab.rows() * tab.columns()
+        if least < 1.0 || few * 5 > all { r.note("few_expected", "$few of $all expected counts are below 5, so the p-value is rough", if two_by_two { "--method fisher" } else { "combine rare categories" }) }
+    }
+    r.crosstab = .Some(Counts {
+        expected: [[tab.expected(i, j) for j in 0..tab.columns()] for i in 0..tab.rows()]
+        residuals: [[tab.residual(i, j) for j in 0..tab.columns()] for i in 0..tab.rows()]
+        rows: move down, columns: move across, counts: move counts
+    })
+    note_missing(mut r, t.rows - cells.len(), "had no `${a.rows}` or no `${a.columns}`")
+    r
+}
+
+/// More than this is probably a column of numbers or names.
+priv const MOST_CATEGORIES: u64 = 50
+
+/// The position of `name`, which is added when it is new.
+priv fn place_of(mut names: Vec<str>, mut places: Map<str, u64>, name: view str) -> u64 {
+    if places.lookup(name) is .Some(i) { return i }
+    places.insert(name.to_owned(), names.len())
+    names.push(name.to_owned())
+    names.len() - 1
+}
+
 priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
     let b = both(t, Named { name: a.x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, a.x, a.y)?
@@ -270,6 +357,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
     let hits: Vec<Option<f64>> = [if is_missing(t.cell(row, column)) { .None } else { .Some(if t.cell(row, column) == a.r#is { 1.0 } else { 0.0 }) } for row in 0..t.rows]
     let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, hits, b), [], a.by ?? "")? } else { [Group { name: "", values: [h ?? 0.0 for h in hits if h is .Some(_)], missing: 0 }] }
+    if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by ?? ""}` has ${groups.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "use `bstats crosstab`" } }
     let r = Report.new()
     let (used, found): (u64, u64) = (0, 0)
     let counts: Vec<(u64, u64)> = [(bstats.sum(g.values).to_u64(), g.values.len()) for g in groups]

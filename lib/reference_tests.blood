@@ -14,7 +14,15 @@ struct ShareCase { hits: u64, n: u64, against: f64, tail: dist.Tail, want: Want 
 @derive(std.Json)
 struct SharesCase { hits: Vec<u64>, n: Vec<u64>, want: Want }
 @derive(std.Json)
-struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct SeveralCase { name: str, groups: Vec<Vec<f64>>, welch: Vec<f64>, pooled: Vec<f64>, ranks: Vec<f64> }
+@derive(std.Json)
+struct TableCase { name: str, counts: Vec<Vec<u64>>, chi: Vec<f64>, expected: Vec<Vec<f64>>, residuals: Vec<Vec<f64>> }
+@derive(std.Json)
+struct FisherCase { cells: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
+@derive(std.Json)
+struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
+@derive(std.Json)
+struct Answers { summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -92,5 +100,49 @@ test "adjusted p-values match statsmodels" {
     for (i, method) in [(0u64, Adjustment.Bonferroni), (1, .Holm), (2, .BenjaminiHochberg)] {
         let got = adjust(all.ps, method)?
         for k in 0..got.len() { assert near("$method $k", got[k], all.adjusted[i][k]) }
+    }
+}
+
+/// Compares statistic, p, degrees of freedom and effect.
+priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
+    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) => x }
+    let got: Vec<f64> = [o.statistic, o.p, o.df]
+    if o.df2 is .Some(d) { got.push(d) }
+    got.push(effect)
+    let bad: u64 = if got.len() == want.len() { 0 } else { 1 }
+    for i in 0..std.num.min(got.len(), want.len()) { if !near("$what ${if i == 1 { "p" } else { "$i" }}", got[i], want[i]) { bad += 1 } }
+    bad == 0
+}
+
+test "several groups match SciPy" {
+    for c in answers()?.several {
+        assert matches_overall("${c.name} welch", welch_anova(c.groups)?, c.welch)
+        assert matches_overall("${c.name} pooled", pooled_anova(c.groups)?, c.pooled)
+        assert matches_overall("${c.name} ranks", kruskal_wallis_test(c.groups)?, c.ranks)
+    }
+}
+
+test "cross tables match SciPy and statsmodels" {
+    for c in answers()?.tables {
+        let t = Crosstab.from_counts(c.counts.clone())?
+        assert matches_overall(c.name, chi_squared_test(t), c.chi)
+        for i in 0..t.rows() { for j in 0..t.columns() {
+            assert near("${c.name} expected", t.expected(i, j), c.expected[i][j]) && near("${c.name} residual", t.residual(i, j), c.residuals[i][j])
+        } }
+    }
+}
+
+test "Fisher's test matches SciPy, and exact odds ratios" {
+    for c in answers()?.fisher {
+        let f = fisher_test(TwoByTwo { a: c.cells[0], b: c.cells[1], c: c.cells[2], d: c.cells[3] }, TestOptions { tail: c.tail, level: c.level })?
+        assert matches("${c.cells[0]} ${c.cells[1]} ${c.cells[2]} ${c.cells[3]}", f, c.want)
+    }
+}
+
+test "drawing without putting back matches whole-number answers" {
+    for c in answers()?.marked {
+        let d = dist.Hypergeometric { marked: c.of[0], others: c.of[1], draws: c.of[2] }
+        let t = d.tails(c.of[3])
+        assert near("pmf p", d.pmf(c.of[3]), c.want[0]) && near("lower p", t.lower, c.want[1]) && near("upper p", t.upper, c.want[2])
     }
 }

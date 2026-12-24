@@ -21,6 +21,10 @@ _Avoid_: Class, level, category, arm
 Two measurements of the same subject.
 _Avoid_: Using it for two groups being compared, which is a comparison
 
+**Crosstab**:
+The number of observations with each combination of two sets of categories.
+_Avoid_: Contingency table, pivot table
+
 **Missing**:
 A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
 _Avoid_: Null, invalid
@@ -34,6 +38,10 @@ _Avoid_: Error, bad value
 **Finding**:
 The whole answer of a test: an estimate with its interval, a p-value and usually an effect size.
 _Avoid_: Result, significant result
+
+**Overall test**:
+A test of whether there is any difference or relation at all, among several groups or categories. It has no estimate, and doesn't say where the difference is.
+_Avoid_: Omnibus test, global test
 
 **Measure**:
 What an estimate is about, such as a mean, a difference between means, or a correlation.
@@ -70,6 +78,10 @@ _Avoid_: Difference in medians
 **Proportion**:
 The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage
+
+**Odds ratio**:
+The odds of the first column in the first row, divided by the same odds in the second row. 1 is no difference.
+_Avoid_: Relative risk, which divides proportions
 
 ## Evidence
 

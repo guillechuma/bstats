@@ -8,8 +8,11 @@ namespace bstats
 @derive(Copy, Eq, Show)
 pub struct Moments {
     priv n: u64
+    /// The mean is `center + fine`. Apart, they keep digits that one number has no room for, so the difference
+    /// between two means is right even when both are large.
     priv center: f64
-    /// Sums of the 2nd, 3rd and 4th powers of distances from the center.
+    priv fine: f64
+    /// Sums of the 2nd, 3rd and 4th powers of distances from the mean.
     priv m2: f64
     priv m3: f64
     priv m4: f64
@@ -19,7 +22,7 @@ pub struct Moments {
 
 /// Moments of nothing, to [[Moments.push]] to.
 pub fn Moments.new() -> Moments {
-    Moments { n: 0, center: 0.0, m2: 0.0, m3: 0.0, m4: 0.0, least: std.f64.INFINITY, most: std.f64.NEG_INFINITY }
+    Moments { n: 0, center: 0.0, fine: 0.0, m2: 0.0, m3: 0.0, m4: 0.0, least: std.f64.INFINITY, most: std.f64.NEG_INFINITY }
 }
 
 /// Goes over the values twice, which is more exact than [[Moments.push]]. Needs at least one value.
@@ -41,12 +44,12 @@ pub fn Moments.from_slice(xs: [f64]) -> Moments fails { Error } {
         least = least.min(x)
         most = most.max(x)
     }
-    Moments { n: xs.len(), center: rough + shift, m2: s2.total(), m3: s3.total(), m4: s4.total(), least, most }
+    Moments { n: xs.len(), center: rough, fine: shift, m2: s2.total(), m3: s3.total(), m4: s4.total(), least, most }
 }
 
 /// Adds one value.
 pub fn Moments.push(mut m: Moments, x: f64) {
-    m.merge(Moments { n: 1, center: x, m2: 0.0, m3: 0.0, m4: 0.0, least: x, most: x })
+    m.merge(Moments { n: 1, center: x, fine: 0.0, m2: 0.0, m3: 0.0, m4: 0.0, least: x, most: x })
 }
 
 /// Adds all values another one has seen, for work split into parts.
@@ -55,16 +58,18 @@ pub fn Moments.merge(mut m: Moments, other: Moments) {
     if m.n == 0 { m = other; return }
     let (a, b) = (m.n.to_f64(), other.n.to_f64())
     let n = a + b
-    let d = other.center - m.center
+    let d = other.minus(m)
     let part = d * a * b / n
     let m4 = m.m4 + other.m4 + part * d * d * d * (a * a - a * b + b * b) / (n * n) + 6.0 * d * d * (a * a * other.m2 + b * b * m.m2) / (n * n) + 4.0 * d * (a * other.m3 - b * m.m3) / n
     let m3 = m.m3 + other.m3 + part * d * d * (a - b) / n + 3.0 * d * (a * other.m2 - b * m.m2) / n
-    m = Moments { n: m.n + other.n, center: m.center + d * b / n, m2: m.m2 + other.m2 + part * d, m3, m4, least: m.least.min(other.least), most: m.most.max(other.most) }
+    m = Moments { n: m.n + other.n, center: m.center, fine: m.fine + d * b / n, m2: m.m2 + other.m2 + part * d, m3, m4, least: m.least.min(other.least), most: m.most.max(other.most) }
 }
 
 pub fn Moments.count(m: Moments) -> u64 { m.n }
 /// NaN when there are no values.
-pub fn Moments.mean(m: Moments) -> f64 { if m.n == 0 { std.f64.NAN } else { m.center } }
+pub fn Moments.mean(m: Moments) -> f64 { if m.n == 0 { std.f64.NAN } else { m.center + m.fine } }
+/// This mean minus another, with digits that subtracting the two means would lose.
+pub fn Moments.minus(m: Moments, other: Moments) -> f64 { (m.center - other.center) + (m.fine - other.fine) }
 pub fn Moments.min(m: Moments) -> f64 { m.least }
 pub fn Moments.max(m: Moments) -> f64 { m.most }
 
@@ -119,8 +124,8 @@ pub fn Comoments.from_slices(xs: [f64], ys: [f64]) -> Comoments fails { Error } 
     check_pairs(xs, ys, 1)?
     let (x, y) = (Moments.from_slice(xs)?, Moments.from_slice(ys)?)
     let s = Sum.new()
-    for i in 0..xs.len() { s.push((xs[i] - x.center) * (ys[i] - y.center)) }
-    Comoments { n: x.n, mean_x: x.center, mean_y: y.center, xx: x.m2, xy: s.total(), yy: y.m2 }
+    for i in 0..xs.len() { s.push(((xs[i] - x.center) - x.fine) * ((ys[i] - y.center) - y.fine)) }
+    Comoments { n: x.n, mean_x: x.mean(), mean_y: y.mean(), xx: x.m2, xy: s.total(), yy: y.m2 }
 }
 
 pub fn Comoments.covariance(c: Comoments) -> f64 fails { Error } {

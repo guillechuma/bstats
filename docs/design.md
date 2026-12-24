@@ -13,7 +13,9 @@ something that isn't here can put it together instead of waiting for it.
   none, so quantiles can't fail and nothing is sorted twice.
 - **`Moments` and `Sum` merge.** They work for one value at a time, for parts of a file, and for a list.
 - **Distributions share a trait.** `quantile` comes from `pdf` and `tails`, so a new one needs four small functions.
-- **Every test gives a `Finding`.** Code that shows or stores results handles all of them.
+- **Two kinds of answer.** A test with an estimate gives a `Finding`. A test of whether there is any difference
+  at all gives an `Overall`, which has no estimate or interval, because no single number describes how several
+  groups differ.
 
 ## Estimates before p-values
 
@@ -25,6 +27,8 @@ writes that sentence, because it is what people copy into reports.
 | Choice | Why |
 |---|---|
 | Welch's t-test | Nearly as good as Student's when spreads are equal, and right when they aren't |
+| Pairs are compared whatever the overall test says | Holm's correction already covers them, and a gate would hide real differences |
+| Chi-squared without Yates's correction | The correction makes p-values too high. For small counts there is Fisher's test |
 | Holm's correction for several groups | As safe as Bonferroni's and never weaker |
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
@@ -38,5 +42,4 @@ density. That keeps about 13 digits, also at 1e-250 and with a million degrees o
 
 ## Not here yet
 
-Analysis of variance and its rank version, tables of counts (chi-squared and Fisher's exact test), sample sizes and power,
-density curves and loess, and regression with several predictors.
+Sample sizes and power, repeated measurements of more than two times, density curves and loess, and regression with several predictors.

@@ -209,6 +209,37 @@ impl Discrete for Binomial {
     }
 }
 
+/// How many of `draws` are marked, when they are taken without putting any back from `marked` marked ones and
+/// `others`.
+@derive(Copy, Eq, Show)
+pub struct Hypergeometric { pub marked: u64, pub others: u64, pub draws: u64 }
+
+/// The fewest and most that can be marked.
+pub fn Hypergeometric.range(d: Hypergeometric) -> (u64, u64) {
+    (if d.draws > d.others { d.draws - d.others } else { 0 }, std.num.min(d.draws, d.marked))
+}
+
+impl Discrete for Hypergeometric {
+    fn pmf(d: Hypergeometric, k: u64) -> f64 {
+        let (low, high) = d.range()
+        if k < low || k > high { return 0.0 }
+        let (marked, others, draws, x) = (d.marked.to_f64(), d.others.to_f64(), d.draws.to_f64(), k.to_f64())
+        let whole = marked + others
+        if whole == 0.0 { return 1.0 }
+        let (p, q) = (draws / whole, (whole - draws) / whole)
+        bstats.special.binomial_term(x, marked, p, q) * bstats.special.binomial_term(draws - x, others, p, q) / bstats.special.binomial_term(draws, whole, p, q)
+    }
+    /// Adds up both sides, so it takes longer for larger numbers.
+    fn tails(d: Hypergeometric, k: u64) -> bstats.special.Tails {
+        let (low, high) = d.range()
+        if k < low { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        if k >= high { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        let (lower, upper) = (bstats.Sum.new(), bstats.Sum.new())
+        for i in low..=high { if i <= k { lower.push(d.pmf(i)) } else { upper.push(d.pmf(i)) } }
+        bstats.special.Tails { lower: lower.total().min(1.0), upper: upper.total().min(1.0) }
+    }
+}
+
 /// How many events happen when `mean` are expected.
 @derive(Copy, Eq, Show)
 pub struct Poisson { pub mean: f64 }

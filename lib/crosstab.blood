@@ -1,0 +1,133 @@
+/// Counts of two sets of categories, and whether they go together.
+namespace bstats
+
+/// How many observations have each combination of a row and a column. Every row and every column has at least
+/// one, which [[Crosstab.from_counts]] makes sure of.
+@derive(Eq, Show)
+pub struct Crosstab {
+    priv counts: Vec<Vec<u64>>
+    priv row_totals: Vec<u64>
+    priv column_totals: Vec<u64>
+    priv n: u64
+}
+
+/// Takes the counts row by row. Needs at least two rows and two columns, and none that are empty.
+pub fn Crosstab.from_counts(move counts: Vec<Vec<u64>>) -> Crosstab fails { Error } {
+    if counts.len() < 2 { fail .TooFew { need: 2, got: counts.len() } }
+    let wide = counts[0].len()
+    if wide < 2 { fail .TooFew { need: 2, got: wide } }
+    let column_totals = Vec.filled<u64>(wide, 0)
+    let row_totals: Vec<u64> = []
+    let n: u64 = 0
+    for row in counts {
+        if row.len() != wide { fail .UnequalLengths { left: wide, right: row.len() } }
+        let total: u64 = 0
+        for c in 0..wide { total += row[c]; column_totals[c] += row[c] }
+        row_totals.push(total)
+        n += total
+    }
+    if row_totals.contains(0) || column_totals.contains(0) { fail .NoSpread }
+    Crosstab { counts: move counts, row_totals: move row_totals, column_totals: move column_totals, n }
+}
+
+pub fn Crosstab.rows(t: Crosstab) -> u64 { t.row_totals.len() }
+pub fn Crosstab.columns(t: Crosstab) -> u64 { t.column_totals.len() }
+pub fn Crosstab.total(t: Crosstab) -> u64 { t.n }
+pub fn Crosstab.count(t: Crosstab, row: u64, column: u64) -> u64 { t.counts[row][column] }
+pub fn Crosstab.row_total(t: Crosstab, row: u64) -> u64 { t.row_totals[row] }
+pub fn Crosstab.column_total(t: Crosstab, column: u64) -> u64 { t.column_totals[column] }
+
+/// How many there would be if rows and columns had nothing to do with each other.
+pub fn Crosstab.expected(t: Crosstab, row: u64, column: u64) -> f64 {
+    t.row_totals[row].to_f64() * (t.column_totals[column].to_f64() / t.n.to_f64())
+}
+
+/// How many standard errors a count is above what was expected. Beyond about 2 or -2, the cell stands out.
+pub fn Crosstab.residual(t: Crosstab, row: u64, column: u64) -> f64 {
+    let (e, n) = (t.expected(row, column), t.n.to_f64())
+    let left = (1.0 - t.row_totals[row].to_f64() / n) * (1.0 - t.column_totals[column].to_f64() / n)
+    (t.counts[row][column].to_f64() - e) / (e * left).sqrt()
+}
+
+/// Whether rows and columns go together at all (Pearson's chi-squared test, without a correction for steps).
+/// The p-value is rough when many expected counts are below 5.
+pub fn chi_squared_test(t: Crosstab) -> Overall {
+    let s = Sum.new()
+    for r in 0..t.rows() { for c in 0..t.columns() {
+        let e = t.expected(r, c)
+        let d = t.count(r, c).to_f64() - e
+        s.push(d * d / e)
+    } }
+    let df = ((t.rows() - 1) * (t.columns() - 1)).to_f64()
+    let least = (std.num.min(t.rows(), t.columns()) - 1).to_f64()
+    let v = (s.total() / (t.n.to_f64() * least)).sqrt().min(1.0)
+    Overall { method: .ChiSquared, p: dist.ChiSquared { df }.sf(s.total()), statistic: s.total(), df, df2: .None, effect: .CramersV(v), n: t.n }
+}
+
+/// Two rows and two columns of counts. Odds ratios are about the first column, first row against second.
+@derive(Copy, Eq, Show)
+pub struct TwoByTwo { pub a: u64, pub b: u64, pub c: u64, pub d: u64 }
+
+/// Whether two rows have different odds of the first column, exactly (Fisher). It works for any counts, also
+/// very few. The estimate is the odds ratio, where 1 is no difference. It is infinite when the
+/// counts give no upper limit, which is `null` in JSON.
+///
+///     bstats.fisher_test(bstats.TwoByTwo { a: 8, b: 2, c: 1, d: 5 })?.p
+pub fn fisher_test(t: TwoByTwo, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    check_share("level", o.level)?
+    if o.against != 0.0 && o.against != 1.0 { fail .OutOfRange { name: "against", value: o.against, low: 1.0, high: 1.0 } }
+    if t.a + t.b == 0 || t.c + t.d == 0 || t.a + t.c == 0 || t.b + t.d == 0 { fail .NoSpread }
+    let d = dist.Hypergeometric { marked: t.a + t.b, others: t.c + t.d, draws: t.a + t.c }
+    let (low, high) = d.range()
+    let p = match o.tail {
+        .Less => d.cdf(t.a)
+        .Greater => if t.a == low { 1.0 } else { d.sf(t.a - 1) }
+        .TwoSided => {
+            // Equal probabilities can differ in their last digits.
+            let limit = d.pmf(t.a) * (1.0 + 1.0e-7)
+            let s = Sum.new()
+            for k in low..=high { let q = d.pmf(k); if q <= limit { s.push(q) } }
+            s.total().min(1.0)
+        }
+    }
+    let odds = Odds { least: low, logs: [special.ln_choose(d.marked, k) + special.ln_choose(d.others, d.draws - k) for k in low..=high] }
+    let (left, right) = o.outside()
+    let interval = Interval {
+        low: if left == 0.0 || t.a == low { 0.0 } else { odds.solve { r => odds.weigh(r, { k => if k >= t.a { 1.0 } else { 0.0 } }) - left } }
+        high: if right == 0.0 || t.a == high { std.f64.INFINITY } else { odds.solve { r => right - odds.weigh(r, { k => if k <= t.a { 1.0 } else { 0.0 } }) } }
+        level: o.level
+    }
+    // The ratio for which the count seen is the average one.
+    let value = if t.a == low { 0.0 } else if t.a == high { std.f64.INFINITY } else { odds.solve { r => odds.weigh(r, { k => k.to_f64() }) - t.a.to_f64() } }
+    let j = Judgement { estimate: Estimate { value, error: .None, interval }, p, statistic: t.a.to_f64() }
+    j.finding(.FisherExact, .OddsRatio, TestOptions { against: 1.0, ..o }, .None, .None, t.a + t.b + t.c + t.d)
+}
+
+/// The counts the first cell can have with these totals, and the log of how many ways there are to get each.
+priv struct Odds { least: u64, logs: Vec<f64> }
+
+/// The average of `score` over the counts, when the log of the odds ratio is `r`.
+priv fn Odds.weigh(o: Odds, r: f64, score: u64 -> f64) -> f64 {
+    let most = std.f64.NEG_INFINITY
+    for i in 0..o.logs.len() { most = most.max(o.logs[i] + r * i.to_f64()) }
+    let (all, scored) = (Sum.new(), Sum.new())
+    for i in 0..o.logs.len() {
+        let w = (o.logs[i] + r * i.to_f64() - most).exp()
+        all.push(w)
+        scored.push(w * score(o.least + i))
+    }
+    scored.total() / all.total()
+}
+
+/// The odds ratio where `f`, which rises with its log, crosses 0.
+priv fn Odds.solve(o: Odds, f: f64 -> f64) -> f64 {
+    let (low, high): (f64, f64) = (-1.0, 1.0)
+    while f(low) > 0.0 && low > -1.0e6 { low *= 2.0 }
+    while f(high) < 0.0 && high < 1.0e6 { high *= 2.0 }
+    for _ in 0..200 {
+        let mid = low + 0.5 * (high - low)
+        if mid <= low || mid >= high { break }
+        if f(mid) < 0.0 { low = mid } else { high = mid }
+    }
+    (low + 0.5 * (high - low)).exp()
+}

@@ -43,6 +43,22 @@ pub struct Answer {
     @std.Json(omit_empty) p_adjusted: Option<f64>
 }
 
+/// An answer about several groups at once.
+@derive(std.Json)
+pub struct OverallAnswer { says: str, @std.Json(flatten) found: bstats.Overall }
+
+/// Counts for each row and column, with names.
+@derive(std.Json)
+pub struct Counts {
+    rows: Vec<str>
+    columns: Vec<str>
+    counts: Vec<Vec<u64>>
+    /// The counts there would be without any relation.
+    expected: Vec<Vec<f64>>
+    /// How many standard errors each count is above that.
+    residuals: Vec<Vec<f64>>
+}
+
 @derive(std.Json)
 pub struct Predicted { x: f64, mean: bstats.Estimate, next: bstats.Estimate }
 
@@ -52,13 +68,16 @@ pub struct Report {
     @std.Json(omit_empty) rows: Option<Rows>
     @std.Json(omit_empty) numbers: Vec<Numbers>
     @std.Json(omit_empty) words: Vec<Words>
+    @std.Json(omit_empty) crosstab: Option<Counts>
+    /// Whether there is any difference or relation at all.
+    @std.Json(omit_empty) overall: Option<OverallAnswer>
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) notes: Vec<Problem>
 }
 
-fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], answers: [], line: .None, predicted: [], notes: [] } }
+fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, overall: .None, answers: [], line: .None, predicted: [], notes: [] } }
 
 fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
     r.notes.push(Problem { code: code.clone(), message: message.clone(), suggest: suggest.clone() })
@@ -98,14 +117,24 @@ priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bo
     let e = f.estimate
     let main = if proportion { "$what: ${percent(e.value)} ${interval_text(e.interval) { x => percent(x) }}" } else { "$what: ${short(e.value)} ${interval_text(e.interval) { x => short(x) }}" }
     let p = if !with_p { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p)}" }
-    let size = match f.effect {
-        .Some(.HedgesG(g)) => if with_p { ". Hedges' g ${short(g)}" } else { "" }
-        .Some(.Superiority(s)) => ". The first is higher in ${percent(s)} of pairs"
-        .Some(.RSquared(r)) => ". R² ${short(r)}"
-        .None => ""
-    }
+    // Without a value to test against, a distance from it means nothing.
+    let size = if f.effect is .Some(e) && (with_p || !(e is .HedgesG(_))) { ". ${effect_text(e)}" } else { "" }
     "$main$p$size"
 }
+
+priv fn effect_text(e: bstats.Effect) -> str {
+    match e {
+        .HedgesG(g) => "Hedges' g ${short(g)}"
+        .Superiority(s) => "The first is higher in ${percent(s)} of pairs"
+        .RSquared(r) => "R² ${short(r)}"
+        .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
+        .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
+        .CramersV(v) => "Cramér's V ${short(v)}, from 0 for none to 1 for complete"
+    }
+}
+
+/// The sentence for an overall test. `what` is what it looks for, such as `Any difference in mass`.
+priv fn overall_sentence(what: str, o: bstats.Overall) -> str { "$what: ${p_text(o.p)}. ${effect_text(o.effect)}" }
 
 // ---- Text
 
@@ -156,6 +185,17 @@ fn Report.to_text(r: Report) -> str {
         let gaps = if w.missing > 0 { ", ${w.missing} missing" } else { "" }
         parts.push("  ${w.column}: ${std.text.join(common, ", ")}$more$gaps")
     }
+    if r.crosstab is .Some(t) {
+        let table: Vec<Vec<str>> = [[""]]
+        for c in t.columns { table[0].push(c.clone()) }
+        for i in 0..t.rows.len() {
+            let row: Vec<str> = [t.rows[i].clone()]
+            for j in 0..t.columns.len() { row.push("${t.counts[i][j]} (${short(t.expected[i][j])})") }
+            table.push(move row)
+        }
+        parts.push("${aligned(table, 1)}\n  In brackets: the count expected without any relation")
+    }
+    if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }
     for p in r.predicted {
         parts.push("At ${short(p.x)}: ${short(p.mean.value)}, on average ${short(p.mean.interval.low)} to ${short(p.mean.interval.high)}, a single value ${short(p.next.interval.low)} to ${short(p.next.interval.high)}")

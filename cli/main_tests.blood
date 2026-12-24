@@ -27,10 +27,12 @@ test "reports say what was compared, used and left out" {
 test "every command answers in JSON and in text" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\n"))?
         let commands: Vec<Vec<str>> = [
             ["describe", "d.csv"], ["describe", "d.csv", "--by", "sex"], ["compare", "d.csv", "--value", "mass", "--by", "sex", "--method", "mann-whitney"]
             ["paired", "d.csv", "--before", "mass", "--after", "later"], ["paired", "d.csv", "--before", "mass", "--after", "later", "--method", "signed-rank"]
             ["mean", "d.csv", "--value", "mass", "--against", "-1"], ["proportion", "d.csv", "--value", "sex", "--is", "f"]
+            ["crosstab", "g.csv", "--rows", "g", "--columns", "h"], ["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"]
             ["relate", "d.csv", "--x", "mass", "--y", "later"], ["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"]
             ["adjust", "0.01", "0.04"], ["dist", "normal", "--p", "0.975"]
         ]
@@ -70,6 +72,35 @@ test "notes warn about what could mislead" {
     }
 }
 
+test "three groups are compared at once and in pairs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("g.csv", std.bytes.of_str("g,x\na,1\na,2\nb,2\nb,4\nc,3\nc,9\nd,5\nd,5\n"))?
+        for (method, want) in [("welch", "no_overall"), ("pooled", r#""method":"pooled_anova""#), ("mann-whitney", r#""method":"kruskal_wallis""#)] {
+            let out = bstats_with(["compare", "g.csv", "--value", "x", "--by", "g", "--method", method.clone()])?.1
+            assert out.contains(want) && out.contains(r#""a":"a","b":"b""#)
+        }
+        let out = bstats_with(["compare", "g.csv", "--value", "x", "--by", "g", "--group", "a", "--group", "b", "--group", "c"])?.1
+        assert out.contains(r#""overall":{"says":"Any difference in x between the 3 groups: p = "#) && out.contains(r#""method":"welch_anova""#)
+        // Too many pairs still leaves the answer for all at once.
+        let rows = "g,x\n"
+        for i in 0..40 { rows.push("g${i % 13},$i\n") }
+        std.sys.Fs.write("many.csv", std.bytes.of_str(rows))?
+        let many = bstats_with(["compare", "many.csv", "--value", "x", "--by", "g"])?.1
+        assert many.contains("too_many_pairs") && many.contains("welch_anova") && !many.contains(r#""answers""#)
+    }
+}
+
+test "cross tables count, test and warn" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\nc,z\n"))?
+        let out = bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h"])?.1
+        assert out.contains(r#""rows":["a","b","c"],"columns":["x","y","z"],"counts":[[2,1,0],[1,2,0],[0,0,1]]"#)
+        assert out.contains("few_expected") && out.contains("rows_left_out") && out.contains("chi_squared")
+        assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"])?.1.contains("not_two_by_two")
+        assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--tail", "less"])?.1.contains("conflicting_options")
+    }
+}
+
 test "problems exit with 1, a code and what to do" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -106,7 +137,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 10
+        assert ran == 11
     }
 }
 

@@ -43,6 +43,12 @@ pub fn ln_beta(a: f64, b: f64) -> f64 requires a > 0.0 && b > 0.0 {
     0.5 * (std.f64.TAU.ln() + n.ln() - a.ln() - b.ln()) + a * ln_share(a, b) + b * ln_share(b, a) + stirling_error(a) + stirling_error(b) - stirling_error(n)
 }
 
+/// The log of the number of ways to choose `k` of `n`.
+pub fn ln_choose(n: u64, k: u64) -> f64 requires k <= n {
+    if k == 0 || k == n { return 0.0 }
+    -std.f64.ln(n.to_f64() + 1.0) - ln_beta((n - k).to_f64() + 1.0, k.to_f64() + 1.0)
+}
+
 /// `x ln(x / m) + m - x`, without losing digits when x is close to m.
 priv fn deviance(x: f64, m: f64) -> f64 {
     if (x - m).abs() < 0.1 * (x + m) {

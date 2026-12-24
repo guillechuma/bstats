@@ -10,7 +10,7 @@ pub enum Error {
     TooFew { need: u64, got: u64 }
     /// The value at this position is NaN or infinite. Leave missing values out first.
     NotFinite { at: u64 }
-    /// All values are equal, so there is nothing to measure a difference against.
+    /// All values that matter are equal, so there is nothing to measure a difference against.
     NoSpread
     /// Two lists that go together in pairs have different lengths.
     UnequalLengths { left: u64, right: u64 }
@@ -34,7 +34,7 @@ pub fn Error.message(e: Error) -> str {
     match e {
         .TooFew { need, got } => "this needs at least $need values, and there are $got"
         .NotFinite { at } => "value ${at + 1} is not a finite number"
-        .NoSpread => "all values are equal, so there is no spread to compare with"
+        .NoSpread => "all values, or all in a group, are equal, so there is no spread to compare with"
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
     }

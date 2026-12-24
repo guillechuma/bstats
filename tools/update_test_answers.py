@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["scipy==1.18.1", "statsmodels==0.15.0", "numpy", "pandas"]
+# dependencies = ["mpmath==1.4.1", "scipy==1.18.1", "statsmodels==0.15.0", "numpy", "pandas"]
 # ///
 """Writes lib/answers_tests.blood: what SciPy and statsmodels say about small data sets.
 
@@ -11,9 +11,10 @@ with a list of every pair. The tests compare with the committed file and don't n
 """
 import json, math, pathlib, random
 from fractions import Fraction
-import numpy as np, pandas as pd
+import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from statsmodels.api import OLS, add_constant
+from statsmodels.stats.contingency_tables import Table
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.proportion import confint_proportions_2indep, proportion_confint, proportions_ztest
 
@@ -151,6 +152,77 @@ def shares(h1, n1, h2, n2):
     return {"hits": [h1, h2], "n": [n1, n2], "want": want(h1 / n1 - h2 / n2, ci, p, z)}
 
 
+def exact_f(groups, equal):
+    """F and its second degrees of freedom in whole-number fractions, because SciPy loses digits far from zero."""
+    groups = [[Fraction(x) for x in g] for g in groups]
+    k, n = len(groups), sum(map(len, groups))
+    means = [sum(g) / len(g) for g in groups]
+    squares = [sum((x - m) ** 2 for x in g) for g, m in zip(groups, means)]
+    if equal:
+        middle = sum(map(sum, groups)) / n
+        return sum(len(g) * (m - middle) ** 2 for g, m in zip(groups, means)) / (k - 1) / (sum(squares) / (n - k)), n - k
+    w = [len(g) * (len(g) - 1) / s for g, s in zip(groups, squares)]
+    middle = sum(v * m for v, m in zip(w, means)) / sum(w)
+    unsure = sum((1 - v / sum(w)) ** 2 / (len(g) - 1) for v, g in zip(w, groups))
+    between = sum(v * (m - middle) ** 2 for v, m in zip(w, means)) / (k - 1)
+    return between / (1 + Fraction(2 * (k - 2), k * k - 1) * unsure), (k * k - 1) / (3 * unsure)
+
+
+def several(name, *groups):
+    n, out = sum(map(len, groups)), {"name": name, "groups": groups}
+    k = len(groups)
+    for key, equal in (("welch", False), ("pooled", True)):
+        t = stats.f_oneway(*groups, equal_var=equal)
+        f, df2 = map(float, exact_f(groups, equal))
+        p = stats.f.sf(f, k - 1, df2)
+        assert abs(t.statistic - f) <= 1e-8 * f and abs(t.pvalue - p) <= 1e-7 * p, "disagrees with SciPy"
+        above = (k - 1) * (f - 1)
+        out[key] = [f, p, k - 1, df2, max(above / (above + n), 0)]
+    h = stats.kruskal(*groups)
+    out["ranks"] = [h.statistic, h.pvalue, k - 1, h.statistic / (n - 1)]
+    return out
+
+
+def table(name, counts):
+    t = stats.chi2_contingency(counts, correction=False)
+    return {"name": name, "counts": counts, "chi": [t.statistic, t.pvalue, t.dof, stats.contingency.association(counts, method="cramer")],
+            "expected": t.expected_freq.tolist(), "residuals": Table(np.array(counts), shift_zeros=False).standardized_resids.tolist()}
+
+
+def fisher(a, b, c, d, tail="two_sided", level=0.95):
+    """The odds ratio and its ends by their definition, with 40 digits. SciPy's search stops earlier."""
+    mpmath.mp.dps = 40
+    low, high = max(0, a - d), min(a + b, a + c)
+    ways = {k: math.comb(a + b, k) * math.comb(c + d, a + c - k) for k in range(low, high + 1)}
+
+    def average(r, score):
+        each = {k: w * mpmath.e ** (r * (k - low)) for k, w in ways.items()}
+        return sum(w * score(k) for k, w in each.items()) / sum(each.values())
+
+    def solve(f):
+        x, y = mpmath.mpf(-60), mpmath.mpf(60)
+        for _ in range(100):
+            mid = (x + y) / 2
+            x, y = (mid, y) if f(mid) < 0 else (x, mid)
+        return float(mpmath.e**x)
+
+    left, right = ends(tail, level)
+    lower = solve(lambda r: average(r, lambda k: k >= a) - left) if left and a > low else 0
+    upper = solve(lambda r: right - average(r, lambda k: k <= a)) if right and a < high else math.inf
+    value = 0 if a == low else solve(lambda r: average(r, lambda k: k) - a)
+    p = stats.fisher_exact([[a, b], [c, d]], alternative=SIDES[tail]).pvalue
+    near = stats.contingency.odds_ratio([[a, b], [c, d]])
+    assert abs(near.statistic - value) <= 1e-6 * value, "disagrees with SciPy"
+    return {"cells": [a, b, c, d], "tail": tail, "level": level, "want": want(value, (lower, upper), p, a)}
+
+
+def marked(m, o, n, k):
+    """Exact, from whole numbers."""
+    ways = lambda i: math.comb(m, i) * math.comb(o, n - i) if 0 <= i <= m and 0 <= n - i <= o else 0
+    total = math.comb(m + o, n)
+    return {"of": [m, o, n, k], "want": [float(Fraction(v, total)) for v in (ways(k), sum(map(ways, range(k + 1))), sum(map(ways, range(k + 1, n + 1))))]}
+
+
 ps = [0.01, 0.04, 0.03, 0.005, 0.6, 0.03, 0.0002]
 x30 = draw(30, 50, 8)
 data = {
@@ -174,6 +246,16 @@ data = {
     ],
     "shares": [share(h, n, p, t) for h, n, p, t in ((7, 10, 0.5, "two_sided"), (0, 12, 0.2, "two_sided"), (3, 15, 0.1, "greater"), (40, 200, 0.27, "less"), (560, 1000, 0.5, "two_sided"), (12, 12, 0.9, "two_sided"), (2, 40, 0.15, "two_sided"))],
     "two_shares": [shares(30, 100, 45, 110), shares(1, 20, 9, 22), shares(0, 15, 5, 15)],
+    "several": [
+        several("three", draw(8, 5, 1), draw(12, 6, 2), draw(10, 7, 1)),
+        several("two", draw(9, 5, 1), draw(14, 6, 3)),
+        several("alike", draw(20, 5, 1), draw(20, 5, 1), draw(20, 5, 1), draw(20, 5, 1)),
+        several("ties", draw(15, 5, 2, 0), draw(25, 6, 2, 0), draw(20, 8, 3, 0)),
+        several("large and far", [1e6 + v for v in draw(30, 0, 1)], [1e6 + v for v in draw(40, 3, 1)], [1e6 + v for v in draw(50, 9, 2)]),
+    ],
+    "tables": [table("2 by 2", [[12, 5], [9, 20]]), table("3 by 4", [[30, 12, 8, 5], [10, 25, 9, 6], [7, 11, 30, 14]]), table("no relation", [[10, 20], [20, 40]]), table("strong", [[400, 10], [15, 380]])],
+    "fisher": [fisher(8, 2, 1, 5), fisher(3, 1, 1, 3), fisher(0, 10, 6, 9), fisher(40, 60, 25, 80, "greater", 0.9), fisher(12, 30, 20, 15, "less"), fisher(300, 200, 260, 270)],
+    "marked": [marked(10, 6, 9, 8), marked(50, 500, 60, 20), marked(1000, 3000, 400, 100), marked(3, 3, 5, 2)],
     "ps": ps,
     "adjusted": [[float(v) for v in multipletests(ps, method=k)[1]] for k in ("bonferroni", "holm", "fdr_bh")],
 }

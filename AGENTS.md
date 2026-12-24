@@ -17,7 +17,7 @@ Each file uses only those above it.
 1. `error`, `sum`, `special`
 2. `dist`, `moments`, `order`: distributions, spread, sorted values
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `adjust`, `resample`
+4. `means`, `ranked`, `proportions`, `relate`, `overall`, `crosstab`, `adjust`, `resample`
 
 ## Rules
 
@@ -31,7 +31,7 @@ Each file uses only those above it.
 
 ## Adding a test
 
-1. Write it in the file of its layer, ending in `Judgement.finding`. Take `o: TestOptions = TestOptions {}` last, so callers can write `tail: .Greater`.
+1. Write it in the file of its layer, ending in `Judgement.finding`, or giving an `Overall` when it has no direction. Take `o: TestOptions = TestOptions {}` last, so callers can write `tail: .Greater`.
 2. Add cases to `tools/update_test_answers.py` (or `update_dist_answers.py`), run it with `uv run`, and compare in `lib/reference_tests.blood`. The `*answers_tests.blood` files are generated.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
 4. Offer it in `cli/commands.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
