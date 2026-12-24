@@ -15,7 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize effsize DescTools pwr e1071 afex statpsych".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + ["lls/data/LINKS/DATA/Norris"]

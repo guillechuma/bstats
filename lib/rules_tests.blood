@@ -129,6 +129,16 @@ test "an effect size needs more than two values" {
     assert mean_test([1.0, 2.0])?.effect is .None && mean_test([1.0, 2.0, 4.0])?.effect is .Some(_)
 }
 
+test "Hedges' g uses the exact correction" {
+    // With 5 values it is the root of 2 / pi, and it is gone with very many.
+    let few = mean_test([1.0, 2.0, 3.0, 4.0, 5.0])?
+    assert few.effect is .Some(.HedgesG(g)) && (g - 3.0 / 2.5f64.sqrt() * (2.0 / std.f64.PI).sqrt()).abs() < 1.0e-14
+    let many: Vec<f64> = []
+    for i in 0u64..1000000 { many.push(if i % 2 == 0 { 0.0 } else { 2.0 }) }
+    let m = Moments.from_slice(many)?
+    assert mean_test(many)?.effect is .Some(.HedgesG(g)) && (g - m.mean() / m.sd()? * (1.0 - 0.75 / 999999.0)).abs() < 1.0e-11
+}
+
 test "repeated measurements without an answer fail with a reason" {
     let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 4.0], [1.0, 2.0])
     assert code_of_overall(try repeated_anova([a.clone(), b.clone()])) == "unequal_lengths" && code_of_overall(try repeated_anova([a.clone()])) == "too_few"

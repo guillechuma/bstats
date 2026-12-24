@@ -35,7 +35,7 @@ for i,c in C.items():
         for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
     if c["kind"]=="two":
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (a,p),(b,q)=mom(x),mom(y); n,k=len(x),len(y); d=a-b; dv=m.mpf(d.numerator)/d.denominator
-        judge(i,"welch.value",d); judge(i,"pooled.value",d); judge(i,"pooled.effect",dv/root((p+q)/(n+k-2))*(1-m.mpf(3)/(4*(n+k-2)-1))); judge(i,"welch.stat",dv/root(p/(n-1)/n+q/(k-1)/k)); judge(i,"pooled.stat",dv/root((p+q)/(n+k-2)*(F(1,n)+F(1,k))))
+        judge(i,"welch.value",d); judge(i,"pooled.value",d); judge(i,"pooled.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.stat",dv/root(p/(n-1)/n+q/(k-1)/k)); judge(i,"pooled.stat",dv/root((p+q)/(n+k-2)*(F(1,n)+F(1,k))))
     if c["kind"]=="several":
         g=[[F(v) for v in z] for z in c["groups"]]; k=len(g); N=sum(map(len,g)); ms=[mom(z) for z in g]; gm=sum(map(sum,g))/N; sb=sum(len(z)*(u-gm)**2 for z,(u,_) in zip(g,ms)); sw=sum(s for _,s in ms); f=sb/(k-1)/(sw/(N-k))
         judge(i,"pooled.stat",f); judge(i,"pooled.effect",max(F(0),(sb-(k-1)*sw/(N-k))/(sb+sw+sw/(N-k))))

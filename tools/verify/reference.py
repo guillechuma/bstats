@@ -29,7 +29,6 @@ def run(c):
         def ttests():
             for n,e in (("welch",False),("pooled",True)):
                 r=stats.ttest_ind(a,b,equal_var=e,alternative=t); ci=r.confidence_interval(lv); put("scipy",**{n+"__p":r.pvalue,n+"__stat":r.statistic,n+"__df":r.df,n+"__low":ci.low,n+"__high":ci.high})
-            put("pingouin",pooled__effect=pg.compute_effsize(a,b,eftype="hedges"))
             m=sm.stats.CompareMeans(sm.stats.DescrStatsW(a),sm.stats.DescrStatsW(b))
             for n,e in (("welch","unequal"),("pooled","pooled")):
                 ci=m.tconfint_diff(1-lv,alternative=S[c["tail"]],usevar=e); r=m.ttest_ind(alternative=S[c["tail"]],usevar=e); put("statsmodels",**{n+"__low":ci[0],n+"__high":ci[1],n+"__p":r[1],n+"__df":r[2]})

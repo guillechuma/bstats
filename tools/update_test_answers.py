@@ -93,7 +93,7 @@ def two_groups(name, a, b, tail="two_sided", level=0.95):
     out["ranks"] = want(np.median(pairs), pair_interval(pairs, tail, level, below), u.pvalue, u.statistic)
     out["superiority"] = u.statistic / (n * m)
     pooled = math.sqrt(((n - 1) * np.var(a, ddof=1) + (m - 1) * np.var(b, ddof=1)) / (n + m - 2))
-    out["hedges"] = (np.mean(a) - np.mean(b)) / pooled * (1 - 3 / (4 * (n + m - 2) - 1))
+    out["hedges"] = (np.mean(a) - np.mean(b)) / pooled * float(mpmath.gammaprod([(n + m - 2) / 2], [(n + m - 3) / 2]) / mpmath.sqrt((n + m - 2) / 2))
     return out
 
 

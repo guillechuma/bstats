@@ -2,6 +2,7 @@
 .libPaths(c("/v/rlib", .libPaths())); suppressMessages({library(jsonlite); library(parallel)}); options(warn=-1)
 C <- fromJSON("/v/cases.json", simplifyVector=FALSE); mine <- fromJSON("/v/bstats.json", simplifyVector=FALSE); X <- setNames(lapply(mine, function(m) setNames(m$values, unlist(m$keys))), sapply(mine, `[[`, "id"))
 n1 <- function(x) as.numeric(unlist(x)); alt <- c(two_sided="two.sided", less="less", greater="greater")
+hedges <- function(...) effectsize::hedges_g(..., ci=NULL, verbose=FALSE)[[1]]
 run <- function(c) { o <- list(); lib <- "R"
   put <- function(...) { v <- list(...); for (k in names(v)) o[[paste0(lib, "|", k)]] <<- as.numeric(v[[k]])[1] }
   go <- function(name, e) tryCatch(force(e), error=function(x) o[[paste("error|", name, substr(conditionMessage(x),1,70))]] <<- 0)
@@ -12,12 +13,12 @@ run <- function(c) { o <- list(); lib <- "R"
   if (k=="describe") { put(mean=mean(a), var=var(a), sd=sd(a), se=sd(a)/sqrt(length(a)), mad=mad(a, constant=1), iqr=IQR(a))
     for (i in seq_along(q)) o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
     lib <- "e1071"; if (length(a) > 3) put(skew=e1071::skewness(a, type=2), kurt=e1071::kurtosis(a, type=2)) }
-  if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate) }
+  if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate); lib <- "effectsize"; go("g", put_("t", effect=hedges(a, mu=c$against))) }
   if (k=="two") { r <- t.test(a, b, alternative=t, conf.level=lv); tt("welch", r, r$estimate[1]-r$estimate[2]); r <- t.test(a, b, var.equal=TRUE, alternative=t, conf.level=lv); tt("pooled", r, r$estimate[1]-r$estimate[2])
-    lib <- "effsize"; if (length(a) > 1) put_("pooled", effect=effsize::cohen.d(a, b, hedges.correction=TRUE)$estimate)
+    lib <- "effectsize"; go("g", { g <- hedges(a, b); put_("welch", effect=g); put_("pooled", effect=g) }); lib <- "R"
     r <- wilcox.test(a, b, alternative=t, conf.int=TRUE, conf.level=lv); ex <- length(a) < 50 && length(b) < 50 && !anyDuplicated(c(a, b)); lib <- "R"; put_("mw", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("mw", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2])
     lib <- "effectsize"; go("cles", put_("mw", effect=(effectsize::rank_biserial(a, b, ci=NULL, verbose=FALSE)[[1]]+1)/2)) }
-  if (k=="pairs") { r <- t.test(b, a, paired=TRUE, alternative=t, conf.level=lv); tt("paired", r, r$estimate)
+  if (k=="pairs") { r <- t.test(b, a, paired=TRUE, alternative=t, conf.level=lv); tt("paired", r, r$estimate); lib <- "effectsize"; go("g", put_("paired", effect=hedges(b - a))); lib <- "R"
     d <- round(b - a, 9); ex <- length(d) < 50 && !any(d==0) && !anyDuplicated(abs(d)); if (ex) d <- b - a; r <- wilcox.test(d, alternative=t, conf.int=TRUE, conf.level=lv); put_("signed", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("signed", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]); lib <- "R"
     go("pearson", { r <- cor.test(a, b, alternative=t, conf.level=lv); put_("pearson", value=r$estimate, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2]) })
     r <- cor.test(a, b, method="spearman", exact=FALSE, alternative=t); put_("spearman", value=r$estimate, p=r$p.value)
