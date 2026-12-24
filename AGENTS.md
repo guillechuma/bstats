@@ -7,6 +7,7 @@ To answer a question about data, follow `skills/bstats/SKILL.md`. To change the 
 blood test                                               # all tests, a few seconds. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
+uv run tools/verify/run.py                               # against R, Python and NIST, 10 seconds. Needs Docker
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -35,7 +36,8 @@ Each file uses only those above it.
 1. Write it in the file of its layer, ending in `Judgement.finding`, or giving an `Overall` when it has no direction. Take `o: TestOptions = TestOptions {}` last, so callers can write `tail: .Greater`.
 2. Add cases to `tools/update_test_answers.py` (or `update_dist_answers.py`), run it with `uv run`, and compare in `lib/reference_tests.blood`. The `*answers_tests.blood` files are generated.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
-4. Offer it in `cli/commands.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
+4. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Run it before a release.
+5. Offer it in `cli/commands.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
 ## Blood 0.0.22
 

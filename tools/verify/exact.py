@@ -1,0 +1,49 @@
+"""The exact answer for the cases where libraries lose digits: fractions, and integrals with 30 digits or more."""
+import json, collections
+from fractions import Fraction as F
+import mpmath as m
+m.mp.dps=50
+B={r["id"]:dict(zip(r["keys"],r["values"])) for r in json.load(open("bstats.json"))}; C={c["id"]:c for c in json.load(open("cases.json"))}
+out={i:{} for i in C}
+def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
+root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
+def mom(x): n=len(x); a=sum(x)/n; return a,sum((v-a)**2 for v in x)
+# noncentral t and F by integration / series
+def ncts(df,d,x):
+    dens=lambda s: 2*m.exp(df/m.mpf(2)*m.log(df/m.mpf(2))-m.loggamma(df/m.mpf(2))+(df-1)*m.log(s)-df*s*s/2)
+    w=1/m.sqrt(2*df); pts=[0]+[p for p in [1-12*w,1-6*w,1-2*w,1,1+2*w,1+6*w,1+12*w,1+30*w] if p>0]
+    g=lambda h: m.quad(lambda s: dens(s)*h(s) if s else m.mpf(0),pts)
+    return g(lambda s:m.ncdf(x*s-d)),g(lambda s:m.ncdf(d-x*s)),g(lambda s:s*m.npdf(x*s-d))
+m.mp.dps=30
+for i,c in C.items():
+    if c["kind"]=="dist" and c["name"] in("nct","ncf"):
+        x=m.mpf(B[i]["quantile"]); q=c["q"]
+        if c["name"]=="nct": lo,up,pd=ncts(m.mpf(q[0]),m.mpf(q[1]),x)
+        else:
+            a,b,h=m.mpf(q[0]),m.mpf(q[1]),m.mpf(q[2])/2; y=a*x/(a*x+b); lo=up=pd=m.mpf(0)
+            for j in range(200):
+                wt=m.exp(-h)*h**j/m.factorial(j); A=a/2+j; lo+=wt*m.betainc(A,b/2,0,y,regularized=True); up+=wt*m.betainc(A,b/2,y,1,regularized=True); pd+=wt*y**(A-1)*(1-y)**(b/2-1)/m.beta(A,b/2)*a*b/(a*x+b)**2
+        for k,t in (("cdf",lo),("sf",up),("pdf",pd)): judge(i,k,t)
+        # A step of Newton's method from bstats's answer: tiny when that is right, and large when it isn't.
+        judge(i,"quantile",x-(lo-m.mpf(c["a"][0]))/pd)
+m.mp.dps=50
+for i,c in C.items():
+    if c["kind"]=="pairs":
+        x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; n=len(x); (mx,sx),(my,sy)=mom(x),mom(y); sxy=sum((p-mx)*(q-my) for p,q in zip(x,y)); s=sxy/sx; rss=sy-s*sxy
+        judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx); se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)
+        q=F(c["q"][0]); at=my+s*(q-mx); av=m.mpf(at.numerator)/at.denominator; T=m.findroot(lambda t:m.betainc((n-2)/m.mpf(2),.5,0,(n-2)/(n-2+t*t),regularized=True)-(1-m.mpf(c["level"])),B[i]["at.high"] and abs((B[i]["at.high"]-B[i]["at.value"]))/float(root(rss/(n-2)*(F(1,n)+(q-mx)**2/sx))))
+        for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
+    if c["kind"]=="two":
+        x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (a,p),(b,q)=mom(x),mom(y); n,k=len(x),len(y); d=a-b; dv=m.mpf(d.numerator)/d.denominator
+        judge(i,"welch.value",d); judge(i,"pooled.value",d); judge(i,"pooled.effect",dv/root((p+q)/(n+k-2))*(1-m.mpf(3)/(4*(n+k-2)-1))); judge(i,"welch.stat",dv/root(p/(n-1)/n+q/(k-1)/k)); judge(i,"pooled.stat",dv/root((p+q)/(n+k-2)*(F(1,n)+F(1,k))))
+    if c["kind"]=="several":
+        g=[[F(v) for v in z] for z in c["groups"]]; k=len(g); N=sum(map(len,g)); ms=[mom(z) for z in g]; gm=sum(map(sum,g))/N; sb=sum(len(z)*(u-gm)**2 for z,(u,_) in zip(g,ms)); sw=sum(s for _,s in ms); f=sb/(k-1)/(sw/(N-k))
+        judge(i,"pooled.stat",f); judge(i,"pooled.effect",max(F(0),(sb-(k-1)*sw/(N-k))/(sb+sw+sw/(N-k))))
+        if all(s for _,s in ms):
+            w=[len(z)*(len(z)-1)/s for z,(_,s) in zip(g,ms)]; W=sum(w); mm=sum(a*u for a,(u,_) in zip(w,ms))/W; L=sum((1-a/W)**2/(len(z)-1) for a,z in zip(w,g)); judge(i,"welch.stat",sum(a*(u-mm)**2 for a,(u,_) in zip(w,ms))/(k-1)/(1+F(2*(k-2),k*k-1)*L))
+        F1=m.mpf(f.numerator)/f.denominator; d1,d2=k-1,N-k; judge(i,"pooled.p",m.betainc(m.mpf(d2)/2,m.mpf(d1)/2,0,d2/(d2+d1*F1),regularized=True))
+    if c["kind"]=="times" and len(c["groups"])>2:
+        g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep)
+        if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
+libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
+json.dump(out,open("exact.json","w"))

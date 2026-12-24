@@ -1,0 +1,52 @@
+"""Every case: real data, NIST's certified data sets, and random data with ties, tiny groups and large values."""
+import json, random, math, re, pathlib
+r=random.Random(20261224); C=json.load(open("real.json")); T=["two_sided","less","greater"]; L=[.95,.9,.99,.8]
+def add(id,kind,**k): C.append(dict(id=id,kind=kind,**k))
+def draw(n,shape,at=0,s=1):
+    g={"normal":lambda:r.gauss(0,1),"skewed":lambda:r.expovariate(1),"heavy":lambda:r.gauss(0,1)/max(.05,abs(r.gauss(0,1))),"whole":lambda:float(r.randint(0,6)),"far":lambda:1e5+r.gauss(0,1)}[shape]
+    return [at+s*g() for _ in range(n)]
+SH=["normal","skewed","heavy","whole","far"]
+for i in range(120):
+    sh=SH[i%5]; n,m=r.choice([3,5,8,12,30,49,50,80,200]),r.choice([3,6,9,20,45,51,120]); s=2.0 if sh=="whole" else r.choice([.5,1,3])
+    add(f"rand two {i} {sh}","two",a=draw(n,sh),b=draw(m,sh,at=r.choice([0,1,2]),s=1 if sh=="far" else s),tail=T[i%3],level=L[i%4])
+    a=draw(max(n,5),sh); b=[x*r.choice([.5,1])+r.gauss(.3,1) if sh!="whole" else x+r.randint(-2,3) for x in a]
+    add(f"rand pairs {i} {sh}","pairs",a=a,b=b,tail=T[i%3],level=L[i%4],q=[a[0]+.5])
+    add(f"rand describe {i} {sh}","describe",a=a,q=[r.random() for _ in range(4)])
+    add(f"rand one {i} {sh}","one",a=a,against=r.choice([0,.5,1.0])+(1e5 if sh=="far" else 0),tail=T[i%3],level=L[i%4])
+    k=r.randint(2,7); add(f"rand several {i} {sh}","several",groups=[draw(r.choice([3,5,9,20,60]),sh,at=r.choice([0,0,1])) for _ in range(k)])
+    n=r.choice([4,8,15,40]); k=r.randint(3,7); own=[r.gauss(0,2) for _ in range(n)]
+    add(f"rand times {i} {sh}","times",groups=[[o+x if sh!="whole" else x for o,x in zip(own,draw(n,sh,at=j*r.choice([0,.3])if sh!="whole" else 0))] for j in range(k)])
+    n=r.choice([5,20,100,1000]); add(f"rand prop {i}","prop",counts=[[r.randint(0,n) if i%6 else 0,n]],against=r.choice([.1,.5,.37,.8]),tail=T[i%3],level=L[i%4])
+    n,m=r.choice([10,40,300]),r.choice([12,50,500]); add(f"rand props {i}","props",counts=[[r.randint(1,n-1),n],[r.randint(0,m),m]],tail=T[i%3],level=L[i%4])
+    R,K=r.randint(2,5),r.randint(2,5); hi=r.choice([8,40,3000]); add(f"rand table {i}","table",counts=[[r.randint(1,hi) for _ in range(K)] for _ in range(R)])
+    hi=r.choice([6,30,400]); add(f"rand fisher {i}","fisher",counts=[[r.randint(0 if i%4==0 else 1,hi),r.randint(1,hi)],[r.randint(1,hi),r.randint(1,hi)]],tail=T[i%3],level=L[i%4])
+    add(f"rand adjust {i}","adjust",a=[r.random()**r.choice([1,4,9]) for _ in range(r.choice([1,2,7,50]))]+([.03,.03] if i%3==0 else []))
+    t=T[i%3]; sg=-1 if t=="less" else 1; lv=L[i%4]
+    add(f"power means {i}","power",name="means",q=[sg*r.choice([.1,.2,.5,.8,1.5]),r.choice([3,10,30,200]),r.choice([4,10,50,200])],tail=t,level=lv)
+    add(f"power mean {i}","power",name="mean",q=[sg*r.choice([.1,.2,.5,.8,1.5]),r.choice([3,10,30,200])],tail=t,level=lv)
+    add(f"power groups {i}","power",name="groups",q=[r.choice([1,2,5]),r.choice([3,8,25,100])]+[r.choice([0,.5,1,2]) for _ in range(r.randint(2,6))]+[1.7],level=lv)
+    p=r.choice([.1,.3,.5]); d=r.choice([.05,.15,.3]); n=r.choice([20,100,600]); add(f"power props {i}","power",name="props",q=([p,p+d] if sg<0 else [p+d,p])+[n,n],tail=t,level=lv)
+    add(f"power corr {i}","power",name="corr",q=[sg*r.choice([.1,.3,.6]),r.choice([10,30,85,500])],tail=t,level=lv)
+D={"normal":[(0,1),(3,.5)],"t":[(1,),(2.5,),(9,),(300,)],"chi2":[(1,),(4,),(55.5,),(1000,)],"f":[(1,5),(3,20),(12,7.5),(200,300)],"beta":[(.5,.5),(2,7),(80,30)],"gamma":[(.3,1),(5,2),(400,.1)],"nct":[(5,1),(30,3),(100,-2)],"ncf":[(2,20,5),(5,60,20)],
+   "binom":[(10,.3),(500,.02),(1000,.5)],"poisson":[(.5,),(12,),(900,)],"hyper":[(10,7,8),(300,500,60)]}
+for name,ps in D.items():
+    for q in ps:
+        for p in (1e-10,1e-4,.03,.3,.5,.8,.999): add(f"dist {name} {q} {p}","dist",name=name,q=list(q),a=[p])
+for f in sorted(pathlib.Path("nist").glob("*.dat")):
+    t=f.read_text().splitlines(); n=f.stem
+    if n=="Norris":
+        i=max(i for i,l in enumerate(t) if l.startswith("Data:")); y,x=zip(*[map(float,l.split()) for l in t[i+1:] if l.strip()]); add("NIST Norris","pairs",a=list(x),b=list(y),q=[100.0])
+    elif n in("AtmWtAg","SiRstv") or n.startswith("SmLs"):
+        i=max(i for i,l in enumerate(t) if l.startswith("Data:")); g={}
+        for l in t[i+1:]:
+            if l.split(): k,v=l.split()[:2]; g.setdefault(k,[]).append(float(v))
+        add("NIST "+n,"several",groups=list(g.values()))
+    else:
+        i=max(i for i,l in enumerate(t) if set(l.strip())=={"-"}); add("NIST "+n,"describe",a=[float(l) for l in t[i+1:] if l.strip()],q=[.5])
+for c in C:
+    for k,v in dict(name="",a=[],b=[],groups=[],counts=[],tail="two_sided",level=.95,against=0.0,q=[]).items(): c.setdefault(k,v)
+    for k in ("a","b","q"): c[k]=[float(x) for x in c[k]]
+    c["groups"]=[[float(x) for x in g] for g in c["groups"]]; c["against"]=float(c["against"])
+assert len({c["id"]+c["kind"] for c in C})==len(C)
+for c in C: c["id"]=c["kind"]+": "+c["id"]
+json.dump(C,open("cases.json","w")); 

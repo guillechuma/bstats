@@ -55,7 +55,8 @@ blood test
 blood build --release bstats_cli.main -o target/bstats
 ```
 
-Results are checked against SciPy, statsmodels, pandas, and distributions worked out with 340 digits.
+Results are checked against R, SciPy, statsmodels, NIST's certified data, and distributions worked out with 340
+digits. `uv run tools/verify/run.py` repeats the comparison.
 [Design notes](docs/design.md) · [Working on the code](AGENTS.md)
 
 The two `examples/pain` files are made up, and hold the same data in both layouts. The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).

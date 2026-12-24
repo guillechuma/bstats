@@ -1,0 +1,161 @@
+namespace verify
+
+@derive(std.Json)
+struct Case { id: str, kind: str, name: str, a: Vec<f64>, b: Vec<f64>, groups: Vec<Vec<f64>>, counts: Vec<Vec<u64>>, tail: bstats.dist.Tail, level: f64, against: f64, q: Vec<f64> }
+@derive(std.Json)
+struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str> }
+
+fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
+fn effect_of(e: bstats.Effect) -> f64 {
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+}
+fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
+    match r {
+        .Err(e) => o.errors.push("$k ${e.code()}")
+        .Ok(f) => {
+            o.put("$k.value", f.estimate.value)
+            o.put("$k.low", f.estimate.interval.low)
+            o.put("$k.high", f.estimate.interval.high)
+            o.put("$k.p", f.p)
+            o.put("$k.stat", f.statistic)
+            if f.df is .Some(d) { o.put("$k.df", d) }
+            if f.estimate.error is .Some(e) { o.put("$k.se", e) }
+            if f.effect is .Some(e) { o.put("$k.effect", effect_of(e)) }
+        }
+    }
+}
+fn Out.overall(mut o: Out, k: str, r: Result<bstats.Overall, bstats.Error>) {
+    match r {
+        .Err(e) => o.errors.push("$k ${e.code()}")
+        .Ok(f) => {
+            o.put("$k.p", f.p)
+            o.put("$k.stat", f.statistic)
+            o.put("$k.df", f.df)
+            if f.df2 is .Some(d) { o.put("$k.df2", d) }
+            o.put("$k.effect", effect_of(f.effect))
+        }
+    }
+}
+fn Out.look<D: bstats.dist.Continuous>(mut o: Out, d: D, p: f64) {
+    let x = d.quantile(p)
+    o.put("quantile", x)
+    o.put("pdf", d.pdf(x))
+    o.put("cdf", d.cdf(x))
+    o.put("sf", d.sf(x))
+}
+fn Out.count<D: bstats.dist.Discrete>(mut o: Out, d: D, k: u64) {
+    o.put("k", k.to_f64())
+    o.put("pdf", d.pmf(k))
+    o.put("cdf", d.cdf(k))
+    o.put("sf", d.sf(k))
+}
+
+fn work(c: Case, mut o: Out) fails { bstats.Error } {
+    let t = bstats.TestOptions { tail: c.tail, level: c.level }
+    let q = c.q.view_of()
+    match c.kind {
+        "describe" => {
+            let (m, s) = (bstats.Moments.from_slice(c.a)?, bstats.Sorted.from_slice(c.a)?)
+            o.put("mean", m.mean())
+            o.put("var", m.variance()?)
+            o.put("sd", m.sd()?)
+            o.put("se", m.standard_error()?)
+            if (try m.skewness()) is .Ok(x) { o.put("skew", x) }
+            if (try m.excess_kurtosis()) is .Ok(x) { o.put("kurt", x) }
+            o.put("mad", s.mad())
+            o.put("iqr", s.iqr())
+            o.put("outliers", s.outliers().len().to_f64())
+            for i in 0..c.q.len() { o.put("q$i", s.quantile(q[i])) }
+            let r = bstats.Ranks.from_slice(c.a)?
+            for i in 0..std.num.min(r.values.len(), 60) { o.put("rank$i", r.values[i]) }
+            // One at a time and merged has to say the same.
+            let (x, y) = (bstats.Moments.new(), bstats.Moments.new())
+            for i in 0..c.a.len() { if i % 3 == 0 { x.push(c.a[i]) } else { y.push(c.a[i]) } }
+            x.merge(y)
+            o.put("merged.mean", x.mean())
+            o.put("merged.var", x.variance()?)
+        }
+        "one" => o.finding("t", try bstats.mean_test(c.a, bstats.TestOptions { against: c.against, ..t }))
+        "two" => {
+            o.finding("welch", try bstats.welch_test(c.a, c.b, t))
+            o.finding("pooled", try bstats.pooled_test(c.a, c.b, t))
+            o.finding("mw", try bstats.mann_whitney_test(c.a, c.b, t))
+        }
+        "pairs" => {
+            o.finding("paired", try bstats.paired_test(c.a, c.b, t))
+            o.finding("signed", try bstats.signed_rank_test(c.a, c.b, t))
+            o.finding("pearson", try bstats.pearson_test(c.a, c.b, t))
+            o.finding("spearman", try bstats.spearman_test(c.a, c.b, t))
+            let l = bstats.Line.fit(c.a, c.b)?
+            o.put("line.intercept", l.intercept)
+            o.put("line.sd", l.residual_sd)
+            o.put("line.r2", l.r_squared)
+            o.finding("slope", try l.slope_test(t))
+            let (m, n) = (l.mean_at(q[0], c.level)?, l.next_at(q[0], c.level)?)
+            o.put("at.value", m.value)
+            o.put("at.low", m.interval.low)
+            o.put("at.high", m.interval.high)
+            o.put("next.low", n.interval.low)
+            o.put("next.high", n.interval.high)
+        }
+        "prop" => o.finding("prop", try bstats.proportion_test(c.counts[0][0], c.counts[0][1], c.against, t))
+        "props" => o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+        "several" => {
+            o.overall("welch", try bstats.welch_anova(c.groups))
+            o.overall("pooled", try bstats.pooled_anova(c.groups))
+            o.overall("kw", try bstats.kruskal_wallis_test(c.groups))
+        }
+        "times" => {
+            o.overall("rm", try bstats.repeated_anova(c.groups))
+            o.overall("friedman", try bstats.friedman_test(c.groups))
+        }
+        "table" => {
+            let x = bstats.Crosstab.from_counts(c.counts.clone())?
+            o.overall("chi", .Ok(bstats.chi_squared_test(x)))
+            for i in 0..x.rows() { for j in 0..x.columns() { o.put("expected$i$j", x.expected(i, j)); o.put("residual$i$j", x.residual(i, j)) } }
+        }
+        "fisher" => o.finding("fisher", try bstats.fisher_test(bstats.TwoByTwo { a: c.counts[0][0], b: c.counts[0][1], c: c.counts[1][0], d: c.counts[1][1] }, t))
+        "adjust" => {
+            for i in 0..c.a.len() {
+                o.put("holm$i", bstats.adjust(c.a, .Holm)?[i])
+                o.put("bonferroni$i", bstats.adjust(c.a, .Bonferroni)?[i])
+                o.put("bh$i", bstats.adjust(c.a, .BenjaminiHochberg)?[i])
+            }
+        }
+        "power" => o.put("power ${c.name}", match c.name {
+            "means" => bstats.means_power(q[0], q[1].to_u64(), q[2].to_u64(), t)?
+            "mean" => bstats.mean_power(q[0], q[1].to_u64(), t)?
+            "groups" => bstats.groups_power(q[2..], q[0], q[1].to_u64(), c.level)?
+            "props" => bstats.proportions_power(q[0], q[1], q[2].to_u64(), q[3].to_u64(), t)?
+            _ => bstats.correlation_power(q[0], q[1].to_u64(), t)?
+        })
+        _ => {
+            let p = c.a[0]
+            match c.name {
+                "normal" => o.look(bstats.dist.Normal { mean: q[0], sd: q[1] }, p)
+                "t" => o.look(bstats.dist.StudentT { df: q[0] }, p)
+                "chi2" => o.look(bstats.dist.ChiSquared { df: q[0] }, p)
+                "f" => o.look(bstats.dist.FisherF { df1: q[0], df2: q[1] }, p)
+                "beta" => o.look(bstats.dist.Beta { a: q[0], b: q[1] }, p)
+                "gamma" => o.look(bstats.dist.Gamma { shape: q[0], scale: q[1] }, p)
+                "nct" => o.look(bstats.dist.NoncentralT { df: q[0], shift: q[1] }, p)
+                "ncf" => o.look(bstats.dist.NoncentralF { df1: q[0], df2: q[1], shift: q[2] }, p)
+                "binom" => o.count(bstats.dist.Binomial { trials: q[0].to_u64(), p: q[1] }, (p * q[0]).to_u64())
+                "poisson" => o.count(bstats.dist.Poisson { mean: q[0] }, (2.0 * p * q[0]).to_u64())
+                _ => o.count(bstats.dist.Hypergeometric { marked: q[0].to_u64(), others: q[1].to_u64(), draws: q[2].to_u64() }, (p * q[2]).to_u64())
+            }
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read("cases.json")?)
+    let cases = std.json.decode<Vec<Case>>(text)?
+    let all: Vec<Out> = []
+    for c in cases {
+        let o = Out { id: c.id.clone(), keys: [], values: [], errors: [] }
+        try { work(c, mut o)? } catch { e => o.errors.push(e.code()) }
+        all.push(move o)
+    }
+    std.sys.Stdio.write_out(std.json.encode(all))?
+}

@@ -1,0 +1,52 @@
+# What R and its packages answer. Only their own functions, no formulas of ours.
+.libPaths(c("/v/rlib", .libPaths())); suppressMessages({library(jsonlite); library(parallel)}); options(warn=-1)
+C <- fromJSON("/v/cases.json", simplifyVector=FALSE); mine <- fromJSON("/v/bstats.json", simplifyVector=FALSE); X <- setNames(lapply(mine, function(m) setNames(m$values, unlist(m$keys))), sapply(mine, `[[`, "id"))
+n1 <- function(x) as.numeric(unlist(x)); alt <- c(two_sided="two.sided", less="less", greater="greater")
+run <- function(c) { o <- list(); lib <- "R"
+  put <- function(...) { v <- list(...); for (k in names(v)) o[[paste0(lib, "|", k)]] <<- as.numeric(v[[k]])[1] }
+  go <- function(name, e) tryCatch(force(e), error=function(x) o[[paste("error|", name, substr(conditionMessage(x),1,70))]] <<- 0)
+  k <- c$kind; t <- alt[[c$tail]]; lv <- c$level; a <- n1(c$a); b <- n1(c$b); q <- n1(c$q)
+  tt <- function(p, r, value) { put_(p, value=value, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2], se=r$stderr) }
+  put_ <- function(.pre, ...) { v <- list(...); for (k in names(v)) o[[paste0(lib, "|", .pre, ".", k)]] <<- as.numeric(v[[k]])[1] }
+  dec <- if (length(a)) max(abs(a - round(a, 6))) == 0 else FALSE
+  if (k=="describe") { put(mean=mean(a), var=var(a), sd=sd(a), se=sd(a)/sqrt(length(a)), mad=mad(a, constant=1), iqr=IQR(a))
+    for (i in seq_along(q)) o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
+    lib <- "e1071"; if (length(a) > 3) put(skew=e1071::skewness(a, type=2), kurt=e1071::kurtosis(a, type=2)) }
+  if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate) }
+  if (k=="two") { r <- t.test(a, b, alternative=t, conf.level=lv); tt("welch", r, r$estimate[1]-r$estimate[2]); r <- t.test(a, b, var.equal=TRUE, alternative=t, conf.level=lv); tt("pooled", r, r$estimate[1]-r$estimate[2])
+    lib <- "effsize"; if (length(a) > 1) put_("pooled", effect=effsize::cohen.d(a, b, hedges.correction=TRUE)$estimate)
+    r <- wilcox.test(a, b, alternative=t, conf.int=TRUE, conf.level=lv); ex <- length(a) < 50 && length(b) < 50 && !anyDuplicated(c(a, b)); lib <- "R"; put_("mw", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("mw", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2])
+    lib <- "effectsize"; go("cles", put_("mw", effect=(effectsize::rank_biserial(a, b, ci=NULL, verbose=FALSE)[[1]]+1)/2)) }
+  if (k=="pairs") { r <- t.test(b, a, paired=TRUE, alternative=t, conf.level=lv); tt("paired", r, r$estimate)
+    d <- round(b - a, 9); ex <- length(d) < 50 && !any(d==0) && !anyDuplicated(abs(d)); if (ex) d <- b - a; r <- wilcox.test(d, alternative=t, conf.int=TRUE, conf.level=lv); put_("signed", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("signed", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]); lib <- "R"
+    go("pearson", { r <- cor.test(a, b, alternative=t, conf.level=lv); put_("pearson", value=r$estimate, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2]) })
+    r <- cor.test(a, b, method="spearman", exact=FALSE, alternative=t); put_("spearman", value=r$estimate, p=r$p.value)
+    lib <- "statpsych"; go("spear", { r <- statpsych::ci.spear(if (t=="two.sided") 1-lv else 2*(1-lv), a, b); put_("spearman", low=if (t=="less") -1 else r[1,"LL"], high=if (t=="greater") 1 else r[1,"UL"]) }); lib <- "R"
+    m <- lm(b ~ a); s <- summary(m); ci <- confint(m, "a", level=lv); put(line.intercept=coef(m)[1], line.sd=s$sigma, line.r2=s$r.squared); put_("slope", value=coef(m)[2], se=s$coefficients[2,2], stat=s$coefficients[2,3]); if (t=="two.sided") put_("slope", p=s$coefficients[2,4], low=ci[1], high=ci[2])
+    p <- predict(m, data.frame(a=q[1]), interval="confidence", level=lv); put_("at", value=p[1], low=p[2], high=p[3]); p <- predict(m, data.frame(a=q[1]), interval="prediction", level=lv); put_("next", low=p[2], high=p[3]) }
+  if (k=="prop") { h <- c$counts[[1]]; r <- binom.test(h[[1]], h[[2]], c$against, alternative=t); put_("prop", value=r$estimate, p=r$p.value); r <- prop.test(h[[1]], h[[2]], alternative=t, conf.level=lv, correct=FALSE); put_("prop", low=r$conf.int[1], high=r$conf.int[2]) }
+  if (k=="props") { m <- matrix(n1(c$counts), 2, byrow=TRUE); r <- prop.test(m[,1], m[,2], alternative=t, correct=FALSE); put_("props", value=r$estimate[1]-r$estimate[2], p=r$p.value)
+    lib <- "DescTools"; r <- DescTools::BinomDiffCI(m[1,1], m[1,2], m[2,1], m[2,2], conf.level=lv, sides=c(two.sided="two.sided", less="right", greater="left")[[t]], method="score"); put_("props", low=r[2], high=r[3]) }
+  if (k=="several") { v <- n1(c$groups); g <- factor(rep(seq_along(c$groups), lengths(c$groups))); for (e in c(FALSE,TRUE)) { r <- oneway.test(v ~ g, var.equal=e); put_(if (e) "pooled" else "welch", stat=r$statistic, p=r$p.value, df=r$parameter[1], df2=r$parameter[2]) }
+    r <- kruskal.test(v, g); put_("kw", stat=r$statistic, p=r$p.value, df=r$parameter); lib <- "effectsize"
+    go("omega", put_("pooled", effect=effectsize::omega_squared(aov(v ~ g), ci=NULL, verbose=FALSE)$Omega2)); go("eps", put_("kw", effect=effectsize::rank_epsilon_squared(v ~ g, ci=NULL, verbose=FALSE)$rank_epsilon_squared)) }
+  if (k=="times") { m <- sapply(c$groups, n1); r <- friedman.test(m); put_("friedman", stat=r$statistic, p=r$p.value, df=r$parameter)
+    if (nrow(m) > ncol(m)) go("mlm", { z <- anova(lm(m ~ 1), X=~1, test="Spherical"); e <- as.numeric(sub(".*: *", "", grep("Greenhouse", attr(z, "heading"), value=TRUE))); put_("rm", stat=z$F[1], p=z$`G-G Pr`[1]) })
+    lib <- "afex/car"; if (nrow(m) > ncol(m)) go("afex", { d <- data.frame(s=factor(c(row(m))), t=factor(c(col(m))), x=c(m)); z <- suppressMessages(afex::aov_ez("s","x",d,within="t",anova_table=list(correction="GG",es="pes")))$anova_table; put_("rm", stat=z$F, p=z$`Pr(>F)`, df=z$`num Df`, df2=z$`den Df`, effect=z$pes) })
+    lib <- "effectsize"; go("W", put_("friedman", effect=effectsize::kendalls_w(m, ci=NULL, verbose=FALSE)$Kendalls_W)) }
+  if (k=="table") { m <- do.call(rbind, lapply(c$counts, n1)); r <- chisq.test(m, correct=FALSE); put_("chi", stat=r$statistic, p=r$p.value, df=r$parameter); for (i in seq_len(nrow(m))) for (j in seq_len(ncol(m))) { o[[paste0("R|expected",i-1,j-1)]] <- r$expected[i,j]; o[[paste0("R|residual",i-1,j-1)]] <- r$stdres[i,j] }
+    lib <- "DescTools"; put_("chi", effect=DescTools::CramerV(m)) }
+  if (k=="fisher") { m <- do.call(rbind, lapply(c$counts, n1)); r <- fisher.test(m, alternative=t, conf.level=lv); put_("fisher", p=r$p.value); lib <- "R (search)"; put_("fisher", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]) }
+  if (k=="adjust") for (m in c("holm","bonferroni","BH")) { p <- p.adjust(a, m); for (i in seq_along(p)) o[[paste0("R|", tolower(m), i-1)]] <- p[i] }
+  if (k=="power") { n <- c$name; al <- 1-lv; one <- if (t=="two.sided") "two.sided" else "one.sided"; d <- abs(q[1]); pw <- function(l, v) o[[paste0(l, "|power ", n)]] <<- as.numeric(v)
+    if (n=="means") { pw("pwr", pwr::pwr.t2n.test(q[2], q[3], q[1], al, alternative=t)$power); if (q[2]==q[3]) pw("R", power.t.test(q[2], d, 1, al, type="two.sample", alternative=one, strict=TRUE)$power) }
+    if (n=="mean") pw("R", power.t.test(q[2], d, 1, al, type="one.sample", alternative=one, strict=TRUE)$power)
+    if (n=="groups") pw("R", power.anova.test(length(q)-2, q[2], var(q[-(1:2)]), q[1]^2, al)$power)
+    if (n=="props") pw("R", power.prop.test(q[3], q[1], q[2], al, alternative=one, strict=TRUE)$power)
+    if (n=="corr") pw("pwr (other approximation)", pwr::pwr.r.test(q[2], q[1], al, alternative=t)$power) }
+  if (k=="dist") { n <- c$name; p <- a[1]; x <- X[[c$id]]; at <- as.numeric(if (is.null(x$quantile)) x$k else x$quantile)
+    f <- switch(n, normal="norm", t="t", chi2="chisq", f="f", beta="beta", gamma="gamma", nct="t", ncf="f", binom="binom", poisson="pois", hyper="hyper"); ar <- as.list(if (n=="gamma") c(q[1], 1/q[2]) else q)
+    cl <- function(l, x, ...) do.call(paste0(l, f), c(list(x), ar, list(...))); put(pdf=cl("d", at), cdf=cl("p", at), sf=cl("p", at, lower.tail=FALSE)); if (is.null(x$k)) put(quantile=cl("q", p)) }
+  o }
+R <- mclapply(C, function(c) tryCatch(run(c), error=function(e) setNames(list(0), paste("error| whole", c$kind, conditionMessage(e)))), mc.cores=14)
+names(R) <- sapply(C, `[[`, "id"); write(toJSON(R, auto_unbox=TRUE, digits=I(17), na="null"), "/v/r.json")

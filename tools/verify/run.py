@@ -1,0 +1,66 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mpmath==1.4.1", "gmpy2", "scipy==1.18.1", "statsmodels==0.15.0", "pingouin==0.7.0", "numpy==2.5.5", "pandas==3.1.2"]
+# ///
+"""Compares the library and the program in this folder with R, Python and NIST's certified data.
+
+    uv run tools/verify/run.py
+
+Needs Docker for R. The first run downloads R packages and NIST's data into target/verify.
+"""
+import os, pathlib, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+WORK = ROOT / "target" / "verify"
+IMAGE = "rocker/tidyverse:4.5.0"
+PACKAGES = "effectsize effsize DescTools pwr e1071 afex statpsych".split()
+NIST = "https://www.itl.nist.gov/div898/strd/"
+SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
+       [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + ["lls/data/LINKS/DATA/Norris"]
+LONG = "--value weight --subject Chick --time Time"
+PROGRAM = [
+    "compare air.csv --value Ozone --by Month", "compare air.csv --value Ozone --by Month --method mann-whitney", "relate air.csv --x Temp --y Ozone",
+    "fit air.csv --x Temp --y Ozone --at 80", f"repeated chick.csv {LONG} --at 0 --at 10 --at 21", f"paired chick.csv {LONG} --before 0 --after 21",
+    "crosstab cars.csv --rows cyl --columns gear", "crosstab cars.csv --rows am --columns vs --method fisher", "proportion cars.csv --value am --is 1",
+    "mean air.csv --value Wind --against 10", "describe air.csv",
+]
+
+
+def run(*command, cwd=WORK, out=None):
+    done = subprocess.run([str(c) for c in command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if out is None else None, text=True)
+    if done.returncode: sys.exit(f"{done.stdout}\nfailed: {' '.join(map(str, command))}")
+    if out: (WORK / out).write_text(done.stdout)
+    return done.stdout
+
+
+def r(*args):
+    return run("docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-v", f"{WORK}:/v", "-v", f"{HERE}:/s:ro", IMAGE, "Rscript", *args)
+
+
+def fetch():
+    missing = [n for n in SETS if not (WORK / "nist" / (n.split("/")[-1] + ".dat")).exists()]
+    if missing: run("curl", "-sSf", "--remote-name-all", *[f"{NIST}{n}.dat" for n in missing], cwd=WORK / "nist")
+
+
+start = time.time()
+for folder in ("nist", "rlib", "csv"): (WORK / folder).mkdir(parents=True, exist_ok=True)
+with ThreadPoolExecutor(8) as pool:
+    fetch()
+    if any(not (WORK / "rlib" / p).exists() for p in PACKAGES):
+        r("-e", f'install.packages(strsplit("{" ".join(PACKAGES)}", " ")[[1]], lib="/v/rlib", quiet=TRUE, Ncpus=8)')
+    data = pool.submit(r, "/s/real_data.R")
+    # One after the other, because they share a build folder.
+    run("blood", "build", "--release", "verify.main", "-o", WORK / "runner", cwd=ROOT)
+    run("blood", "build", "--release", "bstats_cli.main", "-o", WORK / "bstats", cwd=ROOT)
+    data.result()
+    run(sys.executable, HERE / "cases.py")
+    run(WORK / "runner", out="bstats.json")
+    for i, line in enumerate(PROGRAM, 1): run(WORK / "bstats", *line.split(), cwd=WORK / "csv", out=f"csv/c{i}.json")
+    jobs = [pool.submit(run, sys.executable, HERE / "reference.py"), pool.submit(run, sys.executable, HERE / "exact.py"), pool.submit(r, "/s/reference.R"), pool.submit(r, "/s/program.R")]
+    print(jobs[3].result())
+    for j in jobs[:3]: j.result()
+done = subprocess.run([sys.executable, HERE / "compare.py"], cwd=WORK)
+print(f"{time.time() - start:.0f} seconds")
+sys.exit(done.returncode)

@@ -43,6 +43,14 @@ Tails come from continued fractions and series on the side that is small, multip
 density. That keeps about 13 digits, also at 1e-250 and with a million degrees of freedom.
 `tools/update_dist_answers.py` works out the same with 340 digits to check it.
 
+`tools/verify` compares about 2,300 cases with R, Python and NIST's certified data. Where they disagree, exact
+fractions or long integrals decide. Two differences have no exact answer, and were settled by simulation:
+
+- **Welch's omega squared** uses the number of observations. R's `effectsize` uses the second degrees of freedom,
+  and gave 0.33 on average where the truth was 0.085, with groups of 8, 40 and 80. This one gave 0.09.
+- **The bootstrap** counts half of the draws equal to the estimate as below it, as SciPy does. R's `boot` counts
+  none, and its 95% interval for a median of whole numbers held the truth 81% to 93% of the time, against 93% to 96%.
+
 ## Not here yet
 
 Repeated measurements in groups or with gaps (mixed models), density curves and loess, and regression with several predictors.
