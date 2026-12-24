@@ -1,0 +1,107 @@
+namespace bstats_cli
+
+priv const DATA: str = "sex,mass,later,score\nf,3.0,3.5,1\nm,4.0,4.1,2\nf,2.5,3.1,3\nm,4.5,4.4,4\nf,3.5,4.2,5\nm,5.0,5.6,6\nf,NA,3.0,7\nm,4.2,5.0,40\n"
+
+/// Runs `bstats` with `args`. Returns the exit code and what it printed.
+priv fn bstats_with(args: Vec<str>) -> (u8, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+    std.sys.Stdio.Capture.clear_stdout()
+    let code = run(cli.parse<Bstats>(args.clone())?)?
+    (code, std.sys.Stdio.Capture.stdout_text()?)
+}
+
+test "reports say what was compared, used and left out" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        let (code, out) = bstats_with(["compare", "d.csv", "--value", "mass", "--by", "sex"])?
+        assert code == 0
+        assert out.contains(r#""rows":{"read":8,"used":7}"#) && out.contains("rows_left_out")
+        assert out.contains(r#""a":"f","b":"m","method":"welch_t","measure":"mean_difference""#)
+        assert out.contains("Mean difference in mass, f minus m: -1.425 (95% interval ")
+        // One comparison needs no correction.
+        assert !out.contains("p_adjusted")
+        let (_, turned) = bstats_with(["compare", "d.csv", "--value", "mass", "--by", "sex", "--group", "m", "--group", "f"])?
+        assert turned.contains("m minus f: 1.425")
+    }
+}
+
+test "every command answers in JSON and in text" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        let commands: Vec<Vec<str>> = [
+            ["describe", "d.csv"], ["describe", "d.csv", "--by", "sex"], ["compare", "d.csv", "--value", "mass", "--by", "sex", "--method", "mann-whitney"]
+            ["paired", "d.csv", "--before", "mass", "--after", "later"], ["paired", "d.csv", "--before", "mass", "--after", "later", "--method", "signed-rank"]
+            ["mean", "d.csv", "--value", "mass", "--against", "-1"], ["proportion", "d.csv", "--value", "sex", "--is", "f"]
+            ["relate", "d.csv", "--x", "mass", "--y", "later"], ["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"]
+            ["adjust", "0.01", "0.04"], ["dist", "normal", "--p", "0.975"]
+        ]
+        for c in commands {
+            std.sys.Stdio.Capture.set_tty(false)
+            let (code, json) = bstats_with(c)?
+            assert code == 0 && json.starts_with(r#"{"ok":true"#)
+            let _ = std.json.decode<std.json.Value>(json)?
+            std.sys.Stdio.Capture.set_tty(true)
+            let (plain, text) = bstats_with(c)?
+            assert plain == 0 && text.len() > 5 && !text.starts_with("{")
+        }
+    }
+}
+
+test "notes warn about what could mislead" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        assert bstats_with(["mean", "d.csv", "--value", "score"])?.1.contains("skewed")
+        assert bstats_with(["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"])?.1.contains("outside_data")
+        std.sys.Fs.write("bent.csv", std.bytes.of_str("x,y\n1,1\n2,2\n3,4\n4,9\n5,30\n6,900\n"))?
+        assert bstats_with(["relate", "bent.csv", "--x", "x", "--y", "y"])?.1.contains("not_straight")
+        assert !bstats_with(["relate", "bent.csv", "--x", "x", "--y", "y", "--method", "spearman"])?.1.contains("not_straight")
+        std.sys.Fs.write("g.csv", std.bytes.of_str("g,x\na,1\na,2\nb,2\nb,4\nc,3\nc,9\n"))?
+        let three = bstats_with(["compare", "g.csv", "--value", "x", "--by", "g"])?.1
+        assert three.contains("p_adjusted") && three.contains("intervals_not_corrected") && three.contains("after correction for 3 comparisons")
+        assert bstats_with(["compare", "g.csv", "--value", "x", "--by", "g", "--adjust", "none"])?.1.contains("not_corrected")
+    }
+}
+
+test "problems exit with 1, a code and what to do" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        std.sys.Fs.write("bad.csv", std.bytes.of_str("g,x\na,1\nb,n/d\n"))?
+        let cases: Vec<(Vec<str>, str)> = [
+            (["describe", "none.csv"], "cannot_read"), (["mean", "d.csv", "--value", "mas"], r#""suggest":"--value mass""#)
+            (["mean", "bad.csv", "--value", "x"], "not_numbers"), (["compare", "bad.csv", "--value", "x", "--by", "g"], "not_numbers")
+            (["mean", "d.csv", "--value", "mass", "--level", "95"], r#""suggest":"--level 0.95""#)
+            (["proportion", "d.csv", "--value", "sex", "--is", "F"], r#""suggest":"--is f""#)
+            (["compare", "d.csv", "--value", "mass", "--by", "sex", "--group", "f", "--group", "x"], "unknown_group")
+            (["relate", "d.csv", "--x", "mass", "--y", "mass"], "same_column"), (["dist", "t", "--p", "0.5"], "missing_option"), (["adjust", "2"], "out_of_range")
+        ]
+        for (args, want) in cases {
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.starts_with(r#"{"ok":false"#) && out.contains(want)
+        }
+    }
+}
+
+test "tables read quotes, tabs, semicolons, a BOM and missing cells" {
+    let t = Table.parse(std.bytes.of_str("\u{FEFF}name;x\r\n\"Smith; \"\"J\"\"\"; 7 \r\nLee;n/a\r\n"))?
+    assert t.names == ["name", "x"] && t.rows == 2 && t.cell(0, 0) == "Smith; \"J\""
+    assert t.numbers(1, "")? == [Option.Some(7.0), .None]
+    assert Table.parse(std.bytes.of_str("a\tb\n1\t2\n"))?.names == ["a", "b"]
+}
+
+test "the examples in the help work" {
+    provide { std.sys.Host } {
+        let help = cli.help(cli.describe<Bstats>("bstats"), cli.ROOT_CMD, .Short)
+        let ran: u64 = 0
+        for line in help.lines() {
+            if !line.starts_with("  bstats ") { continue }
+            let args = line.trim().split(" ")
+            let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
+            ran += 1
+        }
+        assert ran == 10
+    }
+}
+
+test "each topic is a section of the whole guide" {
+    let all = guide(.All)
+    for t in [Topic.Quick, .Choose, .Reports, .Methods, .Library] { assert all.contains(guide(t)) }
+}

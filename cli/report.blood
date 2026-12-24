@@ -1,0 +1,165 @@
+/// What commands answer, as JSON for programs and as text for people.
+namespace bstats_cli
+
+@derive(Copy, std.Json)
+pub struct Rows { read: u64, used: u64 }
+
+/// One list of numbers: a column, or the part of it that belongs to a group.
+@derive(std.Json)
+pub struct Numbers {
+    column: str
+    @std.Json(omit_empty) group: str
+    n: u64
+    missing: u64
+    mean: f64
+    /// The rest is left out when there are too few values.
+    @std.Json(omit_empty) sd: Option<f64>
+    @std.Json(omit_empty) standard_error: Option<f64>
+    min: f64
+    q1: f64
+    median: f64
+    q3: f64
+    max: f64
+    @std.Json(omit_empty) skewness: Option<f64>
+    /// How many values are far from the middle half, as in a box plot.
+    outliers: u64
+}
+
+@derive(std.Json)
+pub struct Count { value: str, rows: u64 }
+
+/// A column of words.
+@derive(std.Json)
+pub struct Words { column: str, n: u64, missing: u64, distinct: u64, common: Vec<Count> }
+
+/// One answer. `says` is the same as a sentence.
+@derive(std.Json)
+pub struct Answer {
+    says: str
+    /// The estimate is about `a`, or about `a` minus `b`.
+    @std.Json(omit_empty) a: str
+    @std.Json(omit_empty) b: str
+    @std.Json(flatten) finding: bstats.Finding
+    @std.Json(omit_empty) p_adjusted: Option<f64>
+}
+
+@derive(std.Json)
+pub struct Predicted { x: f64, mean: bstats.Estimate, next: bstats.Estimate }
+
+@derive(std.Json)
+pub struct Report {
+    ok: bool = true
+    @std.Json(omit_empty) rows: Option<Rows>
+    @std.Json(omit_empty) numbers: Vec<Numbers>
+    @std.Json(omit_empty) words: Vec<Words>
+    @std.Json(omit_empty) answers: Vec<Answer>
+    @std.Json(omit_empty) line: Option<bstats.Line>
+    @std.Json(omit_empty) predicted: Vec<Predicted>
+    @std.Json(omit_empty) notes: Vec<Problem>
+}
+
+fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], answers: [], line: .None, predicted: [], notes: [] } }
+
+fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
+    r.notes.push(Problem { code: code.clone(), message: message.clone(), suggest: suggest.clone() })
+}
+
+// ---- Numbers and sentences
+
+/// About four digits, which is as many as a sentence needs.
+priv fn short(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    if !x.is_finite() { return if x.is_nan() { "?" } else if x > 0.0 { "infinity" } else { "-infinity" } }
+    let size = x.abs().log10().floor()
+    if size < -4.0 || size > 14.0 { return std.text.fmt_f64_sci(x, 3) }
+    let out = ""
+    std.text.push_f64_trimmed(mut out, x, (3.0 - size).max(0.0).to_u8())
+    out
+}
+
+priv fn p_text(p: f64) -> str {
+    if p < 0.0001 { return "p < 0.0001" }
+    let out = "p = "
+    std.text.push_f64_trimmed(mut out, p, (1.0 - p.log10().floor()).max(2.0).to_u8())
+    out
+}
+
+priv fn percent(x: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out, 100.0 * x, 1); "$out%" }
+
+/// `(95% interval 1.2 to 3.4)`, or `at least 1.2` when one side is open.
+priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
+    let level = percent(i.level)
+    if i.low == std.f64.NEG_INFINITY { "($level sure: at most ${show(i.high)})" } else if i.high == std.f64.INFINITY { "($level sure: at least ${show(i.low)})" } else { "($level interval ${show(i.low)} to ${show(i.high)})" }
+}
+
+/// The sentence for an answer. `what` says what the estimate is, such as `Mean mass, a minus b`.
+priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bool, comparisons: u64 = 1) -> str {
+    let shares = f.measure is .Proportion | .ProportionDifference
+    let e = f.estimate
+    let main = if shares { "$what: ${percent(e.value)} ${interval_text(e.interval) { x => percent(x) }}" } else { "$what: ${short(e.value)} ${interval_text(e.interval) { x => short(x) }}" }
+    let p = if !with_p { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p)}" }
+    let size = match f.effect {
+        .Some(.HedgesG(g)) => if with_p { ". Hedges' g ${short(g)}" } else { "" }
+        .Some(.Superiority(s)) => ". The first is higher in ${percent(s)} of pairs"
+        .Some(.RSquared(r)) => ". R² ${short(r)}"
+        .None => ""
+    }
+    "$main$p$size"
+}
+
+// ---- Text
+
+priv fn problem_text(kind: str, p: Problem) -> str {
+    let at = if p.at != "" { "${p.at}: " } else { "" }
+    let suggest = if p.suggest != "" { "\n  try: ${p.suggest}" } else { "" }
+    "$kind: $at${p.message}$suggest"
+}
+
+/// Rows of cells under a header, with columns lined up. Everything but the first `left` columns is
+/// aligned to the right.
+priv fn aligned(rows: Vec<Vec<str>>, left: u64) -> str {
+    let wide = Vec.filled<u64>(rows[0].len(), 0)
+    for r in rows { for i in 0..r.len() { wide[i] = std.num.max(wide[i], r[i].len()) } }
+    let lines: Vec<str> = []
+    for r in rows {
+        let line = "  "
+        for i in 0..r.len() {
+            if i > 0 { line.push("  ") }
+            if i < left { std.text.push_pad_end(mut line, r[i], wide[i], std.text.Char(32)) } else { std.text.push_pad_start(mut line, r[i], wide[i], std.text.Char(32)) }
+        }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
+
+fn Report.to_text(r: Report) -> str {
+    let parts: Vec<str> = []
+    if r.rows is .Some(rows) { parts.push(if rows.used == rows.read { counted(rows.read, "row") } else { "${rows.used} of ${counted(rows.read, "row")} used" }) }
+    if r.numbers.len() > 0 {
+        let grouped = false
+        for c in r.numbers { if c.group != "" { grouped = true } }
+        let table: Vec<Vec<str>> = [if grouped { ["column", "group"] } else { ["column"] }]
+        for name in ["n", "missing", "mean", "sd", "min", "q1", "median", "q3", "max", "outliers"] { table[0].push(name.clone()) }
+        for c in r.numbers {
+            let row: Vec<str> = if grouped { [c.column.clone(), c.group.clone()] } else { [c.column.clone()] }
+            row.push("${c.n}")
+            row.push("${c.missing}")
+            for x in [c.mean, c.sd ?? std.f64.NAN, c.min, c.q1, c.median, c.q3, c.max] { row.push(short(x)) }
+            row.push("${c.outliers}")
+            table.push(move row)
+        }
+        parts.push(aligned(table, if grouped { 2 } else { 1 }))
+    }
+    for w in r.words {
+        let common: Vec<str> = ["${c.value} (${c.rows})" for c in w.common]
+        let more = if w.distinct > w.common.len() { ", and ${w.distinct - w.common.len()} more" } else { "" }
+        let gaps = if w.missing > 0 { ", ${w.missing} missing" } else { "" }
+        parts.push("  ${w.column}: ${std.text.join(common, ", ")}$more$gaps")
+    }
+    for a in r.answers { parts.push(a.says.clone()) }
+    for p in r.predicted {
+        parts.push("At ${short(p.x)}: ${short(p.mean.value)}, on average ${short(p.mean.interval.low)} to ${short(p.mean.interval.high)}, a single value ${short(p.next.interval.low)} to ${short(p.next.interval.high)}")
+    }
+    for n in r.notes { parts.push(problem_text("note", n)) }
+    std.text.join(parts, "\n")
+}

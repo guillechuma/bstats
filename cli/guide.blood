@@ -1,0 +1,134 @@
+/// The guide for agents. It is part of the program, so it always matches the installed version.
+namespace bstats_cli
+
+@derive(Copy, Eq, Show, cli.Value)
+pub enum Topic { All, Quick, Choose, Reports, Methods, Library }
+
+priv fn guide(topic: Topic) -> str {
+    match topic {
+        .All => std.text.join([QUICK, CHOOSE, REPORTS, METHODS, LIBRARY], "\n")
+        .Quick => QUICK.clone()
+        .Choose => CHOOSE.clone()
+        .Reports => REPORTS.clone()
+        .Methods => METHODS.clone()
+        .Library => LIBRARY.clone()
+    }
+}
+
+priv const QUICK: str = """
+# bstats
+
+1. See what is in the file: `bstats describe data.csv`. Use the column names it lists.
+2. Choose the command for the question: `bstats guide choose`.
+3. Run it, for example `bstats compare data.csv --value mass --by sex`.
+4. Read `answers[].says`, then every entry in `notes`. A note can change the conclusion.
+
+Say how large the difference is and how sure that is, not only whether p is low. For example:
+"Males are 683 g heavier on average (95% interval 526 to 841)".
+
+Data needs one row per observation and a header. Empty cells and `NA` are missing, and rows without a
+needed value are left out and counted. Any other text in a column of numbers is an error.
+Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
+"""
+
+priv const CHOOSE: str = """
+## Which command
+
+| Question | Command |
+|---|---|
+| What is in this file? | `describe FILE` |
+| What is typical for each group? | `describe FILE --column mass --by sex` |
+| Does a number differ between groups? | `compare FILE --value mass --by sex` |
+| The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
+| Did the same subjects change? | `paired FILE --before week0 --after week8` |
+| What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
+| What share of rows is `yes`? | `proportion FILE --value answer --is yes` |
+| Does that share differ between groups? | `proportion FILE --value answer --is yes --by city` |
+| Do two numbers go together? | `relate FILE --x age --y income` |
+| How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
+| I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
+| What is the critical value or the p-value? | `dist t --df 9 --p 0.975`, `dist t --df 9 --at 2.5` |
+
+Choose before looking at p-values. Trying methods until one gives a low p-value makes it meaningless.
+
+Watch out for:
+
+- **The same subject in several rows.** Tests take rows to be independent. Average each subject first, or
+  use `paired`.
+- **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
+  third thing is.
+- **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
+  and deeper within every species. When there are groups, look inside each one too.
+- **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
+  would matter, the data can't tell.
+- **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
+"""
+
+priv const REPORTS: str = """
+## Reading a report
+
+| Key | Meaning |
+|---|---|
+| `rows` | How many were `read` and `used` |
+| `numbers` | A summary of each group or column that was used |
+| `answers[].says` | The answer as a sentence |
+| `answers[].a`, `b` | A difference is `a` minus `b` |
+| `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
+| `answers[].p` | How often chance alone gives a result at least this extreme, if the true value is `against` |
+| `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
+| `answers[].effect` | The size without units, see below |
+| `line`, `predicted` | From `fit`. `mean` is where the average y is, and `next` where a single one is |
+| `notes` | What was left out, and what could mislead |
+
+An end of an interval that is `null` is open: a one-sided test only limits one side.
+
+- `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
+  large, but what matters depends on the subject.
+- `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
+- `r_squared`: the share of the variation in y that x accounts for.
+
+Without `--against`, `mean` and `proportion` still have a `p`, against 0 and 0.5. Ignore it.
+"""
+
+priv const METHODS: str = """
+## How it is worked out
+
+- **Quantiles** go straight between neighbors, as R and NumPy do by default.
+- **Skewness** is corrected for sample size, as in pandas and Excel. **Outliers** are more than 1.5 times
+  the width of the middle half away from it.
+- **welch** doesn't take the groups to have the same spread. **pooled** does, and is there to
+  reproduce older results.
+- **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
+  distribution with corrections for ties and steps otherwise. Their estimate is the median of all pairwise
+  differences (Hodges-Lehmann), which is not the difference of the medians.
+- **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
+- **relate** has Fisher's interval, wider for ranks (Bonett and Wright).
+- **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
+- Nothing switches methods because of a test on the data. Notes point out what to check.
+"""
+
+priv const LIBRARY: str = """
+## In a Blood program
+
+Everything here is also a library without any access to files or the network. In `package.blood`:
+
+    Dep { name: "bstats", source: .Git { url: "URL", tag: "v0.1.0", path: "lib" }, caps: [] }
+
+    let f = bstats.welch_test(a, b, tail: .Greater)?
+    f.estimate.interval.low
+
+The parts the tests are made of are there to build with:
+
+| Part | For |
+|---|---|
+| `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
+| `Sorted`, `Ranks` | Quantiles, medians, outliers, and ranks with ties |
+| `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
+| `dist.Binomial`, `Poisson` | `pmf`, `cdf`, `sf` |
+| `judge` | An interval and p-value from any estimate, its error and a distribution |
+| `Line` | A straight line, its slope and what it predicts |
+| `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |
+| `adjust`, `wilson_interval`, `special` | Corrections, shares, and gamma and beta functions |
+
+`blood map --sig 'bstats.*'` lists every signature.
+"""

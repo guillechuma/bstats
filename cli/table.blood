@@ -1,0 +1,108 @@
+/// Reads CSV and TSV files into cells, and cells into numbers and groups.
+namespace bstats_cli
+
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str> }
+
+/// Reads fields split by commas, tabs or semicolons, whichever the first line has most of.
+pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
+    let options = csv.Options { delimiter: delimiter_of(data) }
+    let cursor = csv.Cursor.new(csv.bom_len(data), 1)
+    let spans: Vec<csv.FieldSpan> = []
+    let table = Table { names: [], rows: 0, cells: [] }
+    while next_row(mut cursor, data, options, mut spans)? is .Some(row) {
+        if table.names.len() == 0 {
+            table.names = [text_of(data, s) for s in spans]
+            for i in 0..table.names.len() { for j in 0..i { if table.names[i] == table.names[j] {
+                fail Problem { code: "duplicate_column", message: "two columns are called `${table.names[i]}`", suggest: "rename one of them" }
+            } } }
+            continue
+        }
+        // An empty line at the end is not a row.
+        if spans.len() == 1 && spans[0].start == spans[0].end && table.names.len() > 1 { continue }
+        if spans.len() != table.names.len() {
+            fail Problem { code: "uneven_row", message: "row ${table.rows + 1} has ${spans.len()} cells, but the header has ${table.names.len()}", suggest: "quote cells that contain the separator" }
+        }
+        for s in spans { table.cells.push(text_of(data, s)) }
+        table.rows += 1
+        let _ = row
+    }
+    if table.names.len() == 0 { fail Problem { code: "empty_data", message: "the data has no header row" } }
+    if table.rows == 0 { fail Problem { code: "no_rows", message: "the data has a header, but no rows" } }
+    table
+}
+
+priv fn next_row(mut cursor: csv.Cursor, data: [u8], options: csv.Options, mut spans: Vec<csv.FieldSpan>) -> Option<csv.Row> fails { Problem } {
+    try { cursor.next_row(data, options, mut spans)? } catch {
+        csv.Error.UnclosedQuote { line, .. } => fail Problem { code: "unreadable_data", message: "line $line: a quote is never closed" }
+        csv.Error.BareQuote { line, .. } | csv.Error.TrailingAfterQuote { line, .. } => fail Problem { code: "unreadable_data", message: "line $line: there is a quote in the wrong place" }
+        csv.Error.FieldTooLarge { line, .. } | csv.Error.TooManyFields { line, .. } => fail Problem { code: "unreadable_data", message: "line $line is too large" }
+    }
+}
+
+priv fn delimiter_of(data: [u8]) -> u8 {
+    let (tabs, commas, semicolons): (u64, u64, u64) = (0, 0, 0)
+    let quoted = false
+    for b in data {
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        if b == '\n' { break }
+        if b == '\t' { tabs += 1 } else if b == ',' { commas += 1 } else if b == ';' { semicolons += 1 }
+    }
+    if tabs > commas && tabs >= semicolons { '\t' } else if semicolons > commas { ';' } else { ',' }
+}
+
+priv fn text_of(data: [u8], span: csv.FieldSpan) -> str {
+    if span.quoting is .Escaped {
+        let out = std.bytes.Bytes.new()
+        csv.unescape_into(data, csv.Options.rfc4180(), span.start, span.end, mut out)
+        return std.text.from_utf8_lossy(out).trim()
+    }
+    std.text.from_utf8_lossy(span.slice(data)).trim()
+}
+
+pub fn Table.cell(t: Table, row: u64, column: u64) -> view str { t.cells[row * t.names.len() + column] }
+
+/// The position of a column. `at` is the option that named it.
+pub fn Table.find(t: Table, name: str, at: str) -> u64 fails { Problem } {
+    for i in 0..t.names.len() { if t.names[i] == name { return i } }
+    let near = closest(name, t.names)
+    fail Problem { code: "unknown_column", at: at.clone(), message: "there is no column `$name`. The columns are ${listed(t.names)}", suggest: if near != "" { "$at $near" } else { "" } }
+}
+
+/// Whether a cell is empty or a word for a missing value.
+priv fn is_missing(cell: str) -> bool {
+    for word in ["", "NA", "N/A", "n/a", "NaN", "nan", "null", "NULL", "None"] { if cell == word { return true } }
+    false
+}
+
+/// The number in a cell, or `.None` when it is something else.
+priv fn number_in(cell: str) -> Option<f64> {
+    let x: f64 = std.num.parse_f64(cell) ?? return .None
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+/// The numbers of a column, `.None` where one is missing. Fails when a cell has other text, because
+/// leaving it out silently could change the answer.
+pub fn Table.numbers(t: Table, column: u64, at: str) -> Vec<Option<f64>> fails { Problem } {
+    let out: Vec<Option<f64>> = Vec.with_capacity(t.rows)
+    let (bad, first): (u64, u64) = (0, 0)
+    for row in 0..t.rows {
+        let cell = t.cell(row, column)
+        if is_missing(cell) { out.push(.None); continue }
+        let x = number_in(cell)
+        if x is .None { if bad == 0 { first = row }; bad += 1 }
+        out.push(x)
+    }
+    if bad > 0 {
+        let all = bad == t.rows
+        fail Problem {
+            code: "not_numbers", at: at.clone()
+            message: "`${t.names[column]}` has ${counted(bad, "cell")} that ${if bad == 1 { "isn't a number" } else { "aren't numbers" }}, first `${t.cell(first, column)}` in row ${first + 1}"
+            suggest: if all { "choose a column with numbers. `bstats describe FILE` lists them" } else { "correct those cells, or empty them to leave the rows out" }
+        }
+    }
+    out
+}
+
+/// `1 row`, `2 rows`.
+priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }

@@ -1,0 +1,236 @@
+/// The `bstats` program: arguments, files and output. The statistics are in `bstats`.
+namespace bstats_cli
+
+priv const VERSION: str = "0.1.0"
+
+@derive(Copy, Eq, Show, cli.Value)
+pub enum CompareMethod { Welch, Pooled, MannWhitney }
+@derive(Copy, Eq, Show, cli.Value)
+pub enum PairedMethod { T, SignedRank }
+@derive(Copy, Eq, Show, cli.Value)
+pub enum RelateMethod { Pearson, Spearman }
+@derive(Copy, Eq, Show, cli.Value)
+pub enum DistName { Normal, T, ChiSquared, F, Beta, Gamma }
+
+/// Answer statistical questions about a CSV or TSV file.
+@derive(cli.Command)
+@cli.Command(name: "bstats", after_help: """
+Agents: run `bstats guide quick` first.
+
+Examples (from the repository root):
+  bstats describe examples/penguins.csv
+  bstats describe examples/penguins.csv --column body_mass_g --by species
+  bstats compare examples/penguins.csv --value body_mass_g --by sex
+  bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
+  bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
+  bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
+  bstats proportion examples/penguins.csv --value sex --is male --by species
+  bstats mean examples/penguins.csv --value body_mass_g --against 4000
+  bstats adjust 0.01 0.04 0.03 --method holm
+  bstats dist t --df 9 --p 0.975
+
+Exit codes: 0 done, 1 a problem with the data or the question, 2 wrong command-line use.
+Output is text in a terminal, and JSON when piped or with --json.
+""")
+pub enum Bstats {
+    /// Summarize columns: counts, mean, spread, quartiles, missing values and outliers.
+    Describe(DescribeArgs)
+    /// Do groups differ? Compares a number between the groups of a column, every pair of them.
+    Compare(CompareArgs)
+    /// Did it change? Compares two columns measured on the same subjects, one per row.
+    Paired(PairedArgs)
+    /// What is the average, and how sure is that?
+    Mean(MeanArgs)
+    /// What share of rows has a value, and does it differ between groups?
+    Proportion(ProportionArgs)
+    /// Do two numbers go together? Correlation of two columns.
+    Relate(RelateArgs)
+    /// How much does y change with x? A straight line, and what it predicts.
+    Fit(FitArgs)
+    /// Correct p-values for having looked at many.
+    Adjust(AdjustArgs)
+    /// Look up a probability or a quantile of a distribution.
+    Dist(DistArgs)
+    /// Explain how to use bstats and which method to choose. Agents should start with `bstats guide quick`.
+    Guide {
+        @cli.Command(positional: true, value_name: "TOPIC", help: "Read everything (all) or choose a topic", default: "all") topic: Topic
+    }
+}
+
+@derive(cli.Command)
+pub struct DescribeArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Only this column. Can be repeated") pub column: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column") pub by: Option<str>
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct CompareArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the groups") pub by: str
+    @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group") pub group: Vec<str>
+    @cli.Command(help: "welch compares means, mann-whitney compares ranks", default: "welch") pub method: CompareMethod
+    @cli.Command(help: "Ask whether the first group is greater or less than the second", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct PairedArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the first measurement") pub before: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the second measurement") pub after: str
+    @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
+    @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct MeanArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
+    @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true mean is this") pub against: Option<f64>
+    @cli.Command(help: "Ask whether the mean is greater or less than --against", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct ProportionArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
+    @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with exactly this") pub r#is: str
+    @cli.Command(value_name: "COLUMN", help: "Compare the share between the groups of this column") pub by: Option<str>
+    @cli.Command(value_name: "SHARE", help: "Test whether the true share is this, from 0 to 1. Not with --by") pub against: Option<f64>
+    @cli.Command(help: "Ask whether the share is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct RelateArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub x: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: str
+    @cli.Command(help: "pearson for straight relations, spearman for any that only go up or only down", default: "pearson") pub method: RelateMethod
+    @cli.Command(help: "Ask whether the correlation is above or below 0", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct FitArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column to predict from") pub x: str
+    @cli.Command(value_name: "COLUMN", help: "Column to predict") pub y: str
+    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x. Can be repeated") pub at: Vec<f64>
+    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct AdjustArgs {
+    @cli.Command(positional: true, value_name: "P", help: "The p-values") pub ps: Vec<f64>
+    @cli.Command(help: "holm for a few planned comparisons, benjamini-hochberg for screening many", default: "holm") pub method: bstats.Adjustment
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct DistArgs {
+    @cli.Command(positional: true, value_name: "NAME", help: "Which distribution") pub name: DistName
+    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Give the density at x and the probability on both sides") pub at: Option<f64>
+    @cli.Command(value_name: "P", help: "Give the value with this probability below it") pub p: Option<f64>
+    @cli.Command(help: "Degrees of freedom, for t, chi-squared and f") pub df: Option<f64>
+    @cli.Command(help: "The second degrees of freedom of f") pub df2: Option<f64>
+    @cli.Command(allow_hyphen_values: true, help: "For normal", default: "0") pub mean: f64
+    @cli.Command(help: "For normal", default: "1") pub sd: f64
+    @cli.Command(help: "First shape of beta, or shape of gamma") pub a: Option<f64>
+    @cli.Command(help: "Second shape of beta, or scale of gamma") pub b: Option<f64>
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+/// What `bstats` alone prints. It has to be enough for someone who has never seen the program.
+priv const FIRST_PAGE: str = """
+bstats answers statistical questions about a CSV or TSV file.
+
+  bstats guide quick                                  how to use it. Agents: read this first
+  bstats guide choose                                 which command answers which question
+  bstats describe FILE                                what is in the file
+  bstats compare FILE --value NUMBER --by GROUP       do groups differ?
+  bstats paired FILE --before COLUMN --after COLUMN   did it change?
+  bstats mean FILE --value NUMBER                     what is the average?
+  bstats proportion FILE --value COLUMN --is TEXT     what share has it?
+  bstats relate FILE --x NUMBER --y NUMBER            do they go together?
+  bstats fit FILE --x NUMBER --y NUMBER               how much does y change with x?
+  bstats adjust P P P                                 correct for looking many times
+  bstats dist NAME                                    probabilities and quantiles
+
+All options: bstats COMMAND --help
+
+"""
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let first = std.sys.Env.arg(0)
+    if first is .None || first == .Some("help") {
+        std.sys.Stdio.write_out(FIRST_PAGE)?
+        return 0
+    }
+    let args = try { cli.try_parse_env_as<Bstats>("bstats", VERSION)? } catch { wrong => {
+        let code = cli.report(wrong)
+        if code != 0 { std.sys.Stdio.eprintln("`bstats guide choose` lists the commands with examples.") }
+        return code
+    } }
+    run(args)?
+}
+
+/// Runs one command. Returns the exit code.
+pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let json = !std.sys.Stdio.is_tty(1) || match args {
+        .Describe(a) => a.json
+        .Compare(a) => a.json
+        .Paired(a) => a.json
+        .Mean(a) => a.json
+        .Proportion(a) => a.json
+        .Relate(a) => a.json
+        .Fit(a) => a.json
+        .Adjust(a) => a.json
+        .Dist(a) => a.json
+        .Guide { .. } => false
+    }
+    let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
+        if json { (std.json.encode(Failure { errors: [p.clone()] }), 1) } else {
+            std.sys.Stdio.eprintln(problem_text("error", p))
+            return 1
+        }
+    } }
+    std.sys.Stdio.write_out("$text\n")?
+    code
+}
+
+priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let report = match args {
+        .Describe(a) => describe(load(a.file)?, a)?
+        .Compare(a) => compare(load(a.file)?, a)?
+        .Paired(a) => paired(load(a.file)?, a)?
+        .Mean(a) => mean(load(a.file)?, a)?
+        .Proportion(a) => proportion(load(a.file)?, a)?
+        .Relate(a) => relate(load(a.file)?, a)?
+        .Fit(a) => fit(load(a.file)?, a)?
+        .Adjust(a) => return adjusted(a, json)?
+        .Dist(a) => return look_up(a, json)?
+        .Guide { topic } => return guide(topic)
+    }
+    if json { std.json.encode(report) } else { report.to_text() }
+}
+
+priv fn load(path: str) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let data = try {
+        if path == "-" { std.sys.Stdio.read_all_bytes(1 << 32)?.view_of().to_vec() } else { std.sys.Fs.read(path)? }
+    } catch { _ => fail Problem { code: "cannot_read", message: "can't read `$path`", suggest: "check the path and its permissions" } }
+    Table.parse(data)?
+}

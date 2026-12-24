@@ -1,0 +1,53 @@
+/// What is wrong or worth knowing, where, and what to do about it.
+namespace bstats_cli
+
+/// `code` is stable, so programs can match on it.
+@derive(std.Json, Eq, Show)
+pub struct Problem {
+    pub code: str
+    @std.Json(omit_empty) pub at: str = ""
+    pub message: str
+    @std.Json(omit_empty) pub suggest: str = ""
+}
+
+@derive(std.Json)
+struct Failure { ok: bool = false, errors: Vec<Problem> }
+
+/// The option closest to `word`, or `""` when none is close. Case and separators don't count.
+priv fn closest(word: str, options: [str]) -> str {
+    let want = squash(word)
+    let (best, best_cost) = ("", want.len() / 3 + 2)
+    for option in options {
+        let have = squash(option)
+        let cost = if have == want { 0 } else if want.len() >= 3 && have.contains(want) { 1 } else { distance(want, have) + 1 }
+        if cost < best_cost { best = option.clone(); best_cost = cost }
+    }
+    best
+}
+
+priv fn squash(word: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = word
+    for b in bytes { if b != '_' && b != '-' && b != ' ' && b != '.' { out.push_byte(std.text.ascii_lower(b)) } }
+    out.to_str() ?? ""
+}
+
+/// How many bytes to add, remove or change to turn `a` into `b`.
+priv fn distance(a: [u8], b: [u8]) -> u64 {
+    let above: Vec<u64> = [j for j in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let row: Vec<u64> = [i + 1]
+        for j in 0..b.len() {
+            row.push(std.num.min(above[j] + if a[i] == b[j] { 0 } else { 1 }, std.num.min(above[j + 1], row[j]) + 1))
+        }
+        above = move row
+    }
+    above[b.len()]
+}
+
+/// `a, b, c` in backticks. Long lists are cut short.
+priv fn listed(options: [str]) -> str {
+    let shown = std.num.min(options.len(), 12)
+    let names: Vec<str> = ["`${options[i]}`" for i in 0..shown]
+    "${std.text.join(names, ", ")}${if options.len() > shown { ", and ${options.len() - shown} more" } else { "" }}"
+}

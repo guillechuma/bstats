@@ -1,0 +1,61 @@
+# bstats
+
+Statistics for people and agents: a program that answers questions about a CSV file, and the library
+of building blocks it is made of. Written in [Blood](https://github.com/anomalyco/blood).
+
+```console
+$ bstats compare examples/penguins.csv --value body_mass_g --by sex
+333 of 344 rows used
+...
+Mean difference in body_mass_g, male minus female: 683.4 (95% interval 526.2 to 840.6), p < 0.0001. Hedges' g 0.9341
+note: 11 rows had no `body_mass_g` or no `sex`
+```
+
+Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
+and JSON when piped.
+
+| To | Run |
+|---|---|
+| Get started | `bstats guide quick` |
+| Find the command for a question | `bstats guide choose` |
+| Understand a report | `bstats guide reports` |
+| See how it is worked out | `bstats guide methods` |
+
+Agents can use the [skill](skills/bstats/SKILL.md).
+
+## In a Blood program
+
+The library can't touch files or the network. Add it to `package.blood` with the address of this repository:
+
+```blood
+Dep { name: "bstats", source: .Git { url: "URL", tag: "v0.1.0", path: "lib" }, caps: [] }
+```
+
+```blood
+let f = bstats.welch_test(a, b, tail: .Greater)?      // a finished test
+f.estimate.interval.low
+
+let t = bstats.dist.StudentT { df: 9.0 }              // or the parts
+t.quantile(0.975)
+
+let s = bstats.Sorted.from_slice(xs)?
+(s.median(), s.iqr())
+
+bstats.bootstrap(xs) { s => my_statistic(s) }?        // an interval for anything
+```
+
+`bstats guide library` lists the parts.
+
+## Building
+
+Needs Blood 0.0.22.
+
+```sh
+blood test
+blood build --release bstats_cli.main -o target/bstats
+```
+
+Results are checked against SciPy, statsmodels, pandas, and distributions worked out with 340 digits.
+[Design notes](docs/design.md) · [Working on the code](AGENTS.md)
+
+The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).

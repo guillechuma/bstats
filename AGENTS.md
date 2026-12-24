@@ -1,0 +1,47 @@
+# bstats
+
+A statistics library (`lib/`, package `bstats`) and a program on top of it (`cli/`, package `bstats_cli`), in Blood.
+To answer a question about data, follow `skills/bstats/SKILL.md`. To change the code, read on.
+
+```sh
+blood test                                               # all tests, a few seconds. -k TEXT for some
+blood lint                                               # has to be clean
+blood build --release bstats_cli.main -o target/bstats
+blood map --sig 'bstats.*'                               # every signature
+```
+
+## Layers
+
+Each file uses only those above it.
+
+1. `error`, `sum`, `special`
+2. `dist`, `moments`, `order`: distributions, spread, sorted values
+3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
+4. `means`, `ranked`, `proportions`, `relate`, `adjust`, `resample`
+
+## Rules
+
+- **The library is pure.** `caps: []` stays empty. Files, printing and advice in words belong in `cli/`.
+- **No NaN as an answer.** Fail with a `bstats.Error` that carries the numbers.
+- **Small tails stay exact.** Use `sf` or the smaller side of `Tails`. `1 - cdf` is 0 below about 1e-16.
+- **Nothing silent.** The program reports every row it leaves out and every choice it makes, in `notes`.
+- **No method switches itself** because of a test on the data. Add a note instead.
+- **Every number has a reference** from outside this code, at 1e-11 or better.
+
+## Adding a test
+
+1. Write it in the file of its layer, ending in `Judgement.finding`. Take `o: TestOptions = TestOptions {}` last, so callers can write `tail: .Greater`.
+2. Add cases to `tools/update_test_answers.py` (or `update_dist_answers.py`), run it with `uv run`, and compare in `lib/reference_tests.blood`. The `*answers_tests.blood` files are generated.
+3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
+4. Offer it in `cli/commands.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
+
+## Blood 0.0.22
+
+What the compiler's messages don't make obvious:
+
+- `test` and `is` are keywords.
+- A `priv` method can only be called in its own file. A `priv` free function or field works in the whole package.
+- Closures can't be stored in a local. Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
+- `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.
+- A refined `f64` can't be a default field value, so options are plain `f64` and are checked.
+- A path dependency only works inside one workspace. Other repositories use `.Git`.

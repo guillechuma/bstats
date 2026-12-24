@@ -1,0 +1,9 @@
+Package {
+    name: "bstats_cli"
+    version: "0.1.0"
+    entry: "bstats_cli.main"
+    deps: [
+        Dep { name: "bstats", source: .Path { path: "../lib" }, caps: [] }
+        Dep { name: "csv", source: .Blood, caps: [] }
+    ]
+}
