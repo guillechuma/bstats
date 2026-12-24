@@ -23,7 +23,30 @@ pub struct Numbers {
     @std.Json(omit_empty) skewness: Option<f64>
     /// How many values are far from the middle half, as in a box plot.
     outliers: u64
+    /// The mean with its interval as a sentence, when a level was given.
+    @std.Json(omit_empty) says: str = ""
+    /// The interval for the mean, and what else `describe` was asked for.
+    @std.Json(omit_empty) mean_interval: Option<bstats.Interval> = .None
+    @std.Json(omit_empty) quantiles: Vec<Quantile> = []
+    @std.Json(omit_empty) geometric: Option<bstats.Geometric> = .None
+    @std.Json(omit_empty) histogram: Option<Histogram> = .None
 }
+
+@derive(Copy, std.Json)
+pub struct Quantile { p: f64, value: f64 }
+
+/// Bin `i` goes from `edges[i]` up to, but not including, `edges[i + 1]`.
+@derive(std.Json)
+pub struct Histogram {
+    edges: Vec<f64>
+    counts: Vec<u64>
+    /// Whether every value is a whole number.
+    whole: bool
+}
+
+/// The correlation of every pair of columns, in the order of `columns`. One is missing when a pair has none.
+@derive(std.Json)
+pub struct Correlations { columns: Vec<str>, values: Vec<Vec<Option<f64>>> }
 
 @derive(std.Json)
 pub struct Count { value: str, rows: u64 }
@@ -79,6 +102,7 @@ pub struct Report {
     @std.Json(omit_empty) numbers: Vec<Numbers>
     @std.Json(omit_empty) words: Vec<Words>
     @std.Json(omit_empty) crosstab: Option<Counts>
+    @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
     @std.Json(omit_empty) overall: Option<OverallAnswer>
     @std.Json(omit_empty) answers: Vec<Answer>
@@ -90,7 +114,7 @@ pub struct Report {
     @std.Json(omit_empty) notes: Vec<Problem>
 }
 
-fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, notes: [] } }
+fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, correlations: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, notes: [] } }
 
 fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
     r.notes.push(Problem { code: code.clone(), message: message.clone(), suggest: suggest.clone() })
@@ -199,6 +223,34 @@ priv fn aligned(rows: Vec<Vec<str>>, left: u64) -> str {
     std.text.join(lines, "\n")
 }
 
+/// What `describe` was asked for besides the table.
+priv fn Numbers.more(c: Numbers, mut parts: Vec<str>) {
+    let name = if c.group != "" { "${c.column}, ${c.group}" } else { c.column.clone() }
+    let wide = 4.0 * (c.sd ?? std.f64.NAN)
+    if c.says != "" { parts.push(c.says.clone()) }
+    if c.quantiles.len() > 0 {
+        let shown: Vec<str> = ["${percent_within(q.p, q.p.min(1.0 - q.p))} are below ${within(q.value, wide)}" for q in c.quantiles]
+        parts.push("  $name: ${std.text.join(shown, ", ")}")
+    }
+    if c.geometric is .Some(g) {
+        let width = width_of(g.mean)
+        parts.push("  $name: geometric mean ${within(g.mean.value, width)} ${interval_text(g.mean.interval) { x => within(x, width) }}, values typically ${short(g.sd)} times larger or smaller")
+    }
+    if c.histogram is .Some(h) {
+        let most: u64 = 1
+        for n in h.counts { most = std.num.max(most, n) }
+        let rows: Vec<Vec<str>> = [[if h.whole && h.edges[i + 1] - h.edges[i] == 1.0 { given(h.edges[i]) } else { "${given(h.edges[i])} to ${given(h.edges[i + 1])}" }, "${h.counts[i]}"] for i in 0..h.counts.len()]
+        let lines = aligned(rows, 0).lines()
+        let bars: Vec<str> = []
+        for i in 0..h.counts.len() {
+            let bar = ""
+            for _ in 0..(40 * h.counts[i] + most - 1) / most { bar.push("█") }
+            bars.push("${lines[i]}  $bar")
+        }
+        parts.push("  $name:\n${std.text.join(bars, "\n")}")
+    }
+}
+
 fn Report.to_text(r: Report) -> str {
     let parts: Vec<str> = []
     if r.rows is .Some(rows) { parts.push(if rows.used == rows.read { counted(rows.read, "row") } else { "${rows.used} of ${counted(rows.read, "row")} used" }) }
@@ -219,6 +271,7 @@ fn Report.to_text(r: Report) -> str {
             table.push(move row)
         }
         parts.push(aligned(table, if grouped { 2 } else { 1 }))
+        for c in r.numbers { c.more(mut parts) }
     }
     for w in r.words {
         let common: Vec<str> = ["${c.value} (${c.rows})" for c in w.common]
@@ -235,6 +288,16 @@ fn Report.to_text(r: Report) -> str {
             table.push(move row)
         }
         parts.push("${aligned(table, 1)}\n  In brackets: the count expected without any relation")
+    }
+    if r.correlations is .Some(c) {
+        let table: Vec<Vec<str>> = [[""]]
+        for name in c.columns { table[0].push(name.clone()) }
+        for i in 0..c.columns.len() {
+            let row: Vec<str> = [c.columns[i].clone()]
+            for v in c.values[i] { row.push(if v is .Some(x) { std.text.fmt_f64_fixed(x, 2) } else { "?" }) }
+            table.push(move row)
+        }
+        parts.push(aligned(table, 1))
     }
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }

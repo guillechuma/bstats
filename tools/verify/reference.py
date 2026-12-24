@@ -19,6 +19,7 @@ def run(c):
         def d():
             put("numpy",mean=a.mean(),var=a.var(ddof=1),sd=a.std(ddof=1),iqr=np.subtract(*np.percentile(a,[75,25])),**{f"q{i}":np.quantile(a,p) for i,p in enumerate(q)})
             put("scipy",se=stats.sem(a),mad=stats.median_abs_deviation(a),skew=stats.skew(a,bias=False),kurt=stats.kurtosis(a,bias=False),**{f"rank{i}":v for i,v in enumerate(stats.rankdata(a)[:60])})
+            if a.min()>0: put("scipy",geo__value=stats.gmean(a),geo__sd=stats.gstd(a))
             s=pd.Series(a); put("pandas",skew=s.skew(),kurt=s.kurt())
         go(d)
     elif k=="one":

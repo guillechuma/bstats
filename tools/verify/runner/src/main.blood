@@ -66,6 +66,17 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("iqr", s.iqr())
             o.put("outliers", s.outliers().len().to_f64())
             for i in 0..c.q.len() { o.put("q$i", s.quantile(q[i])) }
+            let edges = s.round_edges()
+            let counts = s.counts_between(edges)?
+            for i in 0..edges.len() { o.put("edge$i", edges[i]) }
+            for i in 0..counts.len() { o.put("bin$i", counts[i].to_f64()) }
+            if s.min() > 0.0 {
+                let g = bstats.geometric_mean(c.a)?
+                o.put("geo.value", g.mean.value)
+                o.put("geo.low", g.mean.interval.low)
+                o.put("geo.high", g.mean.interval.high)
+                o.put("geo.sd", g.sd)
+            }
             let r = bstats.Ranks.from_slice(c.a)?
             for i in 0..std.num.min(r.values.len(), 60) { o.put("rank$i", r.values[i]) }
             // One at a time and merged has to say the same.

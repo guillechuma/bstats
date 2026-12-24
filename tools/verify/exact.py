@@ -33,6 +33,9 @@ for i,c in C.items():
         judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx); se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)
         q=F(c["q"][0]); at=my+s*(q-mx); av=m.mpf(at.numerator)/at.denominator; T=m.findroot(lambda t:m.betainc((n-2)/m.mpf(2),.5,0,(n-2)/(n-2+t*t),regularized=True)-(1-m.mpf(c["level"])),B[i]["at.high"] and abs((B[i]["at.high"]-B[i]["at.value"]))/float(root(rss/(n-2)*(F(1,n)+(q-mx)**2/sx))))
         for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
+    if c["kind"]=="describe":
+        e=[B[i][k] for k in B[i] if k.startswith("edge")]
+        for j in range(len(e)-1): judge(i,f"bin{j}",sum(e[j]<=v<e[j+1] for v in c["a"]))
     if c["kind"]=="regress":
         X=[[F(v) for v in x] for x in c["groups"]]; y=[F(v) for v in c["a"]]; n,p=len(y),len(X); g=[F(v) for v in c["q"]]
         mx=[sum(x)/n for x in X]; my=sum(y)/n; Z=[[v-u for v in x] for x,u in zip(X,mx)]; w=[v-my for v in y]; dot=lambda a,b:sum(s*t for s,t in zip(a,b))

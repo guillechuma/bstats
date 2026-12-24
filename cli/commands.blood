@@ -48,6 +48,9 @@ priv fn groups_of(t: Table, values: Vec<Option<f64>>, by: u64) -> Vec<Group> {
 // ---- describe
 
 priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
+    for p in a.quantile { if !(p >= 0.0 && p <= 1.0) { fail Problem { code: "out_of_range", at: "--quantile", message: "${given(p)} has to be between 0 and 1", suggest: "for the 95th percentile write 0.95" } } }
+    let level = a.level ?? 0.95
+    if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
     let r = Report.new()
     r.rows = .Some(Rows { read: t.rows, used: t.rows })
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
@@ -71,9 +74,24 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             let present = [v ?? 0.0 for v in values if v is .Some(_)]
             [Group { name: "", missing: t.rows - present.len(), values: move present }]
         }
+        // The same edges for every group, so that they can be compared.
+        let edges = if a.histogram { try { bstats.Sorted.from_slice([v ?? 0.0 for v in values if v is .Some(_)])?.round_edges() } catch { e => fail explained(e, "--column") } } else { [] }
         for g in groups {
             if g.values.len() == 0 { r.note("empty_group", "`${g.name}` has no values of `$name`", ""); continue }
-            r.numbers.push(try { summary(name, g)? } catch { e => fail explained(e, "--column") })
+            let label = if g.name != "" { "`$name` of `${g.name}`" } else { "`$name`" }
+            let s = try { summary(name, g)? } catch { e => fail explained(e, "--column") }
+            if (try bstats.mean_test(g.values, level: level)) is .Ok(f) {
+                s.mean_interval = .Some(f.estimate.interval)
+                if a.level is .Some(_) { s.says = sentence("Mean $name${if g.name != "" { " of ${g.name}" } else { "" }}", f, .None, false) }
+            }
+            let sorted = try { bstats.Sorted.from_slice(g.values)? } catch { e => fail explained(e, "--column") }
+            s.quantiles = [Quantile { p, value: sorted.quantile(p) } for p in a.quantile]
+            if a.geometric { match (try bstats.geometric_mean(g.values, level)) {
+                .Ok(m) => s.geometric = .Some(m)
+                .Err(e) => r.note("no_geometric_mean", "$label has no geometric mean: ${if e is .OutOfRange { .. } { "it has values that are 0 or below" } else { e.message() }}", "")
+            } }
+            if a.histogram { s.histogram = .Some(Histogram { counts: try { sorted.counts_between(edges)? } catch { e => fail explained(e, "--column") }, edges: edges.clone(), whole: sorted.all_whole() }) }
+            r.numbers.push(move s)
         }
     }
     r
@@ -177,10 +195,14 @@ priv fn finish_pairs(mut r: Report, what: str, method: bstats.Adjustment) fails 
         let says = sentence("$what, ${r.answers[i].a} minus ${r.answers[i].b}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
         r.answers[i].says = says
     }
-    if r.answers.len() > 1 && method is .None {
-        r.note("not_corrected", "with ${r.answers.len()} comparisons, some can have a low p-value by chance alone", "--adjust holm")
-    } else if several {
+    note_corrected(mut r, several)
+}
+
+priv fn note_corrected(mut r: Report, several: bool) {
+    if several {
         r.note("intervals_not_corrected", "the p-values are corrected for ${r.answers.len()} comparisons, but each interval is for its own pair alone", "")
+    } else if r.answers.len() > 1 {
+        r.note("not_corrected", "with ${r.answers.len()} comparisons, some can have a low p-value by chance alone", "--adjust holm")
     }
 }
 
@@ -359,15 +381,89 @@ priv fn place_of(mut names: Vec<str>, mut places: Map<str, u64>, name: view str)
 }
 
 priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
-    let b = both(t, Named { name: a.x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
-    let r = b.report(t, a.x, a.y)?
+    if a.x is .None && a.y is .None { return every_pair(t, a)? }
+    if a.column.len() > 0 { fail Problem { code: "conflicting_options", at: "--column", message: "--column compares every pair, and --x with --y only one", suggest: "leave out --x and --y" } }
+    let x = a.x ?? fail Problem { code: "missing_option", at: "--x", message: "say which column to relate to `${a.y ?? ""}`", suggest: "--x, or leave out --y for every pair" }
+    let y = a.y ?? fail Problem { code: "missing_option", at: "--y", message: "say which column to relate to `$x`", suggest: "--y, or leave out --x for every pair" }
+    let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: y.clone(), at: "--y" })?
+    let r = b.report(t, x, y)?
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     let (straight, ranked) = try { (bstats.pearson_test(b.x, b.y, o)?, bstats.spearman_test(b.x, b.y, o)?) } catch { e => fail explained(e, "--x") }
     let (p, s) = (straight.estimate.value, ranked.estimate.value)
     let f = match a.method { .Pearson => move straight, .Spearman => move ranked }
-    let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of ${a.x} and ${a.y}"
-    r.answers.push(Answer { says: sentence(what, f, .None, true), a: a.x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
+    let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of $x and $y"
+    r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None })
     if a.method is .Pearson && (p - s).abs() > 0.15 { r.note("not_straight", "the rank correlation is ${short(s)}, quite different from ${short(p)}, so the relation is bent or a few points decide it", "--method spearman, and plot the points") }
+    r
+}
+
+/// Every pair of columns with numbers, or of the ones asked for. Each pair uses the rows that have both.
+priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
+    let r = Report.new()
+    let names: Vec<str> = []
+    let columns: Vec<Vec<Option<f64>>> = []
+    let asked = a.column.len() > 0
+    for i in 0..a.column.len() { for j in 0..i { if a.column[i] == a.column[j] { fail Problem { code: "repeated_column", at: "--column", message: "`${a.column[i]}` is there twice" } } } }
+    let chosen: Vec<u64> = if asked { [t.find(name, "--column")? for name in a.column] } else { [i for i in 0..t.names.len()] }
+    let dropped: Vec<str> = []
+    for c in chosen {
+        let name = t.names[c].clone()
+        match (try t.numbers(c, "--column")) {
+            .Err(e) => { if asked { fail e }; dropped.push(name) }
+            .Ok(values) => {
+                let present = [v ?? 0.0 for v in values if v is .Some(_)]
+                let same = present.len() == 0 || !(for x in present { if x != present[0] { break true } } else { false })
+                if same && !asked { dropped.push(name); continue }
+                if present.len() == 0 { fail Problem { code: "no_rows", at: "--column", message: "`$name` has no values" } }
+                r.numbers.push(try { summary(name, Group { name: "", missing: t.rows - present.len(), values: move present })? } catch { e => fail explained(e, "--column") })
+                names.push(name)
+                columns.push(values.clone())
+            }
+        }
+    }
+    if names.len() < 2 { fail Problem { code: "too_few_columns", at: "--column", message: "this needs at least 2 columns with numbers, and there are ${names.len()}", suggest: "`bstats describe FILE` lists them" } }
+    if names.len() > MOST_GROUPS { fail Problem { code: "too_many_pairs", at: "--column", message: "${names.len()} columns make ${names.len() * (names.len() - 1) / 2} pairs", suggest: "choose up to $MOST_GROUPS with --column" } }
+    if dropped.len() > 0 { r.note("columns_left_out", "${listed(dropped)} ${if dropped.len() == 1 { "is" } else { "are" }} not numbers, or the same in every row", "") }
+    let table: Vec<Vec<Option<f64>>> = [[if i == j { Option.Some(1.0f64) } else { .None } for j in 0..names.len()] for i in 0..names.len()]
+    let bent: Vec<str> = []
+    let o = bstats.TestOptions { tail: a.tail, level: a.level }
+    let rows = Vec.filled<bool>(t.rows, false)
+    let (fewest, most) = (t.rows, 0u64)
+    for i in 0..names.len() { for j in i + 1..names.len() {
+        let (x, y): (Vec<f64>, Vec<f64>) = ([], [])
+        for k in 0..t.rows { if columns[i][k] is .Some(p) && columns[j][k] is .Some(q) { x.push(p); y.push(q); rows[k] = true } }
+        let found = try { (bstats.pearson_test(x, y, o)?, bstats.spearman_test(x, y, o)?) } catch {
+            e => {
+                if e is .OutOfRange { .. } { fail explained(e, "--level") }
+                r.note("no_answer", "`${names[i]}` and `${names[j]}`: ${e.message()}", "")
+                continue
+            }
+        }
+        fewest = std.num.min(fewest, x.len())
+        most = std.num.max(most, x.len())
+        let (straight, ranked) = found
+        if a.method is .Pearson && (straight.estimate.value - ranked.estimate.value).abs() > 0.15 { bent.push("${names[i]} and ${names[j]}") }
+        let f = match a.method { .Pearson => straight.clone(), .Spearman => ranked.clone() }
+        table[i][j] = .Some(f.estimate.value)
+        table[j][i] = .Some(f.estimate.value)
+        r.answers.push(Answer { says: "", a: names[i].clone(), b: names[j].clone(), finding: move f, p_adjusted: .None })
+    } }
+    if r.answers.len() == 0 { fail Problem { code: "too_few", at: "--column", message: "no pair of these columns has enough rows with both" } }
+    let used: u64 = 0
+    for u in rows { if u { used += 1 } }
+    r.rows = .Some(Rows { read: t.rows, used })
+    note_missing(mut r, t.rows - used, "had fewer than two of these numbers")
+    if fewest < most { r.note("different_rows", "each pair uses the rows that have both numbers, from $fewest to $most of them", "") }
+    let several = r.answers.len() > 1 && !(a.adjust is .None)
+    let fixed = try { bstats.adjust([p.finding.p for p in r.answers], a.adjust)? } catch { e => fail explained(e, "--adjust") }
+    for i in 0..r.answers.len() {
+        if several { r.answers[i].p_adjusted = .Some(fixed[i]) }
+        let says = sentence("${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of ${r.answers[i].a} and ${r.answers[i].b}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
+        r.answers[i].says = says
+    }
+    note_corrected(mut r, several)
+    if bent.len() > 0 { r.note("not_straight", "the rank correlation is quite different for ${listed(bent)}, so those relations are bent or a few points decide them", "--method spearman, and plot the points") }
+    r.correlations = .Some(Correlations { columns: move names, values: move table })
     r
 }
 

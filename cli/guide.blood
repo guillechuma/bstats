@@ -38,6 +38,8 @@ priv const CHOOSE: str = """
 |---|---|
 | What is in this file? | `describe FILE` |
 | What is typical for each group? | `describe FILE --column mass --by sex` |
+| What do its values look like? What are the lowest 5%? | add `--histogram`, or `--quantile 0.05` |
+| What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
 | Does a number differ between groups? | `compare FILE --value mass --by sex` |
 | Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
@@ -50,6 +52,7 @@ priv const CHOOSE: str = """
 | Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome` |
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
+| Which of my numbers go together? | `relate FILE`, or with `--column` for each one |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
 | Does the treatment still matter when age and sex are taken into account? | `fit FILE --y score --x treatment --x age --x sex` |
 | How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
@@ -84,6 +87,8 @@ priv const REPORTS: str = """
 |---|---|
 | `rows` | How many were `read` and `used` |
 | `numbers` | A summary of each group or column that was used |
+| `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram` | From `describe`. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
+| `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
 | `answers[].says` | The answer as a sentence |
@@ -125,6 +130,8 @@ priv const METHODS: str = """
 - **Quantiles** go straight between neighbors, as R and NumPy do by default.
 - **Skewness** is corrected for sample size, as in pandas and Excel. **Outliers** are more than 1.5 times
   the width of the middle half away from it.
+- **Histograms** have round edges, with more bins for more values (the narrower of Sturges's and Freedman and
+  Diaconis's widths). Groups share the same edges, and scores get a bin each. The **geometric mean** is the mean of the logs, turned back.
 - **welch** doesn't take the groups to have the same spread. **pooled** does, and is there to
   reproduce older results.
 - **paired** and **repeated** treat changes that differ only by rounding as equal, such as 0.9 - 0.2 and 0.8 - 0.1.
@@ -165,7 +172,8 @@ The parts the tests are made of are there to build with:
 |---|---|
 | `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
 | `changes` | After minus before, with ties that rounding would hide |
-| `Sorted`, `Ranks` | Quantiles, medians, outliers, and ranks with ties |
+| `Sorted`, `Ranks` | Quantiles, medians, outliers, counts between edges, and ranks with ties |
+| `geometric_mean` | The middle and spread of values that differ by factors |
 | `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
 | `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |

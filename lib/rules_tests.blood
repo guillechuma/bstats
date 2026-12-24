@@ -141,6 +141,35 @@ test "Hedges' g uses the exact correction" {
 
 priv fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1.0e-10 * (a.abs() + b.abs()) }
 
+test "bins have round edges and hold every value once" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for n in [1u64, 2, 30, 700] { for size in [1.0e-7f64, 0.3, 40.0, 1.0e9] { for shift in [0.0f64, -3.0, 1.0e4] {
+        let s = Sorted.from_slice([(r.normal() + shift) * size for _ in 0..n])?
+        let edges = s.round_edges()
+        let counts = s.counts_between(edges)?
+        let all: u64 = 0
+        for c in counts { all += c }
+        assert all == n && edges[0] <= s.min() && edges[edges.len() - 1] > s.max() && counts.len() <= 33 && counts[0] > 0 && counts[counts.len() - 1] > 0
+    } } }
+    // Not 0.30000000000000004.
+    assert Sorted.from_slice([0.1, 0.2, 0.3, 0.35])?.round_edges() == [0.1, 0.2, 0.3, 0.4]
+    assert Sorted.from_slice([0.3, 0.4, 0.5, 0.55])?.round_edges() == [0.3, 0.4, 0.5, 0.6]
+    // Scores get a bin each.
+    let scores = Sorted.from_slice([1.0, 5.0, 2.0, 2.0, 3.0])?
+    assert scores.round_edges() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && scores.counts_between(scores.round_edges())? == [1, 2, 1, 0, 1]
+    assert scores.counts_between([2.0, 3.0, 5.0])? == [2, 2] && scores.count_below(2.0) == 1 && (try scores.counts_between([2.0, 2.0])) is .Err(.OutOfRange { .. })
+    assert Sorted.from_slice([1.0e17, 1.0e17 + 16.0])?.round_edges().len() < 40
+    for same in [0.0f64, 7.0, -0.25, 1.0e15, 1.0e17, 1.0e300] { assert Sorted.from_slice([same, same])?.round_edges().len() == 2 }
+}
+
+test "a geometric mean doesn't care about the unit" (seed: u64) {
+    let xs: Vec<f64> = [(0.3 * x).exp() for x in some_values(seed, 20, 1.0)]
+    let (a, b) = (geometric_mean(xs)?, geometric_mean([1000.0 * x for x in xs])?)
+    assert close(1000.0 * a.mean.value, b.mean.value) && close(1000.0 * a.mean.interval.low, b.mean.interval.low) && close(a.sd, b.sd)
+    assert close(geometric_mean([1.0, 100.0])?.mean.value, 10.0)
+    assert (try geometric_mean([1.0, 0.0])) is .Err(.OutOfRange { .. }) && (try geometric_mean([2.0, 2.0])) is .Err(.NoSpread) && (try geometric_mean([2.0])) is .Err(.TooFew { .. })
+}
+
 test "a regression says the same as the simpler tests inside it" (seed: u64) {
     let (a, b, c) = (some_values(seed, 9, 0.0), some_values(seed + 100, 12, 1.0), some_values(seed + 200, 7, 2.0))
     let (x, y) = (some_values(seed + 300, 12, 0.0), b.view_of())

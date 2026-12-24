@@ -103,6 +103,14 @@ _Avoid_: Effect, beta, weight
 How far a predictor can be worked out from the other ones. The more, the wider its interval.
 _Avoid_: Collinearity, confounding, which is about causes
 
+**Geometric mean**:
+The middle of values that differ by factors: twice as much and half as much are equally far from it. Only for values above 0.
+_Avoid_: Log mean
+
+**Quantile**:
+The value with a given share of the others below it. The median is the one for 0.5.
+_Avoid_: Percentile, which counts from 0 to 100
+
 **Proportion**:
 The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage

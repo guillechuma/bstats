@@ -57,6 +57,59 @@ pub fn Sorted.count_at_most(s: Sorted, x: f64) -> u64 {
     low
 }
 
+/// How many values are below `x`.
+pub fn Sorted.count_below(s: Sorted, x: f64) -> u64 {
+    let (low, high): (u64, u64) = (0, s.values.len())
+    while low < high {
+        let mid = low + (high - low) / 2
+        if s.values[mid] < x { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// How many values there are from each edge up to, but not including, the next. The last bin has its upper
+/// edge too. `edges` have to go up.
+pub fn Sorted.counts_between(s: Sorted, edges: [f64]) -> Vec<u64> fails { Error } {
+    if edges.len() < 2 { fail .TooFew { need: 2, got: edges.len() } }
+    for i in 1..edges.len() { if !(edges[i] > edges[i - 1]) { fail .OutOfRange { name: "edge", value: edges[i], low: edges[i - 1], high: std.f64.INFINITY } } }
+    let last = edges.len() - 1
+    [(if i + 1 == last { s.count_at_most(edges[last]) } else { s.count_below(edges[i + 1]) }) - s.count_below(edges[i]) for i in 0..last]
+}
+
+/// Whether there are only whole numbers, such as counts and scores.
+pub fn Sorted.all_whole(s: Sorted) -> bool { for x in s.values { if x != x.floor() { break false } } else { true } }
+
+/// Round numbers with every value between them, to count in: 1, 2 or 5 times a power of ten apart. There are
+/// more bins for more values, up to about 30. Whole numbers never get bins smaller than 1, and when they are at
+/// most 10 apart, such as scores, each one gets its own.
+pub fn Sorted.round_edges(s: Sorted) -> Vec<f64> {
+    let n = s.values.len().to_f64()
+    let (least, most) = (s.min(), s.max())
+    let range = most - least
+    // The narrower of Sturges's and Freedman and Diaconis's widths, as in NumPy.
+    let width = range / (n.log2() + 1.0)
+    if s.iqr() > 0.0 { width = width.min(2.0 * s.iqr() / n.cbrt()) }
+    width = width.max(range / 30.0)
+    // Next to very large values a small step is lost in rounding, and would never get to the end.
+    let least_step = 1.0e-14 * least.abs().max(most.abs())
+    if !(width > least_step) { width = if least == 0.0 { 1.0 } else { 0.1 * least.abs() } }
+    if s.all_whole() && least_step < 1.0 { width = if range <= 10.0 { 1.0 } else { width.max(1.0) } }
+    let power = width.log10().floor()
+    let digit = width / std.f64.pow(10.0, power)
+    let step: f64 = if digit <= 1.0 + 1.0e-9 { 1.0 } else if digit <= 2.0 + 1.0e-9 { 2.0 } else if digit <= 5.0 + 1.0e-9 { 5.0 } else { 10.0 }
+    let k = (least / edge(1.0, step, power)).floor()
+    // 0.3 / 0.1 is a little below 3, which would give an empty first bin.
+    if edge(k + 1.0, step, power) <= least { k += 1.0 }
+    if edge(k, step, power) > least { k -= 1.0 }
+    let out: Vec<f64> = [edge(k, step, power)]
+    while out[out.len() - 1] <= most { k += 1.0; out.push(edge(k, step, power)) }
+    out
+}
+
+/// `k` steps from 0. Dividing by a whole power of ten gives 0.3, where multiplying by 0.1 gives
+/// 0.30000000000000004.
+priv fn edge(k: f64, step: f64, power: f64) -> f64 { if power < 0.0 { k * step / std.f64.pow(10.0, -power) } else { k * step * std.f64.pow(10.0, power) } }
+
 /// Values more than 1.5 times the width of the middle half away from it, as in a box plot.
 pub fn Sorted.outliers(s: Sorted) -> Vec<f64> {
     let (low, high) = s.quartiles()

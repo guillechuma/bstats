@@ -12,6 +12,7 @@ run <- function(c) { o <- list(); lib <- "R"
   dec <- if (length(a)) max(abs(a - round(a, 6))) == 0 else FALSE
   if (k=="describe") { put(mean=mean(a), var=var(a), sd=sd(a), se=sd(a)/sqrt(length(a)), mad=mad(a, constant=1), iqr=IQR(a))
     for (i in seq_along(q)) o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
+    if (min(a) > 0) { g <- t.test(log(a)); put_("geo", value=exp(g$estimate), low=exp(g$conf.int[1]), high=exp(g$conf.int[2]), sd=exp(sd(log(a)))) }
     lib <- "e1071"; if (length(a) > 3) put(skew=e1071::skewness(a, type=2), kurt=e1071::kurtosis(a, type=2)) }
   if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate); lib <- "effectsize"; go("g", put_("t", effect=hedges(a, mu=c$against))) }
   if (k=="two") { r <- t.test(a, b, alternative=t, conf.level=lv); tt("welch", r, r$estimate[1]-r$estimate[2]); r <- t.test(a, b, var.equal=TRUE, alternative=t, conf.level=lv); tt("pooled", r, r$estimate[1]-r$estimate[2])

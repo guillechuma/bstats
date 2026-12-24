@@ -28,6 +28,7 @@ Agents: run `bstats guide quick` first.
 Examples (from the repository root):
   bstats describe examples/penguins.csv
   bstats describe examples/penguins.csv --column body_mass_g --by species
+  bstats describe examples/penguins.csv --column body_mass_g --histogram --quantile 0.05 --quantile 0.95
   bstats compare examples/penguins.csv --value body_mass_g --by sex
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
   bstats paired examples/pain.csv --before week0 --after week8
@@ -35,6 +36,7 @@ Examples (from the repository root):
   bstats repeated examples/pain_rows.csv --value pain --subject subject --time week
   bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
+  bstats relate examples/penguins.csv --column bill_length_mm --column bill_depth_mm --column body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x species --x flipper_length_mm --at sex=female,species=Gentoo,flipper_length_mm=210
   bstats proportion examples/penguins.csv --value sex --is male --by species
@@ -62,7 +64,7 @@ pub enum Bstats {
     Proportion(ProportionArgs)
     /// Do two sets of categories go together? Counts every combination and tests it.
     Crosstab(CrosstabArgs)
-    /// Do two numbers go together? Correlation of two columns.
+    /// Do numbers go together? Correlation of two columns, or of every pair.
     Relate(RelateArgs)
     /// How much does y change with x, and with several at once? Straight lines, and what they predict.
     Fit(FitArgs)
@@ -83,6 +85,10 @@ pub struct DescribeArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "COLUMN", help: "Only this column. Can be repeated") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column") pub by: Option<str>
+    @cli.Command(value_name: "P", help: "Add the value with this share of the others below it, such as 0.05. Can be repeated") pub quantile: Vec<f64>
+    @cli.Command(help: "Count values between round numbers, to see their shape") pub histogram: bool
+    @cli.Command(help: "Add the geometric mean and spread, for values above 0 that differ by factors, such as concentrations") pub geometric: bool
+    @cli.Command(value_name: "LEVEL", help: "Show an interval for each mean, with this confidence level. In JSON it is always there, at 0.95 unless given") pub level: Option<f64>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -164,10 +170,12 @@ pub struct CrosstabArgs {
 @derive(cli.Command)
 pub struct RelateArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
-    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub x: str
-    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers. Without --x and --y, every pair of columns with numbers") pub x: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Compare every pair of these. Can be repeated, instead of --x and --y") pub column: Vec<str>
     @cli.Command(help: "pearson for straight relations, spearman for any that only go up or only down", default: "pearson") pub method: RelateMethod
     @cli.Command(help: "Ask whether the correlation is above or below 0", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
@@ -233,7 +241,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats mean FILE --value NUMBER                     what is the average?
   bstats proportion FILE --value COLUMN --is TEXT     what proportion has it?
   bstats crosstab FILE --rows COLUMN --columns COLUMN do categories go together?
-  bstats relate FILE --x NUMBER --y NUMBER            do numbers go together?
+  bstats relate FILE --x NUMBER --y NUMBER            do numbers go together? Without --x and --y, every pair
   bstats fit FILE --x COLUMN --y NUMBER               how much does y change with x? Repeat --x for several at once
   bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times

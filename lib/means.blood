@@ -19,6 +19,25 @@ pub fn mean_test(xs: [f64], o: TestOptions = TestOptions {}) -> Finding fails { 
     found.finding(.OneSampleT, .Mean, o, .Some(df), hedges((m.mean() - o.against) / m.sd()?, df), m.n)
 }
 
+/// The middle of values that differ by factors, such as concentrations. Twice as much and half as much are
+/// equally far from it.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Geometric {
+    /// The geometric mean. There is no standard error, because the interval is made with logs.
+    pub mean: Estimate
+    /// How many times larger or smaller values typically are. 1 is no spread.
+    pub sd: f64
+}
+
+/// Needs at least 2 values, all above 0.
+pub fn geometric_mean(xs: [f64], level: f64 = 0.95) -> Geometric fails { Error } {
+    check(xs, 2)?
+    for x in xs { if x <= 0.0 { fail .OutOfRange { name: "value", value: x, low: 0.0, high: std.f64.INFINITY } } }
+    let logs = Moments.from_slice([x.ln() for x in xs])?
+    let e = judge(logs.mean(), logs.standard_error()?, dist.StudentT { df: (logs.n - 1).to_f64() }, TestOptions { level })?.estimate
+    Geometric { mean: Estimate { value: e.value.exp(), error: .None, interval: Interval { low: e.interval.low.exp(), high: e.interval.high.exp(), level } }, sd: logs.sd()?.exp() }
+}
+
 /// The mean change from `before` to `after`, where the same position is the same subject.
 pub fn paired_test(before: [f64], after: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_pairs(before, after, 2)?

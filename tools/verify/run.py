@@ -26,6 +26,8 @@ PROGRAM = [
     "crosstab cars.csv --rows cyl --columns gear", "crosstab cars.csv --rows am --columns vs --method fisher", "proportion cars.csv --value am --is 1",
     "mean air.csv --value Wind --against 10", "describe air.csv",
     "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --reference Month=7 --at Wind=10,Month=9,Temp=80",
+    "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp", "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp --method spearman",
+    "describe cars.csv --column mpg --by cyl --quantile 0.05 --quantile 0.95 --level 0.9 --geometric",
 ]
 
 
