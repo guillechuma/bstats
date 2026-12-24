@@ -46,6 +46,15 @@ test "every command answers in JSON and in text" {
     }
 }
 
+test "answers use the words of the glossary" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        assert bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f"])?.1.contains("Proportion of f, 4 of 8: 50% (95% interval ")
+        assert bstats_with(["mean", "d.csv", "--value", "mass", "--against", "3", "--tail", "greater"])?.1.contains("(95% interval: at least ")
+        assert bstats_with(["fit", "d.csv", "--x", "mass", "--y", "later"])?.1.contains("sum_of_squares_x")
+    }
+}
+
 test "notes warn about what could mislead" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?

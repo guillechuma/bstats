@@ -26,7 +26,7 @@ writes that sentence, because it is what people copy into reports.
 |---|---|
 | Welch's t-test | Nearly as good as Student's when spreads are equal, and right when they aren't |
 | Holm's correction for several groups | As safe as Bonferroni's and never weaker |
-| Wilson's interval for shares | The textbook one gives 0% to 0% for 0 of 10 |
+| Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
 | Fixed seed for resampling | The same data gives the same answer |
 
@@ -39,4 +39,4 @@ density. That keeps about 13 digits, also at 1e-250 and with a million degrees o
 ## Not here yet
 
 Analysis of variance and its rank version, tables of counts (chi-squared and Fisher's exact test), sample sizes and power,
-density curves and loess (which `bplot` now has its own versions of), and regression with several predictors.
+density curves and loess, and regression with several predictors.

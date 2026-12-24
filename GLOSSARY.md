@@ -1,0 +1,98 @@
+# bstats
+
+The words bstats uses for statistical questions and their answers, where a word has several meanings
+elsewhere or several words have the same one.
+
+## Data
+
+**Observation**:
+One independent thing that was measured, which is one row. Two rows about the same subject are not two observations.
+_Avoid_: Sample, record, data point
+
+**Sample**:
+All the observations at hand, taken from a larger population that the question is really about.
+_Avoid_: Using it for a single value
+
+**Group**:
+The observations that share a value in one column.
+_Avoid_: Class, level, category, arm
+
+**Pair**:
+Two measurements of the same subject.
+_Avoid_: Using it for two groups being compared, which is a comparison
+
+**Missing**:
+A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
+_Avoid_: Null, invalid
+
+**Outlier**:
+A value more than 1.5 times the width of the middle half away from that half. It is unusual, not wrong.
+_Avoid_: Error, bad value
+
+## Answers
+
+**Finding**:
+The whole answer of a test: an estimate with its interval, a p-value and usually an effect size.
+_Avoid_: Result, significant result
+
+**Measure**:
+What an estimate is about, such as a mean, a difference between means, or a correlation.
+_Avoid_: Metric, parameter
+
+**Estimate**:
+The value of a measure worked out from the sample, as opposed to the true value in the population.
+_Avoid_: Result, statistic
+
+**Standard error**:
+How far an estimate typically is from the true value. It shrinks with more observations, and the standard deviation doesn't.
+_Avoid_: Error alone, standard deviation
+
+**Interval**:
+A confidence interval: a range made by a method that catches the true value in a given share of samples, its level.
+_Avoid_: Range, error bar, margin
+
+**Level**:
+How often the method behind an interval catches the true value, such as 0.95.
+_Avoid_: Alpha, significance level, certainty
+
+**Effect size**:
+How large a difference or relation is without its unit, so that it can be compared across subjects.
+_Avoid_: Effect alone, importance
+
+**Difference**:
+The first group minus the second, or after minus before. A positive one means the first, or after, is higher.
+_Avoid_: Change, for groups that are not pairs
+
+**Median difference**:
+Between groups, the median of every difference between a value of one and a value of the other. It is not the difference between their two medians.
+_Avoid_: Difference in medians
+
+**Proportion**:
+The part of observations that have a certain value, from 0 to 1.
+_Avoid_: Share, rate, percentage
+
+## Evidence
+
+**Against**:
+The true value that a test takes for granted, to see how surprising the data then is. Usually 0.
+_Avoid_: Null hypothesis, null value
+
+**P-value**:
+How often data at least this extreme would turn up if the true value were the one tested against. It is not the chance that there is no difference.
+_Avoid_: Significance, probability of being wrong
+
+**Tail**:
+The direction in which data counts as extreme: greater, less, or both.
+_Avoid_: Side, alternative
+
+**Comparison**:
+One question put to the data with a test. Several at once need a correction.
+_Avoid_: Pair, contrast
+
+**Adjusted p-value**:
+A p-value corrected for the number of comparisons made together. It is read against the same limit as an ordinary one.
+_Avoid_: Q-value, corrected alpha
+
+**Note**:
+Something about the data or the method that could change how a finding should be read.
+_Avoid_: Warning, error

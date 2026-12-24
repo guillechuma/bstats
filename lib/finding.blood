@@ -1,7 +1,8 @@
 /// What every test and interval gives back.
 namespace bstats
 
-/// Where the true value probably is. With a one-sided test one end is infinite, which is `null` in JSON.
+/// A range made by a method that catches the true value in a share `level` of all samples. With a one-sided
+/// test one end is infinite, which is `null` in JSON.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Interval { pub low: f64, pub high: f64, pub level: f64 }
 

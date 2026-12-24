@@ -1,4 +1,4 @@
-/// Tests about shares: how many out of how many.
+/// Tests about proportions: how many out of how many.
 namespace bstats
 
 priv fn check_hits(hits: u64, n: u64) fails { Error } {
@@ -6,7 +6,7 @@ priv fn check_hits(hits: u64, n: u64) fails { Error } {
     if hits > n { fail .OutOfRange { name: "hits", value: hits.to_f64(), low: 0.0, high: n.to_f64() } }
 }
 
-/// The likely range of a share, by Wilson's method. It works for few values and near 0% and 100%, where
+/// The interval of a proportion, by Wilson's method. It works for few values and near 0% and 100%, where
 /// the textbook formula doesn't.
 pub fn wilson_interval(hits: u64, n: u64, o: TestOptions = TestOptions {}) -> Interval fails { Error } {
     check_hits(hits, n)?
@@ -17,16 +17,16 @@ pub fn wilson_interval(hits: u64, n: u64, o: TestOptions = TestOptions {}) -> In
     Interval { low, high, level: o.level }
 }
 
-/// The share that lies `z` standard errors from the one seen.
+/// The proportion that lies `z` standard errors from the one seen.
 priv fn wilson_end(hits: u64, n: u64, z: f64) -> f64 {
-    let (share, whole, zz) = (hits.to_f64() / n.to_f64(), n.to_f64(), z * z)
+    let (seen, whole, zz) = (hits.to_f64() / n.to_f64(), n.to_f64(), z * z)
     if hits == 0 && z < 0.0 { return 0.0 }
     if hits == n && z > 0.0 { return 1.0 }
-    (share + zz / (2.0 * whole) + z * (share * (1.0 - share) / whole + zz / (4.0 * whole * whole)).sqrt()) / (1.0 + zz / whole)
+    (seen + zz / (2.0 * whole) + z * (seen * (1.0 - seen) / whole + zz / (4.0 * whole * whole)).sqrt()) / (1.0 + zz / whole)
 }
 
-/// Whether the true share is `against`. The p-value is exact. `against` is its own
-/// argument because there is no share that suits as a default.
+/// Whether the true proportion is `against`. The p-value is exact. `against` is its own
+/// argument because there is no proportion that suits as a default.
 pub fn proportion_test(hits: u64, n: u64, against: f64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     let interval = wilson_interval(hits, n, o)?
     if o.against != 0.0 { fail .OutOfRange { name: "options.against", value: o.against, low: 0.0, high: 0.0 } }
@@ -61,8 +61,8 @@ priv fn as_unlikely(d: dist.Binomial, k: u64) -> f64 {
     (d.sf(k - 1) + if low == 0 { 0.0 } else { d.cdf(low - 1) }).min(1.0)
 }
 
-/// The first share minus the second. The interval is Newcombe's, made from the two Wilson intervals. The
-/// p-value takes the shares to be equal, so `against` has to stay 0.
+/// The first proportion minus the second. The interval is Newcombe's, made from the two Wilson intervals. The
+/// p-value takes the proportions to be equal, so `against` has to stay 0.
 pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
     let a = wilson_interval(hits_a, n_a, o)?

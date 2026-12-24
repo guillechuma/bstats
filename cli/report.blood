@@ -89,14 +89,14 @@ priv fn percent(x: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out
 /// `(95% interval 1.2 to 3.4)`, or `at least 1.2` when one side is open.
 priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
     let level = percent(i.level)
-    if i.low == std.f64.NEG_INFINITY { "($level sure: at most ${show(i.high)})" } else if i.high == std.f64.INFINITY { "($level sure: at least ${show(i.low)})" } else { "($level interval ${show(i.low)} to ${show(i.high)})" }
+    if i.low == std.f64.NEG_INFINITY { "($level interval: at most ${show(i.high)})" } else if i.high == std.f64.INFINITY { "($level interval: at least ${show(i.low)})" } else { "($level interval ${show(i.low)} to ${show(i.high)})" }
 }
 
 /// The sentence for an answer. `what` says what the estimate is, such as `Mean mass, a minus b`.
 priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bool, comparisons: u64 = 1) -> str {
-    let shares = f.measure is .Proportion | .ProportionDifference
+    let proportion = f.measure is .Proportion | .ProportionDifference
     let e = f.estimate
-    let main = if shares { "$what: ${percent(e.value)} ${interval_text(e.interval) { x => percent(x) }}" } else { "$what: ${short(e.value)} ${interval_text(e.interval) { x => short(x) }}" }
+    let main = if proportion { "$what: ${percent(e.value)} ${interval_text(e.interval) { x => percent(x) }}" } else { "$what: ${short(e.value)} ${interval_text(e.interval) { x => short(x) }}" }
     let p = if !with_p { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p)}" }
     let size = match f.effect {
         .Some(.HedgesG(g)) => if with_p { ". Hedges' g ${short(g)}" } else { "" }

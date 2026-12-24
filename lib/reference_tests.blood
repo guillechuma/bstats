@@ -77,7 +77,7 @@ test "pairs and lines match SciPy and statsmodels" {
     }
 }
 
-test "shares match SciPy and statsmodels" {
+test "proportions match SciPy and statsmodels" {
     let all = answers()?
     for c in all.shares {
         let f = proportion_test(c.hits, c.n, c.against, tail: c.tail)?

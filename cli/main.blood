@@ -41,7 +41,7 @@ pub enum Bstats {
     Paired(PairedArgs)
     /// What is the average, and how sure is that?
     Mean(MeanArgs)
-    /// What share of rows has a value, and does it differ between groups?
+    /// What proportion of rows has a value, and does it differ between groups?
     Proportion(ProportionArgs)
     /// Do two numbers go together? Correlation of two columns.
     Relate(RelateArgs)
@@ -73,7 +73,7 @@ pub struct CompareArgs {
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group") pub group: Vec<str>
     @cli.Command(help: "welch compares means, mann-whitney compares ranks", default: "welch") pub method: CompareMethod
     @cli.Command(help: "Ask whether the first group is greater or less than the second", default: "two-sided") pub tail: bstats.dist.Tail
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
 }
@@ -85,7 +85,7 @@ pub struct PairedArgs {
     @cli.Command(value_name: "COLUMN", help: "Column with the second measurement") pub after: str
     @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -95,7 +95,7 @@ pub struct MeanArgs {
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true mean is this") pub against: Option<f64>
     @cli.Command(help: "Ask whether the mean is greater or less than --against", default: "two-sided") pub tail: bstats.dist.Tail
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -104,10 +104,10 @@ pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
     @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with exactly this") pub r#is: str
-    @cli.Command(value_name: "COLUMN", help: "Compare the share between the groups of this column") pub by: Option<str>
-    @cli.Command(value_name: "SHARE", help: "Test whether the true share is this, from 0 to 1. Not with --by") pub against: Option<f64>
-    @cli.Command(help: "Ask whether the share is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
+    @cli.Command(value_name: "NUMBER", help: "Test whether the true proportion is this, from 0 to 1. Not with --by") pub against: Option<f64>
+    @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
 }
@@ -119,7 +119,7 @@ pub struct RelateArgs {
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: str
     @cli.Command(help: "pearson for straight relations, spearman for any that only go up or only down", default: "pearson") pub method: RelateMethod
     @cli.Command(help: "Ask whether the correlation is above or below 0", default: "two-sided") pub tail: bstats.dist.Tail
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -129,7 +129,7 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "Column to predict from") pub x: str
     @cli.Command(value_name: "COLUMN", help: "Column to predict") pub y: str
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x. Can be repeated") pub at: Vec<f64>
-    @cli.Command(value_name: "SHARE", help: "Confidence level", default: "0.95") pub level: f64
+    @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -164,7 +164,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats compare FILE --value NUMBER --by GROUP       do groups differ?
   bstats paired FILE --before COLUMN --after COLUMN   did it change?
   bstats mean FILE --value NUMBER                     what is the average?
-  bstats proportion FILE --value COLUMN --is TEXT     what share has it?
+  bstats proportion FILE --value COLUMN --is TEXT     what proportion has it?
   bstats relate FILE --x NUMBER --y NUMBER            do they go together?
   bstats fit FILE --x NUMBER --y NUMBER               how much does y change with x?
   bstats adjust P P P                                 correct for looking many times

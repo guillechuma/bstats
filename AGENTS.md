@@ -21,6 +21,7 @@ Each file uses only those above it.
 
 ## Rules
 
+- **One word for each idea.** Names, docs and output use the terms in `GLOSSARY.md`. Read it before naming something, and add a term there when its meaning is settled.
 - **The library is pure.** `caps: []` stays empty. Files, printing and advice in words belong in `cli/`.
 - **No NaN as an answer.** Fail with a `bstats.Error` that carries the numbers.
 - **Small tails stay exact.** Use `sf` or the smaller side of `Tails`. `1 - cdf` is 0 below about 1e-16.

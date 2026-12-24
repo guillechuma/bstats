@@ -1,6 +1,6 @@
 ---
 name: bstats
-description: Statistics on a CSV or TSV file with the bstats command. Use to summarize columns, compare groups (t-test, Mann-Whitney), test before and after, get a confidence interval for a mean or a share, correlate or fit a line, correct p-values for multiple testing, or look up a distribution.
+description: Statistics on a CSV or TSV file with the bstats command. Use to summarize columns, compare groups (t-test, Mann-Whitney), test before and after, get a confidence interval for a mean or a proportion, correlate or fit a line, correct p-values for multiple testing, or look up a distribution.
 ---
 
 # bstats
@@ -10,4 +10,4 @@ description: Statistics on a CSV or TSV file with the bstats command. Use to sum
 3. Run the command. Pick the method from the question and the summary, before seeing a p-value.
 4. Report the estimate with its interval and unit first, then p (`p_adjusted` when present). Done when every entry in `notes` is either dealt with or passed on to the user.
 
-`bstats guide reports` explains each key of the output, and `bstats guide library` how to use the same functions from a Blood program. For a chart of the same data, use `bplot`.
+`bstats guide reports` explains each key of the output, and `bstats guide library` how to use the same functions from a Blood program.

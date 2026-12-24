@@ -53,7 +53,7 @@ pub struct Line {
     pub mean_x: f64
     pub mean_y: f64
     /// The sum of squared distances of the xs from their mean.
-    pub spread_x: f64
+    pub sum_of_squares_x: f64
 }
 
 /// Needs at least 3 points, and at least two different xs.
@@ -70,7 +70,7 @@ pub fn Line.fit(xs: [f64], ys: [f64]) -> Line fails { Error } {
     Line {
         slope, intercept: c.mean_y - slope * c.mean_x, residual_sd: (left.total() / (c.n - 2).to_f64()).sqrt()
         r_squared: if c.yy > 0.0 { (1.0 - left.total() / c.yy).max(0.0) } else { 0.0 }
-        n: c.n, mean_x: c.mean_x, mean_y: c.mean_y, spread_x: c.xx
+        n: c.n, mean_x: c.mean_x, mean_y: c.mean_y, sum_of_squares_x: c.xx
     }
 }
 
@@ -81,18 +81,18 @@ priv fn Line.errors(l: Line) -> dist.StudentT { dist.StudentT { df: (l.n - 2).to
 
 /// Whether y changes with x at all.
 pub fn Line.slope_test(l: Line, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    let found = judge(l.slope, l.residual_sd / l.spread_x.sqrt(), l.errors(), o)?
+    let found = judge(l.slope, l.residual_sd / l.sum_of_squares_x.sqrt(), l.errors(), o)?
     found.finding(.LeastSquares, .Slope, o, .Some(l.errors().df), .Some(.RSquared(l.r_squared)), l.n)
 }
 
-/// Where the average y at `x` probably is.
+/// The average y at `x`, with its interval.
 pub fn Line.mean_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
-    let error = l.residual_sd * (1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.spread_x).sqrt()
+    let error = l.residual_sd * (1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }
 
-/// Where a single new y at `x` probably is, which is less certain than the average.
+/// A single new y at `x`, with the interval for it. That is wider than the one for the average.
 pub fn Line.next_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
-    let error = l.residual_sd * (1.0 + 1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.spread_x).sqrt()
+    let error = l.residual_sd * (1.0 + 1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }

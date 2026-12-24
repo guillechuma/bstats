@@ -282,11 +282,11 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     r.rows = .Some(Rows { read: t.rows, used })
     note_missing(mut r, t.rows - used, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    // Each group's own share first. Without --against its p-value means nothing, and the sentence leaves it out.
+    // Each group's own proportion first. Without --against its p-value means nothing, and the sentence leaves it out.
     for i in 0..groups.len() {
         let f = try { bstats.proportion_test(counts[i].0, counts[i].1, a.against ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if a.against is .Some(_) { "--against" } else { "--value" }) }
         let asked = if a.against is .Some(x) { ", tested against ${percent(x)}" } else { "" }
-        let what = "Share of ${a.r#is}${if groups[i].name != "" { " in ${groups[i].name}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
+        let what = "Proportion of ${a.r#is}${if groups[i].name != "" { " in ${groups[i].name}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
         r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: move f, p_adjusted: .None })
     }
     if by is .None { return r }
@@ -296,7 +296,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
         pairs.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None })
         for (h, n) in [counts[i], counts[j]] { if (h < 5 || n - h < 5) && !pairs.notes.contains(FEW_HITS) { pairs.notes.push(FEW_HITS.clone()) } }
     } }
-    finish_pairs(mut pairs, "Difference in share of ${a.r#is}", a.adjust)?
+    finish_pairs(mut pairs, "Difference in proportion of ${a.r#is}", a.adjust)?
     for x in move pairs.answers { r.answers.push(move x) }
     for x in move pairs.notes { r.notes.push(move x) }
     r

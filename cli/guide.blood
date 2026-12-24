@@ -42,8 +42,8 @@ priv const CHOOSE: str = """
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
-| What share of rows is `yes`? | `proportion FILE --value answer --is yes` |
-| Does that share differ between groups? | `proportion FILE --value answer --is yes --by city` |
+| What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
+| Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
@@ -128,7 +128,7 @@ The parts the tests are made of are there to build with:
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |
-| `adjust`, `wilson_interval`, `special` | Corrections, shares, and gamma and beta functions |
+| `adjust`, `wilson_interval`, `special` | Corrections, proportions, and gamma and beta functions |
 
 `blood map --sig 'bstats.*'` lists every signature.
 """
