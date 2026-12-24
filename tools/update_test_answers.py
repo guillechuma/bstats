@@ -14,6 +14,8 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from statsmodels.api import OLS, add_constant
+from statsmodels.formula.api import ols
+from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.power import FTestAnovaPower, TTestIndPower, TTestPower
@@ -167,6 +169,57 @@ def exact_f(groups, equal):
     unsure = sum((1 - v / sum(w)) ** 2 / (len(g) - 1) for v, g in zip(w, groups))
     between = sum(v * (m - middle) ** 2 for v, m in zip(w, means)) / (k - 1)
     return between / (1 + Fraction(2 * (k - 2), k * k - 1) * unsure), (k * k - 1) / (3 * unsure)
+
+
+def two_way(name, rows, weights):
+    """The matrix formulas in exact fractions, checked against statsmodels's type III table. Welch and James's test
+    has no Python package, and tools/verify compares it with R's welchADF."""
+    a, b, flat = len(rows), len(rows[0]), [g for row in rows for g in row]
+    exact = [[Fraction(v) for v in g] for g in flat]
+    n, means = [len(g) for g in flat], [sum(g) / len(g) for g in exact]
+    variances = [sum((v - m) ** 2 for v in g) / (len(g) - 1) for g, m in zip(exact, means)]
+    N, k = sum(n), a * b
+    spread = sum(v * (c - 1) for v, c in zip(variances, n)) / (N - k)
+
+    def solve(m, right):
+        m = [row[:] + r[:] for row, r in zip(m, right)]
+        for i in range(len(m)):
+            p = next(j for j in range(i, len(m)) if m[j][i]); m[i], m[p] = m[p], m[i]
+            m[i] = [x / m[i][i] for x in m[i]]
+            for j in range(len(m)):
+                if j != i: m[j] = [x - m[j][i] * y for x, y in zip(m[j], m[i])]
+        return [row[len(m):] for row in m]
+
+    def test(C, errors, df2):
+        cm = [[sum(c * m for c, m in zip(row, means))] for row in C]
+        inside = [[sum(p * q * e for p, q, e in zip(r, s, errors)) for s in C] for r in C]
+        f, q = sum(x[0] * y[0] for x, y in zip(cm, solve(inside, cm))), len(C)
+        if df2 is None:
+            back = solve(inside, C)
+            u = sum((errors[i] * sum(C[r][i] * back[r][i] for r in range(q))) ** 2 / (n[i] - 1) for i in range(k))
+            f, df2 = f / (q + 2 * u - 6 * u / (q + 2)), Fraction(q * (q + 2)) / (3 * u)
+        else: f = f / q
+        above = q * (f - 1)
+        return [float(f), float(stats.f.sf(float(f), q, float(df2))), q, float(df2), max(float(above / (above + N)), 0.0)]
+
+    e = lambda at, i: (at == i) - (at == 0)
+    Cs = [[[e(x // b, i) for x in range(k)] for i in range(1, a)], [[e(x % b, j) for x in range(k)] for j in range(1, b)],
+          [[e(x // b, i) * e(x % b, j) for x in range(k)] for i in range(1, a) for j in range(1, b)]]
+    out = {"name": name, "groups": rows, "weights": weights}
+    out["welch"] = [test(C, [v / c for v, c in zip(variances, n)], None) for C in Cs]
+    out["pooled"] = [test(C, [spread / c for c in n], N - k) for C in Cs]
+    frame = pd.DataFrame([(v, str(i), str(j)) for i, row in enumerate(rows) for j, g in enumerate(row) for v in g], columns=["y", "p", "q"])
+    table = anova_lm(ols("y ~ C(p, Sum) * C(q, Sum)", frame).fit(), typ=3)
+    for got, (f, p) in zip(out["pooled"], table[["F", "PR(>F)"]].values[1:4]): assert abs(got[0] - f) <= 1e-6 * f and abs(got[1] - p) <= 1e-6 * p + 1e-12, (name, got, f, p)
+    w = [Fraction(x) for x in weights]
+    value = float(sum(x * m for x, m in zip(w, means)))
+    for key, errors, df in (("contrast", variances, None), ("pooled_contrast", [spread] * k, N - k)):
+        parts = [x * x * v / c for x, v, c in zip(w, errors, n)]
+        df = float(df or sum(parts) ** 2 / sum(p * p / (c - 1) for p, c in zip(parts, n)))
+        error = float(sum(parts)) ** 0.5
+        reach, t = stats.t.ppf(0.975, df) * error, value / error
+        out[key] = {"value": value, "low": value - reach, "high": value + reach, "p": 2 * stats.t.sf(abs(t), df), "statistic": t}
+    return out
 
 
 def several(name, *groups):
@@ -376,6 +429,12 @@ def predictors(n):
 
 
 data["regressions"] = [regression("a category and two numbers", *predictors(40)), regression("few rows", *predictors(9), level=0.9), regression("two numbers", *(lambda x, y: (x[:2], y))(*predictors(25)), level=0.99)]
+data["two_ways"] = [
+    two_way("2 by 2", [[draw(8, 5, 1), draw(9, 6, 2)], [draw(12, 5, 1.5), draw(7, 8, 1)]], [1.0, -1.0, -1.0, 1.0]),
+    two_way("2 by 3", [[draw(10, 5, 1), draw(6, 6, 2), draw(15, 7, 1)], [draw(10, 5, 1), draw(10, 6, 3), draw(4, 7, 1)]], [1.0, 1.0, -2.0, 0.0, 0.0, 0.0]),
+    two_way("4 by 3 and even", [[draw(5, i + j, 1 + j) for j in range(3)] for i in range(4)], [1.0] * 6 + [-1.0] * 6),
+    two_way("large and far", [[[1e6 + v for v in draw(20 + 9 * i, 3 * i * j, 1 + i)] for j in range(2)] for i in range(3)], [0.0, 1.0, 0.0, 0.0, 0.0, -1.0]),
+]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

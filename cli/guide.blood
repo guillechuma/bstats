@@ -21,7 +21,7 @@ priv const QUICK: str = """
 1. See what is in the file: `bstats describe data.csv`. Use the column names it lists.
 2. Choose the command for the question: `bstats guide choose`.
 3. Run it, for example `bstats compare data.csv --value mass --by sex`.
-4. Read `overall.says` when it is there and `answers[].says`, then every entry in `notes`. A note can change the conclusion.
+4. Read `overall.says` or `interaction.says` when they are there and `answers[].says`, then every entry in `notes`. A note can change the conclusion.
 
 Say how large the difference is and how sure that is, not only whether p is low. For example:
 "Males are 683 g heavier on average (95% interval 526 to 841)".
@@ -42,6 +42,7 @@ priv const CHOOSE: str = """
 | What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
 | Does a number differ between groups? | `compare FILE --value mass --by sex` |
 | Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
+| Does the treatment work differently for men and women? | `compare FILE --value score --by treatment --by sex` |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
@@ -67,6 +68,10 @@ Watch out for:
 - **The same subject in several rows.** Tests take rows to be independent. Average each subject first, or
   use `paired` or `repeated`. Those take one column for each time, or one row for each measurement with
   `--value`, `--subject` and `--time`.
+- **A difference in one group and none in another is not an interaction.** Low p for men and high p for women
+  can happen by chance. `interaction` tests whether the two differences differ. A high p there doesn't show that
+  they are the same either: finding an interaction as large as the difference itself takes about four times as
+  many rows.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
   worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
 - **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
@@ -89,6 +94,7 @@ priv const REPORTS: str = """
 | `numbers` | A summary of each group or column that was used |
 | `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram` | From `describe`. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
+| `interaction` | From `compare` with two categories: whether the difference one makes depends on the other. With two groups in each, `difference` says by how much. Read it first |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
 | `answers[].says` | The answer as a sentence |
@@ -97,9 +103,9 @@ priv const REPORTS: str = """
 | `answers[].p` | How often chance alone gives a result at least this extreme, if the true value is `against` |
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
 | `answers[].effect` | The size without units, see below |
-| `answers[].by` | The category that `a` and `b` are groups of, when `fit` has one |
+| `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the only group of the other one it is about |
 | `line` | From `fit` with one column of numbers |
-| `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all |
+| `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
 | `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power |
 | `notes` | What was left out, and what could mislead |
@@ -116,6 +122,7 @@ difference.
 - `partial_r_squared`: the share of the variation left by the other columns that this one accounts for.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
+- `partial_omega_squared`: the same with two categories, out of the variation that the rest leaves.
 - `partial_eta_squared`: the share of the variation inside subjects that time accounts for. A little too high
   for few subjects.
 - `kendalls_w`: how much subjects agree on the order of the times, from 0 to 1.
@@ -140,6 +147,9 @@ priv const METHODS: str = """
   differences (Hodges-Lehmann), which is not the difference of the medians.
 - **Three or more groups** are first tested all at once: Welch's analysis of variance for `welch`, the
   original one for `pooled`, and Kruskal-Wallis for `mann-whitney`. The pairs are compared whatever it says.
+- **Two categories** get Welch and James's test with Johansen's degrees of freedom, or with `pooled` the original
+  two-factor analysis of variance (type III). Every combination counts equally, however many rows it has. The
+  pairs compare groups of the first `--by` inside each group of the second, so swap them for the other view.
 - **repeated** is analysis of variance for repeated measurements. Its degrees of freedom are always lowered by
   Greenhouse and Geisser's method, so they are rarely whole. Pairs get a paired t-test. With `friedman`, it is
   Friedman's test and pairs get signed ranks.
@@ -176,6 +186,8 @@ The parts the tests are made of are there to build with:
 | `geometric_mean` | The middle and spread of values that differ by factors |
 | `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
 | `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
+| `welch_two_way`, `pooled_two_way` | Two categories at once: each one, and their interaction |
+| `contrast_test`, `pooled_contrast_test` | Any weighted difference between the means of several groups, with an interval |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
 | `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power` | The chance that a test finds a difference |

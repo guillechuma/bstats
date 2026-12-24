@@ -62,8 +62,10 @@ pub struct Answer {
     /// The estimate is about `a`, or about `a` minus `b`.
     @std.Json(omit_empty) a: str
     @std.Json(omit_empty) b: str
-    /// The category that `a` and `b` are groups of, when there are several predictors.
+    /// The category that `a` and `b` are groups of, when there are several.
     @std.Json(omit_empty) by: str = ""
+    /// The only group of the other category that this is about, such as `dose=1`.
+    @std.Json(omit_empty) within: str = ""
     @std.Json(flatten) finding: bstats.Finding
     @std.Json(omit_empty) p_adjusted: Option<f64>
 }
@@ -74,7 +76,23 @@ pub struct OverallAnswer { says: str, @std.Json(flatten) found: bstats.Overall }
 
 /// Whether a category with several groups matters at all, with the other predictors equal.
 @derive(std.Json)
-pub struct CategoryAnswer { says: str, category: str, @std.Json(flatten) found: bstats.Overall }
+pub struct CategoryAnswer {
+    says: str
+    category: str
+    @std.Json(flatten) found: bstats.Overall
+    /// The first group minus the second on average over the other category, when `compare` finds just two.
+    @std.Json(omit_empty) difference: Option<bstats.Finding> = .None
+}
+
+/// Whether the difference one category makes depends on the other.
+@derive(std.Json)
+pub struct InteractionAnswer {
+    says: str
+    @std.Json(flatten) found: bstats.Overall
+    /// How much larger the difference is in the first group of the other category than in the second, when both
+    /// categories have two groups.
+    @std.Json(omit_empty) difference: Option<bstats.Finding>
+}
 
 /// How well several predictors together give y.
 @derive(Copy, std.Json)
@@ -105,6 +123,7 @@ pub struct Report {
     @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
     @std.Json(omit_empty) overall: Option<OverallAnswer>
+    @std.Json(omit_empty) interaction: Option<InteractionAnswer> = .None
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) model: Option<Model>
@@ -188,6 +207,7 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .RSquared(r) => "R² ${share(r)}"
         .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation left by the others"
         .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
+        .PartialOmegaSquared(w) => "It accounts for about ${percent(w)} of the variation left by the rest"
         .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
         .PartialEtaSquared(w) => "Time accounts for about ${percent(w)} of the variation inside subjects"
         .KendallsW(w) => "Kendall's W ${short(w)}, from 0 for no agreement between subjects to 1 for the same order in all"
@@ -300,8 +320,9 @@ fn Report.to_text(r: Report) -> str {
         parts.push(aligned(table, 1))
     }
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
+    if r.interaction is .Some(i) { parts.push(i.says.clone()); for c in r.categories { parts.push(c.says.clone()) } }
     for a in r.answers { parts.push(a.says.clone()) }
-    for c in r.categories { parts.push(c.says.clone()) }
+    if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     for p in r.predicted {
         let (m, n) = (p.mean, p.next)

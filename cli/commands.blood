@@ -114,8 +114,10 @@ priv fn words(t: Table, column: u64) -> Words {
 // ---- compare
 
 priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
-    let (value, by) = (t.find(a.value, "--value")?, t.find(a.by, "--by")?)
-    let groups = chosen_groups(groups_of(t, t.numbers(value, "--value")?, by), a.group, a.by)?
+    if a.by.len() == 0 { fail Problem { code: "missing_option", at: "--by", message: "say which column has the groups", suggest: "--by COLUMN" } }
+    if a.by.len() > 1 { return compare_two(t, a)? }
+    let (value, by) = (t.find(a.value, "--value")?, t.find(a.by[0], "--by")?)
+    let groups = chosen_groups(groups_of(t, t.numbers(value, "--value")?, by), a.group, a.by[0], "")?
     let r = Report.new()
     let used: u64 = 0
     for g in groups {
@@ -141,7 +143,7 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
         r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None })
     } }
     finish_pairs(mut r, if a.method is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.adjust)?
-    note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
+    note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     if !(a.method is .MannWhitney) { note_shape(mut r, "--method mann-whitney") }
     if a.method is .Pooled { note_uneven(mut r) }
     r
@@ -169,13 +171,13 @@ priv fn overall(mut r: Report, a: CompareArgs, groups: Vec<Vec<f64>>) {
 }
 
 /// The groups to compare, in the order asked for.
-priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str) -> Vec<Group> fails { Problem } {
+priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str, prefix: str) -> Vec<Group> fails { Problem } {
     let names: Vec<str> = [g.name.clone() for g in all]
     let out: Vec<Group> = []
     for w in wanted {
         let i = names.find_index({ n => n == w }) ?? fail Problem {
             code: "unknown_group", at: "--group", message: "`$by` has no group `$w`. It has ${listed(names)}"
-            suggest: { let near = closest(w, names); if near != "" { "--group $near" } else { "" } }
+            suggest: { let near = closest(w, names); if near != "" { "--group $prefix$near" } else { "" } }
         }
         for g in out { if g.name == w { fail Problem { code: "repeated_group", at: "--group", message: "`$w` is there twice" } } }
         out.push(Group { name: w.clone(), values: all[i].values.clone(), missing: all[i].missing })
@@ -192,7 +194,7 @@ priv fn finish_pairs(mut r: Report, what: str, method: bstats.Adjustment) fails 
     let fixed = try { bstats.adjust(ps, method)? } catch { e => fail explained(e, "--adjust") }
     for i in 0..r.answers.len() {
         if several { r.answers[i].p_adjusted = .Some(fixed[i]) }
-        let says = sentence("$what, ${r.answers[i].a} minus ${r.answers[i].b}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
+        let says = sentence("$what, ${r.answers[i].a} minus ${r.answers[i].b}${if r.answers[i].within != "" { ", for ${r.answers[i].within}" } else { "" }}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
         r.answers[i].says = says
     }
     note_corrected(mut r, several)
@@ -488,7 +490,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     if by is .Some(_) && a.against is .Some(_) { fail Problem { code: "conflicting_options", at: "--against", message: "with --by, groups are compared with each other", suggest: "leave out --against or --by" } }
     // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
     let hits: Vec<Option<f64>> = [if is_missing(t.cell(row, column)) { .None } else { .Some(if t.cell(row, column) == a.r#is { 1.0 } else { 0.0 }) } for row in 0..t.rows]
-    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, hits, b), [], a.by ?? "")? } else { [Group { name: "", values: [h ?? 0.0 for h in hits if h is .Some(_)], missing: 0 }] }
+    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, hits, b), [], a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in hits if h is .Some(_)], missing: 0 }] }
     if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by ?? ""}` has ${groups.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "use `bstats crosstab`" } }
     let r = Report.new()
     let (used, found): (u64, u64) = (0, 0)

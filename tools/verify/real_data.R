@@ -6,6 +6,8 @@ sp <- function(v, g) { ok <- !is.na(v) & !is.na(g); Filter(length, split(v[ok], 
 two <- function(id, l) for (t in c("two_sided","less","greater")) add(paste0(id,"/",t), "two", a=f(l[[1]]), b=f(l[[2]]), tail=t, level=if (t=="less") .9 else .95)
 two("sleep", sp(sleep$extra, sleep$group)); two("ToothGrowth supp", sp(ToothGrowth$len, ToothGrowth$supp)); two("mtcars mpg am", sp(mtcars$mpg, mtcars$am)); two("mtcars hp vs", sp(mtcars$hp, mtcars$vs))
 sev <- function(id, l) add(id, "several", groups=ff(l))
+crossed <- function(id, v, x, y) { x <- factor(x); y <- factor(y); g <- unlist(lapply(levels(x), function(i) lapply(levels(y), function(j) v[x==i & y==j])), recursive=FALSE); k <- length(g); for (t in c("two_sided","less","greater")) add(paste0(id,"/",t), "crossed", groups=ff(g), b=f(c(1,rep(0,k-2),-1)), q=f(c(nlevels(x),nlevels(y))), tail=t) }
+with(ToothGrowth, crossed("ToothGrowth", len, supp, dose)); with(warpbreaks, crossed("warpbreaks", breaks, wool, tension)); with(esoph, crossed("esoph", ncontrols, agegp %in% c("25-34","35-44","45-54"), alcgp)); with(CO2, crossed("CO2", uptake, Type, Treatment)); with(subset(mtcars, cyl < 8), crossed("mtcars", mpg, cyl, am)); with(diamonds <- ggplot2::diamonds, crossed("diamonds", price[1:4000], cut[1:4000], color[1:4000]))
 for (v in names(iris)[1:4]) { sev(paste("iris", v), sp(iris[[v]], iris$Species)); two(paste("iris", v), sp(iris[[v]], iris$Species)[2:3]) }
 sev("PlantGrowth", sp(PlantGrowth$weight, PlantGrowth$group)); sev("InsectSprays", sp(InsectSprays$count, InsectSprays$spray)); sev("chickwts", sp(chickwts$weight, chickwts$feed))
 sev("airquality Ozone", sp(airquality$Ozone, airquality$Month)); sev("mtcars cyl", sp(mtcars$mpg, mtcars$cyl)); sev("ToothGrowth dose", sp(ToothGrowth$len, ToothGrowth$dose)); sev("warpbreaks", sp(warpbreaks$breaks, warpbreaks$tension)); sev("esoph", sp(esoph$ncases, esoph$agegp))
@@ -21,7 +23,7 @@ fi("tea", matrix(c(3,1,1,3),2)); fi("Titanic sex", apply(Titanic, c(2,4), sum));
 tm <- function(id, l) add(id, "times", groups=ff(l))
 w <- reshape(as.data.frame(ChickWeight)[,1:3], idvar="Chick", timevar="Time", direction="wide"); w <- w[complete.cases(w),-1]; tm("ChickWeight", w); tm("ChickWeight 4", w[,1:4])
 tm("Indometh", split(Indometh$conc, Indometh$time)); tm("Orange", split(Orange$circumference, Orange$age)); o <- reshape(as.data.frame(OrchardSprays)[,c("decrease","rowpos","treatment")], idvar="rowpos", timevar="treatment", direction="wide"); tm("OrchardSprays", o[,-1]); tm("iris as times", iris[1:50,1:4]); tm("attitude", attitude); tm("sleep", split(sleep$extra, sleep$group))
-write(toJSON(C, auto_unbox=TRUE, digits=I(17)), "/v/real.json"); 
+write(toJSON(C, auto_unbox=TRUE, digits=I(17)), "/v/real.json")
 # And as files, for the program itself.
 dir.create("/v/csv", showWarnings=FALSE); out <- function(d, f) write.csv(d, paste0("/v/csv/", f, ".csv"), row.names=FALSE)
-out(airquality, "air"); out(as.data.frame(ChickWeight)[,1:3], "chick"); out(cbind(car=rownames(mtcars), mtcars), "cars")
+out(ToothGrowth, "tooth"); out(airquality, "air"); out(as.data.frame(ChickWeight)[,1:3], "chick"); out(cbind(car=rownames(mtcars), mtcars), "cars")

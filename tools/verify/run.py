@@ -15,7 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -28,6 +28,7 @@ PROGRAM = [
     "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --reference Month=7 --at Wind=10,Month=9,Temp=80",
     "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp", "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp --method spearman",
     "describe cars.csv --column mpg --by cyl --quantile 0.05 --quantile 0.95 --level 0.9 --geometric",
+    "compare tooth.csv --value len --by supp --by dose", "compare tooth.csv --value len --by supp --by dose --group dose=2 --group dose=0.5 --method pooled",
 ]
 
 

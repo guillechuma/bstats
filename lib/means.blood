@@ -67,6 +67,56 @@ pub fn pooled_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) -> Findi
     found.finding(.PooledT, .MeanDifference, o, .Some(df), pooled_effect(x, y, o.against), x.n + y.n)
 }
 
+/// Any weighted difference between the means of several groups, which can have different spreads. Weights of
+/// 1, -0.5 and -0.5 compare the first group with the average of the other two, and 1, -1, -1 and 1 ask how much
+/// larger one difference is than another. The weights have to add up to 0.
+pub fn contrast_test(groups: [Vec<f64>], weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let all = moments_to_weigh(groups, weights)?
+    let parts: Vec<f64> = [weights[i] * weights[i] * all[i].variance()? / all[i].n.to_f64() for i in 0..all.len()]
+    let whole = sum(parts)
+    if whole <= 0.0 { fail .NoSpread }
+    let df = 1.0 / sum([(parts[i] / whole) * (parts[i] / whole) / (all[i].n - 1).to_f64() for i in 0..all.len()])
+    judge(weighted(all, weights), whole.sqrt(), dist.StudentT { df }, o)?.finding(.WelchContrast, .MeanDifference, o, .Some(df), .None, used(all, weights))
+}
+
+/// The same for groups known to have the same spread. Groups with a weight of 0 still help to know it.
+pub fn pooled_contrast_test(groups: [Vec<f64>], weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let all = moments_to_weigh(groups, weights)?
+    let (spread, df) = pooled_variance(all)?
+    let error = (spread * sum([weights[i] * weights[i] / all[i].n.to_f64() for i in 0..all.len()])).sqrt()
+    judge(weighted(all, weights), error, dist.StudentT { df }, o)?.finding(.PooledContrast, .MeanDifference, o, .Some(df), .None, count_of(all))
+}
+
+priv fn moments_to_weigh(groups: [Vec<f64>], weights: [f64]) -> Vec<Moments> fails { Error } {
+    if groups.len() != weights.len() { fail .UnequalLengths { left: groups.len(), right: weights.len() } }
+    check(weights, 2)?
+    let off = sum(weights)
+    if off.abs() > 1.0e-12 * sum([w.abs() for w in weights]) { fail .OutOfRange { name: "sum of the weights", value: off, low: 0.0, high: 0.0 } }
+    for g in groups { check(g, 2)? }
+    [Moments.from_slice(g)? for g in groups]
+}
+
+/// The weighted sum of the means, for weights that add up to 0. Distances from the first mean keep their digits
+/// when all means are large.
+priv fn weighted(all: [Moments], weights: [f64]) -> f64 {
+    let s = Sum.new()
+    for i in 0..all.len() { s.push_product(weights[i], all[i].minus(all[0])) }
+    s.total()
+}
+
+/// The variance inside the groups when all have the same, and its degrees of freedom.
+priv fn pooled_variance(all: [Moments]) -> (f64, f64) fails { Error } {
+    let within = sum([m.m2 for m in all])
+    if within <= 0.0 { fail .NoSpread }
+    let df = (count_of(all) - all.len()).to_f64()
+    (within / df, df)
+}
+
+priv fn count_of(all: [Moments]) -> u64 { let n: u64 = 0; for m in all { n += m.n }; n }
+
+/// How many values are in groups with a weight.
+priv fn used(all: [Moments], weights: [f64]) -> u64 { let n: u64 = 0; for i in 0..all.len() { if weights[i] != 0.0 { n += all[i].n } }; n }
+
 priv fn two_groups(a: [f64], b: [f64]) -> (Moments, Moments) fails { Error } {
     check(a, 2)?
     check(b, 2)?

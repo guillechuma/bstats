@@ -74,6 +74,23 @@ test "for two groups the tests of several say the same as those of two" (seed: u
     assert (turned.p / kruskal_wallis_test(both)?.p - 1.0).abs() < 1.0e-10
 }
 
+test "two categories say the same however they are turned, and as their contrasts" (seed: u64) {
+    let g: Vec<Vec<Vec<f64>>> = [[some_values(seed + 10 * i + j, 5 + 3 * i + j, (i * j).to_f64()) for j in 0..3u64] for i in 0..2u64]
+    let turned: Vec<Vec<Vec<f64>>> = [[g[1 - i][2 - j].clone() for i in 0..2u64] for j in 0..3u64]
+    for (a, b) in [(welch_two_way(g)?, welch_two_way(turned)?), (pooled_two_way(g)?, pooled_two_way(turned)?)] {
+        assert close(a.first.p, b.second.p) && close(a.second.p, b.first.p) && close(a.interaction.p, b.interaction.p)
+    }
+    // With one difference to test, F is the square of t.
+    let flat = [g[0][0].clone(), g[0][1].clone(), g[1][0].clone(), g[1][1].clone()]
+    let small: Vec<Vec<Vec<f64>>> = [[flat[0].clone(), flat[1].clone()], [flat[2].clone(), flat[3].clone()]]
+    let (w, p) = (welch_two_way(small)?, pooled_two_way(small)?)
+    assert close(w.interaction.p, contrast_test(flat, [1.0, -1.0, -1.0, 1.0])?.p) && close(p.interaction.p, pooled_contrast_test(flat, [1.0, -1.0, -1.0, 1.0])?.p)
+    assert close(w.first.p, contrast_test(flat, [0.5, 0.5, -0.5, -0.5])?.p) && close(p.second.p, pooled_contrast_test(flat, [0.5, -0.5, 0.5, -0.5])?.p)
+    // Two groups are the simplest contrast.
+    let (c, t) = (contrast_test([flat[0].clone(), flat[3].clone()], [1.0, -1.0])?, welch_test(flat[0], flat[3])?)
+    assert close(c.p, t.p) && close(c.estimate.interval.low, t.estimate.interval.low) && c.n == t.n
+}
+
 test "swapping rows turns an odds ratio over, and Fisher's interval agrees with one-sided p-values" {
     let (f, g) = (fisher_test(TwoByTwo { a: 12, b: 5, c: 9, d: 20 })?, fisher_test(TwoByTwo { a: 9, b: 20, c: 12, d: 5 })?)
     assert (f.estimate.value * g.estimate.value - 1.0).abs() < 1.0e-10 && (f.estimate.interval.low * g.estimate.interval.high - 1.0).abs() < 1.0e-10
@@ -238,6 +255,17 @@ test "repeated measurements without an answer fail with a reason" {
 }
 
 priv fn code_of_overall(f: Result<Overall, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
+
+test "two categories and contrasts without an answer fail with a reason" {
+    let (one, same, fine): (Vec<f64>, Vec<f64>, Vec<f64>) = ([1.0], [2.0, 2.0, 2.0], [1.0, 2.0, 4.0])
+    let row: Vec<Vec<f64>> = [fine.clone(), fine.clone()]
+    assert (try welch_two_way([row.clone()])) is .Err(.TooFew { .. }) && (try welch_two_way([[fine.clone()], [fine.clone()]])) is .Err(.TooFew { .. })
+    assert (try pooled_two_way([row.clone(), [fine.clone(), one.clone()]])) is .Err(.TooFew { .. }) && (try pooled_two_way([row.clone(), [fine.clone()]])) is .Err(.UnequalLengths { .. })
+    assert (try welch_two_way([row.clone(), [fine.clone(), same.clone()]])) is .Err(.NoSpread) && (try pooled_two_way([row.clone(), [fine.clone(), same.clone()]])) is .Ok(_)
+    assert (try pooled_two_way([[same.clone(), same.clone()], [same.clone(), same.clone()]])) is .Err(.NoSpread)
+    assert code_of(try contrast_test(row, [1.0, 1.0])) == "out_of_range" && code_of(try contrast_test(row, [1.0])) == "unequal_lengths"
+    assert code_of(try contrast_test(row, [0.0, 0.0])) == "no_spread" && code_of(try pooled_contrast_test([same.clone(), same.clone()], [1.0, -1.0])) == "no_spread"
+}
 
 test "several groups without an answer fail with a reason" {
     let (one, same, fine): (Vec<f64>, Vec<f64>, Vec<f64>) = ([1.0], [2.0, 2.0, 2.0], [1.0, 2.0, 4.0])

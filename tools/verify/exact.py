@@ -7,6 +7,7 @@ B={r["id"]:dict(zip(r["keys"],r["values"])) for r in json.load(open("bstats.json
 out={i:{} for i in C}
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
+over_root=lambda v,f: float(m.mpf(v.numerator)/v.denominator/root(f))
 def mom(x): n=len(x); a=sum(x)/n; return a,sum((v-a)**2 for v in x)
 # noncentral t and F by integration / series
 def ncts(df,d,x):
@@ -36,6 +37,24 @@ for i,c in C.items():
     if c["kind"]=="describe":
         e=[B[i][k] for k in B[i] if k.startswith("edge")]
         for j in range(len(e)-1): judge(i,f"bin{j}",sum(e[j]<=v<e[j+1] for v in c["a"]))
+    if c["kind"]=="crossed":
+        g=[[F(x) for x in v] for v in c["groups"]]; n=[len(v) for v in g]; mu=[sum(v)/len(v) for v in g]; V=[sum((x-k)**2 for x in v)/(len(v)-1) for v,k in zip(g,mu)]
+        rows,wide=int(c["q"][0]),int(c["q"][1]); k=rows*wide; N=sum(n); pooled=sum(v*(x-1) for v,x in zip(V,n))/(N-k); w=[F(x) for x in c["b"]]; value=sum(x*y for x,y in zip(w,mu))
+        for name,e in (("contrast",[v/x for v,x in zip(V,n)]),("pooledcontrast",[pooled/x for x in n])):
+            if any(e): judge(i,name+".value",float(value)); judge(i,name+".stat",over_root(value,sum(x*x*y for x,y in zip(w,e))))
+        side=lambda at,j:(at==j)-(at==0)
+        A=[[side(x//wide,j) for x in range(k)] for j in range(1,rows)]; D=[[side(x%wide,j) for x in range(k)] for j in range(1,wide)]
+        for name,M in (("first",A),("second",D),("both",[[x*y for x,y in zip(p,q)] for p in A for q in D])):
+            q=len(M); cm=[sum(x*y for x,y in zip(row,mu)) for row in M]
+            for way,e in (("welch",[v/x for v,x in zip(V,n)]),("pooled",[pooled/x for x in n])):
+                if not all(e): continue
+                T=[[sum(x*y*z for x,y,z in zip(p,o,e)) for o in M]+[cm[j]]+M[j] for j,p in enumerate(M)]
+                for a in range(q):
+                    p=next(b for b in range(a,q) if T[b][a]); T[a],T[p]=T[p],T[a]; T[a]=[x/T[a][a] for x in T[a]]
+                    for b in range(q):
+                        if b!=a and T[b][a]: T[b]=[x-T[b][a]*y for x,y in zip(T[b],T[a])]
+                f=sum(cm[j]*T[j][q] for j in range(q)); u=sum((e[x]*sum(M[j][x]*T[j][q+1+x] for j in range(q)))**2/(n[x]-1) for x in range(k)) if way=="welch" else 0
+                f/=q+2*u-6*u/(q+2); more=q*(f-1); judge(i,f"{way}.{name}.stat",float(f)); judge(i,f"{way}.{name}.effect",max(float(more/(more+N)),0.0))
     if c["kind"]=="regress":
         X=[[F(v) for v in x] for x in c["groups"]]; y=[F(v) for v in c["a"]]; n,p=len(y),len(X); g=[F(v) for v in c["q"]]
         mx=[sum(x)/n for x in X]; my=sum(y)/n; Z=[[v-u for v in x] for x,u in zip(X,mx)]; w=[v-my for v in y]; dot=lambda a,b:sum(s*t for s,t in zip(a,b))

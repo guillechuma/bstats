@@ -31,6 +31,7 @@ Examples (from the repository root):
   bstats describe examples/penguins.csv --column body_mass_g --histogram --quantile 0.05 --quantile 0.95
   bstats compare examples/penguins.csv --value body_mass_g --by sex
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
+  bstats compare examples/penguins.csv --value body_mass_g --by sex --by species
   bstats paired examples/pain.csv --before week0 --after week8
   bstats repeated examples/pain.csv --column week0 --column week4 --column week8
   bstats repeated examples/pain_rows.csv --value pain --subject subject --time week
@@ -96,8 +97,8 @@ pub struct DescribeArgs {
 pub struct CompareArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
-    @cli.Command(value_name: "COLUMN", help: "Column with the groups") pub by: str
-    @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group") pub group: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Column with the groups. Repeat it for a second category, to see whether the differences between the first groups depend on it") pub by: Vec<str>
+    @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group. With two --by columns, write COLUMN=GROUP") pub group: Vec<str>
     @cli.Command(help: "welch compares means, mann-whitney compares ranks. With 3 or more groups, the matching test of all at once comes first", default: "welch") pub method: CompareMethod
     @cli.Command(help: "Ask whether the first group is greater or less than the second", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
@@ -235,7 +236,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats guide quick                                  how to use it. Agents: read this first
   bstats guide choose                                 which command answers which question
   bstats describe FILE                                what is in the file
-  bstats compare FILE --value NUMBER --by GROUP       do groups differ?
+  bstats compare FILE --value NUMBER --by GROUP       do groups differ? A second --by asks if it depends on that
   bstats paired FILE --before COLUMN --after COLUMN   did it change?
   bstats repeated FILE --column A --column B ...      did it change over several times?
   bstats mean FILE --value NUMBER                     what is the average?

@@ -1,0 +1,87 @@
+/// Two categories at once: whether each one matters, and whether the difference one makes depends on the other.
+namespace bstats
+
+/// The three answers about a number in groups of two categories. Every combination counts equally, however
+/// many values it has.
+@derive(Eq, Show, std.Json)
+pub struct TwoWay {
+    /// Whether the groups of the first category differ, on average over the second.
+    pub first: Overall
+    /// Whether the groups of the second category differ, on average over the first.
+    pub second: Overall
+    /// Whether the differences between groups of one category depend on the group of the other.
+    pub interaction: Overall
+}
+
+/// Two-factor analysis of variance for combinations that can have different spreads (Welch and James, with
+/// Johansen's degrees of freedom). `groups[i][j]` has the values in group i of the first category and group j
+/// of the second.
+pub fn welch_two_way(groups: [Vec<Vec<f64>>]) -> TwoWay fails { Error } {
+    let c = Combinations.from_groups(groups)?
+    let errors: Vec<f64> = []
+    for m in c.all {
+        let v = m.variance()? / m.n.to_f64()
+        if v <= 0.0 { fail .NoSpread }
+        errors.push(v)
+    }
+    c.two_way(.WelchTwoWay, errors, .None)?
+}
+
+/// The original two-factor analysis of variance, for combinations known to have the same spread. With
+/// different numbers of values it gives what is called type III.
+pub fn pooled_two_way(groups: [Vec<Vec<f64>>]) -> TwoWay fails { Error } {
+    let c = Combinations.from_groups(groups)?
+    let (spread, df) = pooled_variance(c.all)?
+    c.two_way(.PooledTwoWay, [spread / m.n.to_f64() for m in c.all], .Some(df))?
+}
+
+/// The combinations in one list: all of the first group of the first category, then of the second.
+struct Combinations { all: Vec<Moments>, rows: u64, columns: u64 }
+
+priv fn Combinations.from_groups(groups: [Vec<Vec<f64>>]) -> Combinations fails { Error } {
+    if groups.len() < 2 { fail .TooFew { need: 2, got: groups.len() } }
+    let columns = groups[0].len()
+    if columns < 2 { fail .TooFew { need: 2, got: columns } }
+    let all: Vec<Moments> = []
+    for row in groups {
+        if row.len() != columns { fail .UnequalLengths { left: columns, right: row.len() } }
+        for m in moments_of(row)? { all.push(m) }
+    }
+    Combinations { all: move all, rows: groups.len(), columns }
+}
+
+priv fn Combinations.two_way(c: Combinations, method: Method, errors: Vec<f64>, df: Option<f64>) -> TwoWay fails { Error } {
+    let (first, second, both): (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>) = ([], [], [])
+    for i in 1..c.rows { first.push(c.weights { r, _ => against_first(r, i) }) }
+    for j in 1..c.columns { second.push(c.weights { _, k => against_first(k, j) }) }
+    for i in 1..c.rows { for j in 1..c.columns { both.push(c.weights { r, k => against_first(r, i) * against_first(k, j) }) } }
+    TwoWay { first: c.any_of(method, first, errors, df)?, second: c.any_of(method, second, errors, df)?, interaction: c.any_of(method, both, errors, df)? }
+}
+
+/// A weight for every combination, from its place.
+priv fn Combinations.weights(c: Combinations, weight: (u64, u64) -> f64) -> Vec<f64> { [weight(at / c.columns, at % c.columns) for at in 0..c.all.len()] }
+
+/// Compares group `i` with group 0.
+priv fn against_first(at: u64, i: u64) -> f64 { if at == i { 1.0 } else if at == 0 { -1.0 } else { 0.0 } }
+
+/// Whether any of these weighted differences between means is not 0. `errors` has the squared standard error
+/// of each mean, and `df` is for errors that come from one spread.
+priv fn Combinations.any_of(c: Combinations, method: Method, differences: Vec<Vec<f64>>, errors: Vec<f64>, df: Option<f64>) -> Overall fails { Error } {
+    // Differences divided by their errors, along directions where they don't depend on each other.
+    let o = Orthogonal.from_columns([[w[i] * errors[i].sqrt() for i in 0..errors.len()] for w in differences], 0.0)?
+    let found = squares(o.solve_across([weighted(c.all, w) for w in differences]))
+    let k = differences.len().to_f64()
+    let (f, df2) = if df is .Some(d) { (found / k, d) } else {
+        // How unsure the errors themselves are, from the combinations that these differences lean on.
+        let unsure = Sum.new()
+        for i in 0..c.all.len() {
+            let part = squares([a[i] for a in o.across])
+            unsure.push(part * part / (c.all[i].n - 1).to_f64())
+        }
+        let u = unsure.total()
+        (found / (k + 2.0 * u - 6.0 * u / (k + 2.0)), k * (k + 2.0) / (3.0 * u))
+    }
+    let out = by_variance(method, f, k, df2, count_of(c.all))
+    if out.effect is .OmegaSquared(w) { out.effect = .PartialOmegaSquared(w) }
+    out
+}

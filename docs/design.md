@@ -36,6 +36,7 @@ writes that sentence, because it is what people copy into reports.
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
 | Text among numbers is an error | Leaving it out could change the answer without anyone noticing |
 | A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
+| Welch and James for two categories | With uneven spreads and sizes, classic analysis of variance had p < 0.05 in 12% to 27% of simulations without a difference. This had 4% to 6% with 8 or more values in each combination |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | Fixed seed for resampling | The same data gives the same answer |
 
@@ -50,7 +51,7 @@ On NIST's eight harder sets every coefficient has at least 14 digits of the exac
 On the hardest, a polynomial of degree 10, R's `lm` gets 7 and statsmodels none. The errors of its coefficients
 have 8 digits, because they are not solved for again.
 
-`tools/verify` compares about 2,400 cases with R, Python and NIST's certified data. Where they disagree, exact
+`tools/verify` compares about 2,500 cases with R, Python and NIST's certified data. Where they disagree, exact
 fractions or long integrals decide. Two differences have no exact answer, and were settled by simulation:
 
 - **Welch's omega squared** uses the number of observations. R's `effectsize` uses the second degrees of freedom,
@@ -60,5 +61,5 @@ fractions or long integrals decide. Two differences have no exact answer, and we
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), density curves and loess, predictors whose
-effect depends on another one (interactions), and outcomes that are yes or no (logistic regression).
+Repeated measurements in groups or with gaps (mixed models), density curves and loess, predictors
+in `fit` whose effect depends on another one, two categories by ranks, and outcomes that are yes or no (logistic regression).

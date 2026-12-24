@@ -41,6 +41,10 @@ _Avoid_: Independent variable, covariate, feature
 A predictor that says which group a row is in, as opposed to a number.
 _Avoid_: Factor, dummy variable
 
+**Combination**:
+A group of one category together with a group of another, such as treated women.
+_Avoid_: Cell
+
 **Reference group**:
 The group of a category that the other ones are compared with.
 _Avoid_: Baseline, which is also a time
@@ -62,6 +66,14 @@ _Avoid_: Result, significant result
 **Overall test**:
 A test of whether there is any difference or relation at all, among several groups or categories. It has no estimate, and doesn't say where the difference is.
 _Avoid_: Omnibus test, global test
+
+**Interaction**:
+The difference that one category makes depends on another one. It is a difference between differences.
+_Avoid_: Effect modification, synergy
+
+**Contrast**:
+A weighted difference between the means of several groups, with weights that add up to 0.
+_Avoid_: Planned comparison
 
 **Measure**:
 What an estimate is about, such as a mean, a difference between means, or a correlation.

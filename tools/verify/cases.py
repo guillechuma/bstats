@@ -15,6 +15,8 @@ for i in range(120):
     add(f"rand describe {i} {sh}","describe",a=a,q=[r.random() for _ in range(4)])
     add(f"rand one {i} {sh}","one",a=a,against=r.choice([0,.5,1.0])+(1e5 if sh=="far" else 0),tail=T[i%3],level=L[i%4])
     k=r.randint(2,7); add(f"rand several {i} {sh}","several",groups=[draw(r.choice([3,5,9,20,60]),sh,at=r.choice([0,0,1])) for _ in range(k)])
+    before=r.getstate(); q=random.Random(7000+i); r.seed(9000+i); x,y=q.randint(2,4),q.randint(2,5); w=[q.choice([-2,-1,0,1,1.5]) for _ in range(x*y-1)]; w=[1,-1]+[0]*(x*y-2) if not any(w) else w+[-sum(w)]
+    even=q.random()<.3; add(f"rand crossed {i} {sh}","crossed",groups=[draw(9 if even else q.choice([4,6,9,20,60]),sh,at=q.choice([0,0,1])) for _ in range(x*y)],b=w,q=[x,y],tail=T[i%3],level=L[i%4]); r.setstate(before)
     n=r.choice([4,8,15,40]); k=r.randint(3,7); own=[r.gauss(0,2) for _ in range(n)]
     add(f"rand times {i} {sh}","times",groups=[[o+x if sh!="whole" else x for o,x in zip(own,draw(n,sh,at=j*r.choice([0,.3])if sh!="whole" else 0))] for j in range(k)])
     n=r.choice([5,20,100,1000]); add(f"rand prop {i}","prop",counts=[[r.randint(0,n) if i%6 else 0,n]],against=r.choice([.1,.5,.37,.8]),tail=T[i%3],level=L[i%4])

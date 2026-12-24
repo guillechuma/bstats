@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -142,6 +142,17 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.overall("welch", try bstats.welch_anova(c.groups))
             o.overall("pooled", try bstats.pooled_anova(c.groups))
             o.overall("kw", try bstats.kruskal_wallis_test(c.groups))
+        }
+        "crossed" => {
+            let wide = c.q[1].to_u64()
+            let groups: Vec<Vec<Vec<f64>>> = [[c.groups[i * wide + j].clone() for j in 0..wide] for i in 0..c.q[0].to_u64()]
+            for (name, found) in [("welch", try bstats.welch_two_way(groups)), ("pooled", try bstats.pooled_two_way(groups))] { match found {
+                .Ok(t) => { o.overall("$name.first", .Ok(t.first)); o.overall("$name.second", .Ok(t.second)); o.overall("$name.both", .Ok(t.interaction)) }
+                .Err(e) => o.errors.push("$name ${e.code()}")
+            } }
+            let options = bstats.TestOptions { tail: c.tail, level: c.level }
+            o.finding("contrast", try bstats.contrast_test(c.groups, c.b, options))
+            o.finding("pooledcontrast", try bstats.pooled_contrast_test(c.groups, c.b, options))
         }
         "times" => {
             o.overall("rm", try bstats.repeated_anova(c.groups))

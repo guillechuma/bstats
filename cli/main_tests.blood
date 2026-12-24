@@ -87,6 +87,39 @@ test "describe adds what it is asked for" {
     }
 }
 
+test "compare takes two categories" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // The drug helps b by 10 and a by nothing.
+        let rows = "y,drug,who,g\n"
+        for (drug, who, base) in [("yes", "a", 5.0f64), ("no", "a", 5.0), ("yes", "b", 15.0), ("no", "b", 5.0)] { for i in 0..6u64 { rows.push("${base + 0.5 * ((i * 7) % 5).to_f64()},$drug,$who,g${i % 2}\n") } }
+        rows.push(",yes,a,g0\n3,,b,g0\n")
+        std.sys.Fs.write("two.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["compare", "two.csv", "--value", "y", "--by", "drug", "--by", "who"])?
+        assert code == 0 && out.contains(r#""method":"welch_two_way""#) && out.contains(r#""read":26,"used":24"#) && out.contains(r#""within":"who=b""#)
+        assert out.contains("yes minus no is this much larger for who=a than for who=b: -10 ") && out.contains("Mean difference in y, yes minus no, for who=b: 10 ") && out.contains("yes minus no: 5 ")
+        assert out.contains("depends_on_the_other") && out.contains("rows_left_out") && !out.contains("different_sizes")
+        // Groups can be chosen and put in another order.
+        let (_, turned) = bstats_with(["compare", "two.csv", "--value", "y", "--by", "drug", "--by", "who", "--group", "drug=no", "--group", "drug=yes", "--method", "pooled"])?
+        assert turned.contains("no minus yes, for who=b: -10 ") && turned.contains(r#""method":"pooled_two_way""#)
+        std.sys.Fs.write("gap.csv", std.bytes.of_str("y,p,q\n1,a,c\n2,a,c\n3,a,d\n4,a,d\n5,b,c\n7,b,c\n8,b,d\n"))?
+        std.sys.Fs.write("flat.csv", std.bytes.of_str("y,p,q\n1,a,c\n2,a,c\n3,a,d\n4,a,d\n5,b,c\n7,b,c\n8,b,d\n8,b,d\n"))?
+        assert bstats_with(["compare", "gap.csv", "--value", "y", "--by", "p", "--by", "q"])?.1.contains("p=b, q=d has 1 value")
+        assert bstats_with(["compare", "flat.csv", "--value", "y", "--by", "p", "--by", "q"])?.1.contains("no_spread")
+        assert bstats_with(["compare", "flat.csv", "--value", "y", "--by", "p", "--by", "q", "--method", "pooled"])?.0 == 0
+        let wide = "y,p,q\n"
+        for i in 0..72u64 { wide.push("${(i * 31) % 17},p${i % 4},q${i % 24 / 4}\n") }
+        std.sys.Fs.write("wide.csv", std.bytes.of_str(wide))?
+        assert bstats_with(["compare", "wide.csv", "--value", "y", "--by", "p", "--by", "q"])?.1.contains("small_combinations")
+        let wrong: Vec<(Vec<str>, str)> = [([], "missing_option"), (["--by", "drug", "--by", "drug"], "repeated_column"), (["--by", "drug", "--by", "who", "--by", "g"], "too_many_categories"), (["--by", "drug", "--by", "who", "--method", "mann-whitney"], "conflicting_options"), (["--by", "drug", "--by", "who", "--group", "a"], "unreadable_option"), (["--by", "drug", "--by", "who", "--group", "g=g1"], "unknown_column"), (["--by", "drug", "--by", "who", "--group", "who=a", "--group", "who=c"], "unknown_group"), (["--by", "drug", "--by", "who", "--group", "who=a"], "too_few_groups")]
+        for (more, want) in wrong {
+            let args: Vec<str> = ["compare", "two.csv", "--value", "y"]
+            for m in more { args.push(m.clone()) }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
 test "relate compares every pair" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -308,7 +341,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 19
+        assert ran == 20
     }
 }
 

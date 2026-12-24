@@ -23,13 +23,16 @@ struct FisherCase { cells: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
 struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
 @derive(std.Json)
 struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: Vec<f64> }
+/// Each test has the first category, the second, and the interaction.
+@derive(std.Json)
+struct TwoWayCase { name: str, groups: Vec<Vec<Vec<f64>>>, welch: Vec<Vec<f64>>, pooled: Vec<Vec<f64>>, weights: Vec<f64>, contrast: Want, pooled_contrast: Want }
 /// `of` has the inputs in the order the function takes them.
 @derive(std.Json)
 struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: f64 }
 @derive(std.Json)
 struct RegressionCase { name: str, columns: Vec<Vec<f64>>, y: Vec<f64>, level: f64, each: Vec<Vec<f64>>, whole: Vec<f64>, some: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
-struct Answers { regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -112,7 +115,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -126,6 +129,20 @@ test "several groups match SciPy" {
         assert matches_overall("${c.name} welch", welch_anova(c.groups)?, c.welch)
         assert matches_overall("${c.name} pooled", pooled_anova(c.groups)?, c.pooled)
         assert matches_overall("${c.name} ranks", kruskal_wallis_test(c.groups)?, c.ranks)
+    }
+}
+
+test "two categories and contrasts match exact matrices and statsmodels" {
+    for c in answers()?.two_ways {
+        for (what, t, want) in [("welch", welch_two_way(c.groups)?, c.welch.clone()), ("pooled", pooled_two_way(c.groups)?, c.pooled.clone())] {
+            assert matches_overall("${c.name} $what first", t.first, want[0])
+            assert matches_overall("${c.name} $what second", t.second, want[1])
+            assert matches_overall("${c.name} $what interaction", t.interaction, want[2])
+        }
+        let flat: Vec<Vec<f64>> = []
+        for row in c.groups { for g in row { flat.push(g.clone()) } }
+        assert matches("${c.name} contrast", contrast_test(flat, c.weights)?, c.contrast)
+        assert matches("${c.name} pooled contrast", pooled_contrast_test(flat, c.weights)?, c.pooled_contrast)
     }
 }
 
