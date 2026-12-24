@@ -60,6 +60,19 @@ test "answers use the words of the glossary" {
     }
 }
 
+test "sentences have enough digits to tell an interval apart" {
+    assert short(299.8524) == "299.9" && within(299.8524, 0.0314) == "299.852" && within(683.4118, 314.4) == "683.4" && within(5.0, 0.001) == "5"
+    assert share(0.99999374) == "0.9999937" && share(1.0) == "1" && share(0.759) == "0.759" && given(2009.55) == "2009.55" && given(5.0) == "5"
+    assert percent(0.5) == "50%" && percent_within(0.50004, 0.0001) == "50.004%"
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Light in air, in thousands of km/s, close together and far from 0.
+        std.sys.Fs.write("c.csv", std.bytes.of_str("speed\n299.85\n299.74\n299.9\n300.07\n299.93\n299.85\n299.95\n299.98\n"))?
+        std.sys.Stdio.Capture.set_tty(true)
+        let (_, out) = bstats_with(["mean", "c.csv", "--value", "speed", "--against", "299.70255"])?
+        assert out.contains("tested against 299.70255: 299.91 (95% interval 299.83 to 299.99)")
+    }
+}
+
 test "fit takes several columns and categories" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?

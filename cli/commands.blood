@@ -379,7 +379,7 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     r.rows = .Some(Rows { read: t.rows, used: values.len() })
     note_missing(mut r, t.rows - values.len(), "had no `${a.value}`")
     let f = try { bstats.mean_test(values, bstats.TestOptions { tail: a.tail, level: a.level, against: a.against ?? 0.0 })? } catch { e => fail explained(e, "--value") }
-    let asked = if a.against is .Some(x) { ", tested against ${short(x)}" } else { "" }
+    let asked = if a.against is .Some(x) { ", tested against ${given(x)}" } else { "" }
     r.numbers.push(try { summary(a.value, Group { name: "", missing: t.rows - values.len(), values: move values })? } catch { e => fail explained(e, "--value") })
     r.answers.push(Answer { says: sentence("Mean ${a.value}$asked", f, .None, a.against is .Some(_)), a: a.value.clone(), b: "", finding: move f, p_adjusted: .None })
     note_shape(mut r, "describe the median and quartiles instead")
@@ -438,7 +438,7 @@ priv fn adjusted(a: AdjustArgs, json: bool) -> str fails { Problem } {
     let fixed = try { bstats.adjust(a.ps, a.method)? } catch { e => fail explained(e, "P") }
     if json { return std.json.encode(Adjusted { method: a.method, p: a.ps.clone(), p_adjusted: move fixed }) }
     let rows: Vec<Vec<str>> = [["p", "adjusted"]]
-    for i in 0..fixed.len() { rows.push([short(a.ps[i]), short(fixed[i])]) }
+    for i in 0..fixed.len() { rows.push([given(a.ps[i]), short(fixed[i])]) }
     aligned(rows, 0)
 }
 
@@ -465,8 +465,8 @@ priv fn look_up(a: DistArgs, json: bool) -> str fails { Problem } {
     }
     if json { return std.json.encode(found) }
     let lines: Vec<str> = []
-    if found.x is .Some(x) { lines.push("At ${short(x)}: ${short(found.below ?? 0.0)} below, ${short(found.above ?? 0.0)} above, density ${short(found.density ?? 0.0)}") }
-    if found.p is .Some(p) { lines.push("${short(p)} is below ${short(found.quantile ?? 0.0)}") }
+    if found.x is .Some(x) { lines.push("At ${given(x)}: ${share(found.below ?? 0.0)} below, ${share(found.above ?? 0.0)} above, density ${short(found.density ?? 0.0)}") }
+    if found.p is .Some(p) { lines.push("${given(p)} is below ${short(found.quantile ?? 0.0)}") }
     std.text.join(lines, "\n")
 }
 

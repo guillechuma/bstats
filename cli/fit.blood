@@ -42,7 +42,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
 
 priv fn note_outside(mut r: Report, name: str, x: f64) {
     for g in r.numbers {
-        if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${short(x)} is outside the data, which has $name from ${short(g.min)} to ${short(g.max)}. The line may not go on like this", ""); return }
+        if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${given(x)} is outside the data, which has $name from ${given(g.min)} to ${given(g.max)}. The line may not go on like this", ""); return }
     }
 }
 
@@ -75,7 +75,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
         if predictors[i].category { add_category(mut r, t, a, mut predictors[i], used, mut columns)? } else {
             let values = [numbers[i][row] ?? 0.0 for row in used]
             let s = try { summary(a.x[i], Group { name: "", missing: 0, values: values.clone() })? } catch { e => fail explained(e, "--x") }
-            if s.min == s.max { fail Problem { code: "no_spread", at: "--x", message: "`${a.x[i]}` is ${short(s.min)} in every row that is used, so there is no telling what it adds", suggest: "leave it out" } }
+            if s.min == s.max { fail Problem { code: "no_spread", at: "--x", message: "`${a.x[i]}` is ${given(s.min)} in every row that is used, so there is no telling what it adds", suggest: "leave it out" } }
             r.numbers.push(move s)
             note_codes(mut r, a.x[i], values)
             columns.push(move values)
@@ -188,7 +188,7 @@ priv fn answer(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Reg
         }
         if m.coefficients.len() > 1 {
             let found = m.overall_test()?
-            r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. R² ${short(m.r_squared)}, or ${short(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
+            r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. R² ${share(m.r_squared)}, or ${share(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
         }
     } catch { e => fail explained(e, "--x") }
     r.model = .Some(Model { intercept: m.intercept, residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })

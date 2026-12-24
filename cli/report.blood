@@ -99,14 +99,33 @@ fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
 // ---- Numbers and sentences
 
 /// About four digits, which is as many as a sentence needs.
-priv fn short(x: f64) -> str {
+priv fn short(x: f64) -> str { within(x, std.f64.INFINITY) }
+
+/// Like [[short]], with enough digits to tell apart numbers in a range this wide: 299.852 when others are
+/// 299.837 and 299.868, and not 299.9 for all three.
+priv fn within(x: f64, width: f64) -> str {
     if x == 0.0 { return "0" }
     if !x.is_finite() { return if x.is_nan() { "?" } else if x > 0.0 { "infinity" } else { "-infinity" } }
     let size = x.abs().log10().floor()
     if size < -4.0 || size > 14.0 { return std.text.fmt_f64_sci(x, 3) }
     let out = ""
-    std.text.push_f64_trimmed(mut out, x, (3.0 - size).max(0.0).to_u8())
+    std.text.push_f64_trimmed(mut out, x, (3.0 - size).max(decimals_for(width)).to_u8())
     out
+}
+
+/// Two digits of the width itself, up to what a number can hold.
+priv fn decimals_for(width: f64) -> f64 { if width > 0.0 && width.is_finite() { (1.0 - width.log10().floor()).max(0.0).min(15.0) } else { 0.0 } }
+
+/// A share that is almost 1 without rounding it to 1.
+priv fn share(x: f64) -> str { within(x, 1.0 - x) }
+
+/// A number as it was given.
+priv fn given(x: f64) -> str { let out = ""; std.text.push_f64_shortest_compact(mut out, x); out }
+
+/// How wide the interval is, or would be if both ends were closed.
+priv fn width_of(e: bstats.Estimate) -> f64 {
+    let i = e.interval
+    if i.low.is_finite() && i.high.is_finite() { i.high - i.low } else if i.low.is_finite() { 2.0 * (e.value - i.low) } else { 2.0 * (i.high - e.value) }
 }
 
 priv fn p_text(p: f64) -> str {
@@ -116,7 +135,9 @@ priv fn p_text(p: f64) -> str {
     out
 }
 
-priv fn percent(x: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out, 100.0 * x, 1); "$out%" }
+priv fn percent(x: f64) -> str { percent_within(x, 1.0) }
+
+priv fn percent_within(x: f64, width: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out, 100.0 * x, decimals_for(100.0 * width).max(1.0).to_u8()); "$out%" }
 
 /// `(95% interval 1.2 to 3.4)`, or `at least 1.2` when one side is open.
 priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
@@ -128,7 +149,8 @@ priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
 priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bool, comparisons: u64 = 1) -> str {
     let proportion = f.measure is .Proportion | .ProportionDifference
     let e = f.estimate
-    let main = if proportion { "$what: ${percent(e.value)} ${interval_text(e.interval) { x => percent(x) }}" } else { "$what: ${short(e.value)} ${interval_text(e.interval) { x => short(x) }}" }
+    let wide = width_of(e)
+    let main = if proportion { "$what: ${percent_within(e.value, wide)} ${interval_text(e.interval) { x => percent_within(x, wide) }}" } else { "$what: ${within(e.value, wide)} ${interval_text(e.interval) { x => within(x, wide) }}" }
     let p = if !with_p { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p)}" }
     // Without a value to test against, a distance from it means nothing.
     let size = if f.effect is .Some(e) && (with_p || !(e is .HedgesG(_))) && !(e is .PartialRSquared(_)) { ". ${effect_text(e)}" } else { "" }
@@ -139,7 +161,7 @@ priv fn effect_text(e: bstats.Effect) -> str {
     match e {
         .HedgesG(g) => "Hedges' g ${short(g)}"
         .Superiority(s) => "The first is higher in ${percent(s)} of pairs"
-        .RSquared(r) => "R² ${short(r)}"
+        .RSquared(r) => "R² ${share(r)}"
         .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation left by the others"
         .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
         .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
@@ -189,7 +211,10 @@ fn Report.to_text(r: Report) -> str {
             let row: Vec<str> = if grouped { [c.column.clone(), c.group.clone()] } else { [c.column.clone()] }
             row.push("${c.n}")
             row.push("${c.missing}")
-            for x in [c.mean, c.sd ?? std.f64.NAN, c.min, c.q1, c.median, c.q3, c.max] { row.push(short(x)) }
+            let sd = c.sd ?? std.f64.NAN
+            row.push(within(c.mean, 4.0 * sd))
+            row.push(short(sd))
+            for x in [c.min, c.q1, c.median, c.q3, c.max] { row.push(within(x, 4.0 * sd)) }
             row.push("${c.outliers}")
             table.push(move row)
         }
@@ -216,7 +241,9 @@ fn Report.to_text(r: Report) -> str {
     for c in r.categories { parts.push(c.says.clone()) }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     for p in r.predicted {
-        parts.push("At ${if p.x is .Some(x) { short(x) } else { p.at.clone() }}: ${short(p.mean.value)}, on average ${short(p.mean.interval.low)} to ${short(p.mean.interval.high)}, a single value ${short(p.next.interval.low)} to ${short(p.next.interval.high)}")
+        let (m, n) = (p.mean, p.next)
+        let (narrow, wide) = (width_of(m), width_of(n))
+        parts.push("At ${if p.x is .Some(x) { given(x) } else { p.at.clone() }}: ${within(m.value, narrow)}, on average ${within(m.interval.low, narrow)} to ${within(m.interval.high, narrow)}, a single value ${within(n.interval.low, wide)} to ${within(n.interval.high, wide)}")
     }
     for n in r.notes { parts.push(problem_text("note", n)) }
     std.text.join(parts, "\n")

@@ -93,7 +93,7 @@ priv fn PowerArgs.averages(a: PowerArgs, mut r: Report, o: bstats.TestOptions, g
     let unit = if a.sd is .Some(_) { "" } else { " standard deviations" }
     let asked = a.asked(a.difference is .Some(_), "--difference")?
     let d = (a.difference ?? 0.0) / sd
-    let what = if a.difference is .Some(x) { "a difference of ${short(x)}$unit $where_" } else { "difference $where_" }
+    let what = if a.difference is .Some(x) { "a difference of ${given(x)}$unit $where_" } else { "difference $where_" }
     try {
         match asked {
             .HowMany { power } => {
@@ -117,7 +117,7 @@ priv fn PowerArgs.several_groups(a: PowerArgs, mut r: Report) fails { Problem } 
     let sd = a.sd ?? fail Problem { code: "missing_option", at: "--sd", message: "the means only say something next to the standard deviation inside the groups" }
     let asked = a.asked(true, "--mean")?
     let groups = a.mean.len()
-    let shown: Vec<str> = [short(m) for m in a.mean]
+    let shown: Vec<str> = [given(m) for m in a.mean]
     let what = "any difference between groups with means ${std.text.join(shown, ", ")}"
     try {
         let n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.groups_power(a.mean, sd, n, a.level)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
@@ -170,7 +170,7 @@ priv fn PowerArgs.correlation(a: PowerArgs, mut r: Report, o: bstats.TestOptions
     a.only(["--r"])?
     let asked = a.asked(a.r is .Some(_), "--r")?
     let c = a.r ?? 0.0
-    let what = if a.r is .Some(_) { "a correlation of ${short(c)}" } else { "correlation" }
+    let what = if a.r is .Some(_) { "a correlation of ${given(c)}" } else { "correlation" }
     try {
         match asked {
             .HowMany { power } => {
