@@ -94,6 +94,10 @@ pub struct InteractionAnswer {
     @std.Json(omit_empty) difference: Option<bstats.Finding>
 }
 
+/// How well several predictors together give the chance of a yes. `intercept` is a log of odds.
+@derive(Copy, std.Json)
+pub struct LogisticModel { yes: u64, n: u64, intercept: f64, r_squared: f64, concordance: f64 }
+
 /// How well several predictors together give y.
 @derive(Copy, std.Json)
 pub struct Model { intercept: f64, residual_sd: f64, r_squared: f64, adjusted_r_squared: f64, n: u64, df: f64 }
@@ -111,7 +115,7 @@ pub struct Counts {
 }
 
 @derive(std.Json)
-pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, mean: bstats.Estimate, next: bstats.Estimate }
+pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None }
 
 @derive(std.Json)
 pub struct Report {
@@ -127,6 +131,7 @@ pub struct Report {
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) model: Option<Model>
+    @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
@@ -205,6 +210,7 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .HedgesG(g) => "Hedges' g ${short(g)}"
         .Superiority(s) => "The first is higher in ${percent(s)} of pairs"
         .RSquared(r) => "R² ${share(r)}"
+        .McFaddenRSquared(r) => "McFadden's R² ${share(r)}"
         .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation left by the others"
         .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
         .PartialOmegaSquared(w) => "It accounts for about ${percent(w)} of the variation left by the rest"
@@ -325,9 +331,11 @@ fn Report.to_text(r: Report) -> str {
     if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     for p in r.predicted {
-        let (m, n) = (p.mean, p.next)
+        let place = if p.x is .Some(x) { given(x) } else { p.at.clone() }
+        if p.chance is .Some(c) { let wide = width_of(c); parts.push("At $place: a chance of ${percent_within(c.value, wide)} ${interval_text(c.interval) { x => percent_within(x, wide) }}") }
+        let (m, n) = (p.mean ?? continue, p.next ?? continue)
         let (narrow, wide) = (width_of(m), width_of(n))
-        parts.push("At ${if p.x is .Some(x) { given(x) } else { p.at.clone() }}: ${within(m.value, narrow)}, on average ${within(m.interval.low, narrow)} to ${within(m.interval.high, narrow)}, a single value ${within(n.interval.low, wide)} to ${within(n.interval.high, wide)}")
+        parts.push("At $place: ${within(m.value, narrow)}, on average ${within(m.interval.low, narrow)} to ${within(m.interval.high, narrow)}, a single value ${within(n.interval.low, wide)} to ${within(n.interval.high, wide)}")
     }
     for n in r.notes { parts.push(problem_text("note", n)) }
     std.text.join(parts, "\n")

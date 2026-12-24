@@ -70,3 +70,12 @@ pub fn Orthogonal.solve_across(o: Orthogonal, want: [f64]) -> Vec<f64> {
 /// Row `i` of the inverse of `down`. Its length is the error of coefficient `i` when the residuals have an
 /// sd of 1.
 pub fn Orthogonal.undone(o: Orthogonal, i: u64) -> Vec<f64> { o.solve_across([if j == i { 1.0 } else { 0.0 } for j in 0..o.down.len()]) }
+
+/// How many times wider the errors of these columns are, on average, because they overlap with the other ones.
+pub fn Orthogonal.widening(o: Orthogonal, at: [u64]) -> f64 fails { Error } {
+    let part = Orthogonal.from_columns([o.undone(i) for i in at], std.f64.EPSILON)?
+    let alone = Orthogonal.from_columns([o.down_of(i) for i in at], std.f64.EPSILON)?
+    let wider: f64 = 0.0
+    for i in 0..at.len() { wider += part.down[i][i].ln() + alone.down[i][i].ln() }
+    (wider / at.len().to_f64()).exp().max(1.0)
+}

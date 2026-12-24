@@ -13,7 +13,8 @@ import json, math, pathlib, random
 from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
-from statsmodels.api import OLS, add_constant
+from likelihood import logistic
+from statsmodels.api import OLS, Logit, add_constant
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table
@@ -458,6 +459,27 @@ data["two_ways"] = [
     two_way("2 by 3", [[draw(10, 5, 1), draw(6, 6, 2), draw(15, 7, 1)], [draw(10, 5, 1), draw(10, 6, 3), draw(4, 7, 1)]], [1.0, 1.0, -2.0, 0.0, 0.0, 0.0]),
     two_way("4 by 3 and even", [[draw(5, i + j, 1 + j) for j in range(3)] for i in range(4)], [1.0] * 6 + [-1.0] * 6),
     two_way("large and far", [[[1e6 + v for v in draw(20 + 9 * i, 3 * i * j, 1 + i)] for j in range(2)] for i in range(3)], [0.0, 1.0, 0.0, 0.0, 0.0, -1.0]),
+]
+
+
+def yes_or_no(name, columns, effects, tail="two_sided", level=0.95):
+    """For each column the odds ratio, p, statistic, low and high. Then the whole, the last two together, and a chance."""
+    middle = [sum(c) / len(c) for c in columns]
+    ys = [int(r.random() < 1 / (1 + math.exp(-sum(e * (v - m) for e, v, m in zip(effects, row, middle))))) for row in zip(*columns)]
+    k, q = len(columns), [m + 0.5 for m in middle]
+    w = logistic(columns, ys, level, tail, q, [k - 2, k - 1])
+    fit = Logit(ys, add_constant((np.array(columns).T - middle))).fit(disp=0, method="newton", tol=1e-14)
+    assert np.allclose(fit.params[1:], [w[f"x{j}.log"] for j in range(k)], rtol=1e-9) and abs(fit.llf - w["log"]) < 1e-9, name
+    return {"name": name, "columns": columns, "ys": [v == 1 for v in ys], "tail": tail, "level": level, "q": q,
+            "each": [{"value": w[f"x{j}.value"], "p": w[f"x{j}.p"], "statistic": w[f"x{j}.stat"], "low": w[f"x{j}.low"], "high": None if math.isinf(w[f"x{j}.high"]) else w[f"x{j}.high"]} for j in range(k)],
+            "whole": [w["intercept"], w["r2"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+
+
+data["logistics"] = [
+    yes_or_no("two numbers", [draw(40, 0, 1), draw(40, 50, 9)], [1, -0.05]),
+    yes_or_no("a category and a number", [draw(90, 20, 4), *(lambda g: [[float(v == 1) for v in g], [float(v == 2) for v in g]])([r.randrange(3) for _ in range(90)])], [0.1, 1, -1], "greater", 0.9),
+    yes_or_no("whole numbers", [draw(60, 5, 2, 0), draw(60, 3, 2, 0)], [0.3, 0.2], "less"),
+    yes_or_no("far", [[1e5 + v for v in draw(70, 0, 1)], draw(70, 0, 1)], [0.7, 0.1], "two_sided", 0.99),
 ]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")

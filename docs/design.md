@@ -38,6 +38,8 @@ writes that sentence, because it is what people copy into reports.
 | A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
 | Welch and James for two categories | With uneven spreads and sizes, classic analysis of variance had p < 0.05 in 12% to 27% of simulations without a difference. This had 4% to 6% with 8 or more values in each combination |
 | Few rows in perfect order get an interval below 1 | From 1 to 1 it held the truth in 45% to 86% of simulations with 4 rows, for true rank correlations from 0.48 to 0.95. Half a step short of perfect, 99% or more |
+| Logistic regression compares likelihoods | A standard error can grow faster than a strong effect, which then looks like none |
+| Separated predictors are an error | The odds ratio is infinite, and stopping halfway gives a large number that means nothing |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | Fixed seed for resampling | The same data gives the same answer |
 
@@ -63,4 +65,5 @@ fractions or long integrals decide. Two differences have no exact answer, and we
 ## Not here yet
 
 Repeated measurements in groups or with gaps (mixed models), density curves and loess, predictors
-in `fit` whose effect depends on another one, two categories by ranks, and outcomes that are yes or no (logistic regression).
+in `fit` whose effect depends on another one, two categories by ranks, and outcomes that are counts (Poisson
+regression). `likeliest` in `lib/logistic.blood` can be used for those: only `row` knows about yes and no.

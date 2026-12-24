@@ -19,6 +19,9 @@ pub enum Error {
     /// The predictor at this position has a single value, or can be worked out from the ones before it, so
     /// there is no telling what it adds.
     Redundant { at: u64 }
+    /// The predictors tell yes from no without a mistake, at least in some of the rows, and the one at this
+    /// position does most of it. The odds ratio that fits best is then infinite.
+    Separated { at: u64 }
     /// No number of observations, or no effect in range, gives a test this power.
     Unreachable { power: f64 }
 }
@@ -32,6 +35,7 @@ pub fn Error.code(e: Error) -> str {
         .UnequalLengths { .. } => "unequal_lengths"
         .OutOfRange { .. } => "out_of_range"
         .Redundant { .. } => "redundant"
+        .Separated { .. } => "separated"
         .Unreachable { .. } => "unreachable"
     }
 }
@@ -45,6 +49,7 @@ pub fn Error.message(e: Error) -> str {
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
         .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
+        .Separated { at } => "the predictors tell yes from no without a mistake, at least in some rows. Predictor ${at + 1} does most of it, so its odds ratio has no end"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }
 }

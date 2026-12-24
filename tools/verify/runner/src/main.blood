@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -111,6 +111,24 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
         }
         "prop" => o.finding("prop", try bstats.proportion_test(c.counts[0][0], c.counts[0][1], c.against, t))
         "props" => o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+        "logit" => {
+            let r = match (try bstats.LogisticRegression.fit(c.groups, [y > 0.5 for y in c.a])) { .Ok(r) => r, .Err(e) => { o.errors.push("logit ${e.code()}"); return } }
+            o.put("log.intercept", r.intercept)
+            o.put("log.r2", r.r_squared)
+            o.put("log.log", r.log_likelihood)
+            o.put("log.concordance", r.concordance)
+            o.overall("log.all", .Ok(r.overall_test()))
+            for i in 0..c.groups.len() {
+                o.put("log.x$i.log", r.coefficients[i])
+                o.finding("log.x$i", try r.odds_ratio_test(i, t))
+                o.put("log.wider$i", r.widening([i])?)
+            }
+            let m = r.chance_at(c.q, c.level)?
+            o.put("log.at.value", m.value)
+            o.put("log.at.low", m.interval.low)
+            o.put("log.at.high", m.interval.high)
+            if c.b.len() > 0 { let at: Vec<u64> = [x.to_u64() for x in c.b]; o.overall("log.some", try r.together_test(at)) }
+        }
         "regress" => {
             let r = bstats.Regression.fit(c.groups, c.a)?
             o.put("reg.intercept", r.intercept)

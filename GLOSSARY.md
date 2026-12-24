@@ -63,6 +63,18 @@ _Avoid_: Error, bad value
 The whole answer of a test: an estimate with its interval, a p-value and usually an effect size.
 _Avoid_: Result, significant result
 
+**Chance**:
+How often something with these values of the predictors would be a yes, from 0 to 1. It is worked out by a model, and a proportion is counted.
+_Avoid_: Risk, odds
+
+**Separated**:
+Predictors tell yes from no without a mistake, so the odds ratio that fits best is infinite.
+_Avoid_: Perfect prediction, which sounds like good news
+
+**Concordance**:
+How often a random yes gets a higher chance than a random no. 0.5 is guessing and 1 is always.
+_Avoid_: AUC, c-statistic
+
 **Overall test**:
 A test of whether there is any difference or relation at all, among several groups or categories. It has no estimate, and doesn't say where the difference is.
 _Avoid_: Omnibus test, global test
@@ -127,8 +139,12 @@ _Avoid_: Percentile, which counts from 0 to 100
 The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage
 
+**Odds**:
+How often something happens, divided by how often it doesn't. A chance of 80% is odds of 4.
+_Avoid_: Using it for a chance
+
 **Odds ratio**:
-The odds of the first column in the first row, divided by the same odds in the second row. 1 is no difference.
+The odds in one case divided by those in another, such as between the rows of a table or for 1 more of a predictor. 1 is no difference.
 _Avoid_: Relative risk, which divides proportions
 
 ## Evidence

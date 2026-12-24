@@ -1,4 +1,4 @@
-/// `fit`: how a number changes with one or several others.
+/// `fit`: how a number, or the chance of a yes, changes with one or several others.
 namespace bstats_cli
 
 /// Fewer rows than this for each coefficient, and a model follows chance too easily.
@@ -18,15 +18,17 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
     }
     for name in a.category { if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--category", message: "`$name` is not one of the --x columns", suggest: "add --x $name" } } }
     let places = [t.find(name, "--x")? for name in a.x]
-    if a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.r#is is .None && a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places)?
 }
 
 /// One number: a straight line.
 priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let x = a.x[0].clone()
+    let _ = numbers_to_predict(t, a)?
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, x, a.y)?
+    note_two_outcomes(mut r, a.y, b.y)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
     let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
     r.line = .Some(l)
@@ -34,7 +36,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     for text in a.at {
         let named = if text.starts_with("$x=") { std.text.splitn(text, "=", 2)[1].clone() } else { text.clone() }
         let at = number_in(named.trim()) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$text` is not a value of `$x`", suggest: "--at 40" }
-        r.predicted.push(try { Predicted { x: .Some(at), at: "", mean: l.mean_at(at, a.level)?, next: l.next_at(at, a.level)? } } catch { e => fail explained(e, "--at") })
+        r.predicted.push(try { Predicted { x: .Some(at), at: "", mean: .Some(l.mean_at(at, a.level)?), next: .Some(l.next_at(at, a.level)?) } } catch { e => fail explained(e, "--at") })
         note_outside(mut r, x, at)
     }
     r
@@ -42,13 +44,13 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
 
 priv fn note_outside(mut r: Report, name: str, x: f64) {
     for g in r.numbers {
-        if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${given(x)} is outside the data, which has $name from ${given(g.min)} to ${given(g.max)}. The line may not go on like this", ""); return }
+        if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${given(x)} is outside the data, which has $name from ${given(g.min)} to ${given(g.max)}. The relation may not go on like this", ""); return }
     }
 }
 
 /// Categories, or several predictors at once.
 priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
-    let y = t.numbers(t.find(a.y, "--y")?, "--y")?
+    let y = if a.r#is is .Some(yes) { outcomes(t, a.y, yes)? } else { numbers_to_predict(t, a)? }
     let numbers: Vec<Vec<Option<f64>>> = []
     let predictors: Vec<Predictor> = []
     for i in 0..places.len() {
@@ -83,20 +85,109 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     }
     for w in a.reference { let (name, _) = reference_of(w)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x $name, and --category $name if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
+    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, a.y, yes)?; chances(mut r, a, yes, predictors, columns, ys)?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
+    note_two_outcomes(mut r, a.y, ys)
 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
-        bstats.Error.Redundant { at } => {
-            let p = owner(predictors, at)
-            fail Problem { code: "redundant", at: "--x", message: "`${p.name}` can be worked out from the columns before it, so there is no telling what it adds", suggest: "leave out --x ${p.name}, or one of the others" }
-        }
-        bstats.Error.TooFew { need, got } => fail Problem { code: "too_few", at: "--x", message: "with ${counted(columns.len(), "coefficient")} this needs at least $need rows, and there are $got", suggest: "use fewer --x columns" }
-        e => fail explained(e, "--x")
+        e => fail not_fitted(e, predictors, columns.len())
     }
     if m.residual_sd <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
     answer(mut r, a, predictors, m)?
-    predict(mut r, a, predictors, m)?
+    for (text, xs) in asked(mut r, a, predictors, m.coefficients.len())? {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), next: .Some(m.next_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
+    }
     r
+}
+
+priv fn not_fitted(e: bstats.Error, predictors: [Predictor], coefficients: u64) -> Problem {
+    match e {
+        .Redundant { at } => {
+            let p = owner(predictors, at)
+            Problem { code: "redundant", at: "--x", message: "`${p.name}` can be worked out from the columns before it, so there is no telling what it adds", suggest: "leave out --x ${p.name}, or one of the others" }
+        }
+        .TooFew { need, got } => Problem { code: "too_few", at: "--x", message: "with ${counted(coefficients, "coefficient")} this needs at least $need rows, and there are $got", suggest: "use fewer --x columns" }
+        _ => explained(e, "--x")
+    }
+}
+
+/// The numbers in y. Text there is often a yes or no that `--is` would take.
+priv fn numbers_to_predict(t: Table, a: FitArgs) -> Vec<Option<f64>> fails { Problem } {
+    let place = t.find(a.y, "--y")?
+    try { t.numbers(place, "--y")? } catch { e => {
+        let w = words(t, place)
+        fail if !t.any_number(place) && w.distinct == 2 { Problem { suggest: "--is ${w.common[1].value} to predict the chance of that", ..e } } else { e }
+    } }
+}
+
+priv fn note_two_outcomes(mut r: Report, y: str, ys: [f64]) {
+    for v in ys { if v != 0.0 && v != 1.0 { return } }
+    r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1")
+}
+
+/// 1 where y is `yes`, and 0 where it is anything else.
+priv fn outcomes(t: Table, y: str, yes: str) -> Vec<Option<f64>> fails { Problem } {
+    let place = t.find(y, "--y")?
+    let out: Vec<Option<f64>> = [if is_missing(t.cell(row, place)) { .None } else { .Some(if t.cell(row, place) == yes { 1.0 } else { 0.0 }) } for row in 0..t.rows]
+    if !out.contains(Option.Some(1.0f64)) {
+        let seen: Vec<str> = [c.value.clone() for c in words(t, place).common]
+        let near = closest(yes, seen)
+        fail Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `$y`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is $near" } else { "" } }
+    }
+    out
+}
+
+priv fn note_other_outcomes(mut r: Report, t: Table, y: str, yes: str) fails { Problem } {
+    let others: Vec<str> = [c.value.clone() for c in words(t, t.find(y, "--y")?).common if c.value != yes]
+    if others.len() > 1 { r.note("several_outcomes", "`$y` has more than two values. ${listed(others)} ${if others.len() > 3 { "and any others " } else { "" }}all count as not `$yes`", "empty those cells to leave the rows out instead") }
+}
+
+/// The chance of yes from the columns, by logistic regression.
+priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], columns: Vec<Vec<f64>>, ys: Vec<f64>) fails { Problem } {
+    let hits = bstats.sum(ys).to_u64()
+    let n = ys.len()
+    let what = "${a.y}=$yes"
+    if hits == 0 || hits == n { fail Problem { code: "no_spread", at: "--is", message: "`${a.y}` is ${if hits == 0 { "never" } else { "always" }} `$yes` in the rows that are used, so there is nothing to tell apart", suggest: "check --is, or leave out the --x with most missing" } }
+    r.words.push(Words { column: a.y.clone(), n, missing: 0, distinct: 2, common: [Count { value: yes.clone(), rows: hits }, Count { value: "not $yes", rows: n - hits }] })
+    let m = try { bstats.LogisticRegression.fit(columns, [y > 0.5 for y in ys])? } catch {
+        bstats.Error.Separated { at } => {
+            let p = owner(predictors, at)
+            let who = if p.category { "`${p.groups[at - p.first + 1]}` of `${p.name}`" } else { "`${p.name}`" }
+            fail Problem { code: "separated", at: "--x", message: if predictors.len() > 1 { "these columns together tell $what from the rest without a mistake, at least in some rows. $who does most of it, so its odds ratio would be infinite" } else { "$who tells $what from the rest without a mistake, at least in some rows, so its odds ratio would be infinite" }, suggest: if p.category { "join groups, or `bstats crosstab --rows ${p.name} --columns ${a.y}` to see and test the counts" } else { "leave it out, or `bstats compare --value ${p.name} --by ${a.y}`" } }
+        }
+        e => fail not_fitted(e, predictors, columns.len())
+    }
+    let o = bstats.TestOptions { level: a.level }
+    let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
+    try {
+        for p in predictors {
+            let at: Vec<u64> = [i for i in p.first..p.first + p.columns()]
+            for k in 0..at.len() {
+                let f = m.odds_ratio_test(at[k], o)?
+                let (this, that) = if p.category { (p.groups[k + 1].clone(), p.groups[0].clone()) } else { (p.name.clone(), what.clone()) }
+                let says = if p.category { "Odds ratio of $what by ${p.name}, $this against $that$equal" } else { "Odds ratio of $what for each 1 more of ${p.name}$equal" }
+                r.answers.push(Answer { says: sentence(says, f, .None, true), a: this, b: that, by: if p.category { p.name.clone() } else { "" }, finding: move f, p_adjusted: .None })
+            }
+            if at.len() > 1 && predictors.len() > 1 {
+                let found = m.together_test(at)?
+                r.categories.push(CategoryAnswer { says: "Any difference in the odds of $what between the ${p.groups.len()} groups of ${p.name}$equal: ${p_text(found.p)}", category: p.name.clone(), found: move found })
+            }
+            note_overlap(mut r, p, m.widening(at)?)
+        }
+    } catch { e => fail explained(e, "--x") }
+    let found = m.overall_test()
+    r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. A row with $what gets higher odds than one without in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
+    r.logistic = .Some(LogisticModel { yes: m.yes, n: m.n, intercept: m.intercept, r_squared: m.r_squared, concordance: m.concordance })
+    let fewer = std.num.min(hits, n - hits)
+    if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_rows", "there are only $fewer rows ${if hits * 2 <= n { "with" } else { "without" }} $what for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns") }
+    if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
+    for (text, xs) in asked(mut r, a, predictors, m.coefficients.len())? {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), chance: .Some(m.chance_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
+    }
+}
+
+priv fn note_overlap(mut r: Report, p: Predictor, wider: f64) {
+    if wider > 2.0 { r.note("overlap", "`${p.name}` goes together with other columns, which makes its intervals about ${rounded(wider)} times as wide as they would be otherwise. A high p-value here doesn't mean that it has no part", "") }
 }
 
 /// A few whole numbers are often names of groups.
@@ -183,8 +274,7 @@ priv fn answer(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Reg
                 let found = m.together_test(at)?
                 r.categories.push(CategoryAnswer { says: overall_sentence("Any difference in ${a.y} between the ${p.groups.len()} groups of ${p.name}$equal", found), category: p.name.clone(), found: move found })
             }
-            let wider = m.widening(at)?
-            if wider > 2.0 { r.note("overlap", "`${p.name}` goes together with other columns, which makes its intervals about ${rounded(wider)} times as wide as they would be otherwise. A high p-value here doesn't mean that it has no part", "") }
+            note_overlap(mut r, p, m.widening(at)?)
         }
         if m.coefficients.len() > 1 {
             let found = m.overall_test()?
@@ -196,16 +286,17 @@ priv fn answer(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Reg
     if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
 }
 
-/// The values in `age=40,sex=f`, one for each predictor. A piece without `=` belongs to the one before it, for
+/// What each `--at` asks for: the values in `age=40,sex=f`, one for each coefficient. A piece without `=` belongs to the one before it, for
 /// groups with a comma in their name.
-priv fn predict(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Regression) fails { Problem } {
+priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
+    let out: Vec<(str, Vec<f64>)> = []
     let example = std.text.join(["${p.name}=${if p.category { p.groups[0].clone() } else { "0" }}" for p in predictors], ",")
     for text in a.at {
         let pieces: Vec<str> = []
         for piece in std.text.split(text, ",") {
             if pieces.len() > 0 && !piece.contains("=") { let last = pieces.len() - 1; pieces[last] = "${pieces[last]},$piece" } else { pieces.push(piece.clone()) }
         }
-        let xs = Vec.filled<f64>(m.coefficients.len(), 0.0)
+        let xs = Vec.filled<f64>(coefficients, 0.0)
         let given = Vec.filled<bool>(predictors.len(), false)
         for piece in pieces {
             let parts = std.text.splitn(piece, "=", 2)
@@ -225,6 +316,7 @@ priv fn predict(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Re
             for k in 0..p.columns() { xs[p.first + k] = if g == k + 1 { 1.0 } else { 0.0 } }
         }
         for i in 0..given.len() { if !given[i] { fail Problem { code: "missing_option", at: "--at", message: "there is no value for `${predictors[i].name}`", suggest: "--at \"$example\"" } } }
-        r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: m.mean_at(xs, a.level)?, next: m.next_at(xs, a.level)? } } catch { e => fail explained(e, "--at") })
+        out.push((text.clone(), xs))
     }
+    out
 }

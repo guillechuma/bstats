@@ -45,6 +45,14 @@ for i in range(100):
     y=[1+r.gauss(0,1)+sum(x*(-1)**j*.4 for j,x in enumerate(row)) for row in zip(*X)]
     if len({tuple(x) for x in X})<len(X) or any(len(set(x))<2 for x in X): continue
     add(f"rand regress {i} {sh}","regress",groups=X,a=y,b=some,tail=T[i%3],level=L[i%4],q=[x[0]+.5 for x in X])
+q=random.Random(78); state=r.getstate(); r.seed(79)
+for i in range(110):
+    sh=SH[i%5]; k=q.choice([1,2,3,5]); n=q.choice([8,12,30,60,200,800]) if k<3 else q.choice([20,40,90,200,800]); X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+q.choice([.1,.5])*q.gauss(0,1) for a in X[0]]; X[2]=[float(q.random()<.3) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; y=[float(q.random()<1/(1+math.exp(min(30,.5-sum((v-u)*(-1)**j*.7 for j,(v,u) in enumerate(zip(row,mid))))))) for row in zip(*X)]
+    if any(len(set(x))<2 for x in X+[y]): continue
+    add(f"rand logit {i} {sh}","logit",groups=X,a=y,b=[0,1] if k>1 else [],tail=T[i%3],level=L[i%4],q=[u+.5 for u in mid])
+r.setstate(state)
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
     if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):

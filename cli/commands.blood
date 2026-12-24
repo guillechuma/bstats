@@ -12,6 +12,7 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .Redundant { .. } => "leave it out"
         .OutOfRange { name, .. } => if name == "level" { "--level 0.95" } else { "" }
         .Unreachable { .. } => "a larger effect, or a lower --power"
+        .Separated { .. } => "leave it out, or join groups"
         .NotFinite { .. } | .UnequalLengths { .. } => ""
     }
     let place = if e is .OutOfRange { name, .. } && name == "level" { "--level" } else { at }

@@ -41,18 +41,8 @@ pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Erro
     for c in columns { check_pairs(c, ys, many + 2)? }
     let n = ys.len()
     let y = Moments.from_slice(ys)?
-    let centered: Vec<Vec<f64>> = Vec.with_capacity(many)
-    let means: Vec<f64> = []
-    let noise: f64 = 1.0
-    for j in 0..many {
-        let m = Moments.from_slice(columns[j])?
-        if m.least == m.most { fail .Redundant { at: j } }
-        // Large values with little spread have fewer digits left to tell predictors apart.
-        noise = noise.max(m.least.abs().max(m.most.abs()) * (n.to_f64() / m.m2).sqrt())
-        centered.push(m.distances(columns[j]))
-        means.push(m.mean())
-    }
-    let shape = Orthogonal.from_columns(centered, 8.0 * std.f64.EPSILON * noise)?
+    let (centered, means, noise) = around_means(columns)?
+    let shape = Orthogonal.from_columns(centered, noise)?
     let (intercept, coefficients, residuals) = settle(shape, columns, means, ys)
     let unexplained = squares(residuals)
     // What is left of an exact relation is only rounding.
@@ -69,6 +59,22 @@ pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Erro
         adjusted_r_squared: if whole > 0.0 { 1.0 - unexplained / df / (whole / (n - 1).to_f64()) } else { 0.0 }
         n, df, means, explained, shape, coefficients
     }
+}
+
+/// The columns around their means, those means, and how small a share of a column can be only rounding.
+priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, f64) fails { Error } {
+    let centered: Vec<Vec<f64>> = Vec.with_capacity(columns.len())
+    let means: Vec<f64> = []
+    let noise: f64 = 1.0
+    for j in 0..columns.len() {
+        let m = Moments.from_slice(columns[j])?
+        if m.least == m.most { fail .Redundant { at: j } }
+        // Large values with little spread have fewer digits left to tell predictors apart.
+        noise = noise.max(m.least.abs().max(m.most.abs()) * (columns[j].len().to_f64() / m.m2).sqrt())
+        centered.push(m.distances(columns[j]))
+        means.push(m.mean())
+    }
+    (centered, means, 8.0 * std.f64.EPSILON * noise)
 }
 
 /// The intercept, the coefficients and the residuals of least squares, from the shape of the centered columns.
@@ -165,11 +171,8 @@ priv fn Regression.part(r: Regression, at: [u64]) -> Orthogonal fails { Error } 
 /// average width (Fox and Monette).
 pub fn Regression.widening(r: Regression, at: [u64]) -> f64 fails { Error } {
     if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
-    let part = r.part(at)?
-    let alone = Orthogonal.from_columns([r.shape.down_of(i) for i in at], std.f64.EPSILON)?
-    let wider: f64 = 0.0
-    for i in 0..at.len() { wider += part.down[i][i].ln() + alone.down[i][i].ln() }
-    (wider / at.len().to_f64()).exp().max(1.0)
+    for i in at { r.check_place(i)? }
+    r.shape.widening(at)?
 }
 
 /// What the predictors give for these values, one for each predictor.

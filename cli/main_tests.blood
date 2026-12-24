@@ -154,6 +154,26 @@ test "relate compares every pair" {
 /// The first sentence about a correlation.
 priv fn sentence_in(json: str) -> str { std.text.splitn(std.text.splitn(json, "Correlation of", 2)[1], "\"", 2)[0].clone() }
 
+test "fit predicts the chance of a yes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rows = "ill,dose,sex,n,all\n"
+        for i in 0..40u64 { rows.push("${if (i * 7) % 40 > 10 + i / 2 { "yes" } else { "no" }},${i % 9},${if i % 3 == 0 { "f" } else { "m" }},${i % 2},${if (i * 7) % 40 > 10 + i / 2 { "a" } else { "b" }}\n") }
+        rows.push(",3,f,1,a\n")
+        std.sys.Fs.write("l.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["fit", "l.csv", "--y", "ill", "--is", "yes", "--x", "dose", "--x", "sex", "--at", "dose=20,sex=m"])?
+        assert code == 0 && out.contains("Odds ratio of ill=yes for each 1 more of dose, with the others equal: ") && out.contains("Odds ratio of ill=yes by sex, m against f, with the others equal: ")
+        assert out.contains(r#""method":"logistic","measure":"odds_ratio""#) && out.contains(r#""chance":{"value":0."#) && out.contains(r#""concordance":0."#) && out.contains(r#""read":41,"used":40"#)
+        for note in ["outside_data", "not_corrected", "rows_left_out"] { assert out.contains(note) }
+        // Another word for no gives the opposite.
+        assert bstats_with(["fit", "l.csv", "--y", "ill", "--is", "no", "--x", "dose"])?.0 == 0
+        assert bstats_with(["fit", "l.csv", "--y", "n", "--x", "dose"])?.1.contains("yes_or_no") && bstats_with(["fit", "l.csv", "--y", "sex", "--x", "dose"])?.1.contains("--is f to predict the chance")
+        assert bstats_with(["fit", "l.csv", "--y", "dose", "--is", "3", "--x", "n"])?.1.contains("several_outcomes")
+        let (split, why) = bstats_with(["fit", "l.csv", "--y", "ill", "--is", "yes", "--x", "all"])?
+        assert split == 1 && why.contains(r#""code":"separated""#) && why.contains("`b` of `all` tells ill=yes from the rest") == !why.contains("`a` of `all` tells")
+        assert bstats_with(["fit", "l.csv", "--y", "ill", "--is", "Yes", "--x", "dose"])?.1.contains("--is yes")
+    }
+}
+
 test "fit takes several columns and categories" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -352,7 +372,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 20
+        assert ran == 21
     }
 }
 

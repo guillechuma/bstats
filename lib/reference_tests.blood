@@ -23,6 +23,8 @@ struct FisherCase { cells: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
 struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
 @derive(std.Json)
 struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: Vec<f64> }
+@derive(std.Json)
+struct LogisticCase { name: str, columns: Vec<Vec<f64>>, ys: Vec<bool>, tail: dist.Tail, level: f64, q: Vec<f64>, each: Vec<Want>, whole: Vec<f64>, at: Vec<f64> }
 /// Each test has the first category, the second, and the interaction.
 @derive(std.Json)
 struct TwoWayCase { name: str, groups: Vec<Vec<Vec<f64>>>, welch: Vec<Vec<f64>>, pooled: Vec<Vec<f64>>, weights: Vec<f64>, contrast: Want, pooled_contrast: Want }
@@ -32,7 +34,7 @@ struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: 
 @derive(std.Json)
 struct RegressionCase { name: str, columns: Vec<Vec<f64>>, y: Vec<f64>, level: f64, each: Vec<Vec<f64>>, whole: Vec<f64>, some: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
-struct Answers { regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -115,7 +117,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .PartialRSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .PartialRSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -190,6 +192,17 @@ test "power matches 30-digit integrals and statsmodels" {
             _ => groups_power(of[2..], of[0], of[1].to_u64(), c.level)?
         }
         assert near("${c.kind} ${of[0]} p", got, c.power)
+    }
+}
+
+test "logistic regressions match a solver with more digits" {
+    for c in answers()?.logistics {
+        let r = LogisticRegression.fit(c.columns, c.ys)?
+        let k = c.columns.len()
+        for i in 0..k { assert matches("${c.name} predictor $i", r.odds_ratio_test(i, tail: c.tail, level: c.level)?, c.each[i]) }
+        let (all, some, at) = (r.overall_test(), r.together_test([k - 2, k - 1])?, r.chance_at(c.q, c.level)?)
+        let got = [r.intercept, r.r_squared, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
+        for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
     }
 }
 

@@ -67,6 +67,11 @@ def run(c):
             (h,n),(g,m)=c["counts"]; z,p=smp.proportions_ztest([h,g],[n,m],alternative=S[c["tail"]]); put("statsmodels",props__p=p,props__stat=z)
             if t=="two-sided": lo,hi=smp.confint_proportions_2indep(h,n,g,m,method="newcomb",compare="diff",alpha=1-lv); put("statsmodels",props__low=lo,props__high=hi)
         go(d)
+    elif k=="logit" and mine[c["id"]]:
+        def lg():
+            X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); f=sm.Logit(a,sm.add_constant((X-M)/S)).fit(disp=0,method="newton",tol=1e-14,maxiter=200); p=X.shape[1]; w=f.params[1:]/S
+            put("statsmodels",log__log=f.llf,log__r2=f.prsquared,log__all__stat=f.llr,log__all__p=f.llr_pvalue,log__intercept=f.params[0]-(w*M).sum(),log__at__value=f.predict([[1,*((np.array(q)-M)/S)]])[0],**{f"log__x{i}__log":w[i] for i in range(p)})
+        go(lg)
     elif k=="regress":
         def d():
             X=np.array(c["groups"]).T; f=sm.OLS(a,sm.add_constant(X)).fit(); p=X.shape[1]

@@ -56,6 +56,8 @@ priv const CHOOSE: str = """
 | Which of my numbers go together? | `relate FILE`, or with `--column` for each one |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
 | Does the treatment still matter when age and sex are taken into account? | `fit FILE --y score --x treatment --x age --x sex` |
+| What goes with a yes or no, such as recovering? | `fit FILE --y recovered --is yes --x age --x treatment` |
+| What is the chance of a yes at 40? | the same with `--at age=40,treatment=a` |
 | How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
 | What can 30 per group show? | `power compare --sd 10 --n 30` |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
@@ -74,6 +76,8 @@ Watch out for:
   many rows.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
   worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
+- **An odds ratio of 2 is not twice the chance.** From 50% it goes to 67%, and from 1% to nearly 2%. Use `--at` to
+  say what it means as chances. For a number it is for 1 more of it: with grams, 1.006 can be a strong relation.
 - **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
   third thing is.
 - **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
@@ -106,7 +110,8 @@ priv const REPORTS: str = """
 | `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the only group of the other one it is about |
 | `line` | From `fit` with one column of numbers |
 | `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
-| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is |
+| `logistic` | From `fit --is`. How many are `yes`, and `concordance`: how often a yes gets a higher chance than a no, with 0.5 for guessing |
+| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. With `--is` there is `chance` |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power |
 | `notes` | What was left out, and what could mislead |
 
@@ -119,6 +124,7 @@ difference.
 - `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
 - `r_squared`: the share of the variation in y that x, or all columns together, account for. It goes up with
   every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
+- `mc_fadden_r_squared`: how much less surprising the columns make yes and no. 0.2 to 0.4 is already strong.
 - `partial_r_squared`: the share of the variation left by the other columns that this one accounts for.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
@@ -163,6 +169,8 @@ priv const METHODS: str = """
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
   is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight,
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
+- **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
+  programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
 - **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
 - Nothing switches methods because of a test on the data. Notes point out what to check.
 """
@@ -197,6 +205,7 @@ The parts the tests are made of are there to build with:
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
 | `Regression` | The same from several columns, with tests of one, of some, and of all |
+| `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
 | `Orthogonal` | Least squares and overlap for columns of your own |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |
 | `adjust`, `wilson_interval`, `special` | Corrections, proportions, and gamma and beta functions |

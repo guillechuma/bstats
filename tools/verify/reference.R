@@ -31,6 +31,15 @@ run <- function(c) { o <- list(); lib <- "R"
   if (k=="prop") { h <- c$counts[[1]]; r <- binom.test(h[[1]], h[[2]], c$against, alternative=t); put_("prop", value=r$estimate, p=r$p.value); r <- prop.test(h[[1]], h[[2]], alternative=t, conf.level=lv, correct=FALSE); put_("prop", low=r$conf.int[1], high=r$conf.int[2]) }
   if (k=="props") { m <- matrix(n1(c$counts), 2, byrow=TRUE); r <- prop.test(m[,1], m[,2], alternative=t, correct=FALSE); put_("props", value=r$estimate[1]-r$estimate[2], p=r$p.value)
     lib <- "DescTools"; r <- DescTools::BinomDiffCI(m[1,1], m[1,2], m[2,1], m[2,2], conf.level=lv, sides=c(two.sided="two.sided", less="right", greater="left")[[t]], method="score"); put_("props", low=r[2], high=r[3]) }
+  if (k=="logit" && length(X[[c$id]])) { x <- sapply(c$groups, n1); p <- ncol(x); colnames(x) <- paste0("x", seq_len(p)); d <- data.frame(y=a, x); fine <- glm.control(epsilon=1e-15, maxit=100); m <- glm(y ~ ., binomial, d, control=fine); nd <- as.data.frame(t(q)); names(nd) <- colnames(x)
+    put_("log", intercept=coef(m)[1], log=as.numeric(logLik(m))); put_("log.at", value=predict(m, nd, type="response")); z <- drop1(m, test="LRT")
+    for (i in seq_len(p)) { s <- sign(coef(m)[[i+1]])*sqrt(max(z$LRT[i+1], 0)); put_(paste0("log.x", i-1), log=coef(m)[[i+1]], value=exp(coef(m)[[i+1]]), stat=s, p=switch(t, two.sided=z[i+1,5], less=pnorm(s), greater=pnorm(s, lower.tail=FALSE))) }
+    u <- anova(glm(y ~ 1, binomial, d), m, test="LRT"); put_("log.all", stat=u$Deviance[2], p=u[2,5], df=u$Df[2])
+    if (length(b)) go("some", { y <- a; rest <- x[, -(b+1), drop=FALSE]; u <- anova(if (ncol(rest)) glm(y ~ rest, family=binomial, control=fine) else glm(y ~ 1, family=binomial), m, test="LRT"); put_("log.some", stat=u$Deviance[2], p=u[2,5], df=u$Df[2]) })
+    # Its intervals go between points of a curve, so they are only right to a few digits.
+    lib <- "R (search)"; go("profile", { ci <- suppressMessages(confint(m, level=if (t=="two.sided") lv else 2*lv-1)); for (i in seq_len(p)) put_(paste0("log.x", i-1), low=if (t=="less") 0 else exp(ci[i+1,1]), high=if (t=="greater") Inf else exp(ci[i+1,2])) })
+    lib <- "DescTools"; go("c", put_("log", r2=DescTools::PseudoR2(m, "McFadden"), concordance=DescTools::Cstat(m)))
+    if (p > 1) { lib <- "car"; go("vif", { v <- sqrt(car::vif(lm(y ~ ., d))); for (i in seq_len(p)) o[[paste0("car|log.wider", i-1)]] <- v[[i]] }) } else o[["car|log.wider0"]] <- 1 }
   if (k=="regress") { X <- sapply(c$groups, n1); p <- ncol(X); colnames(X) <- paste0("x", seq_len(p)); d <- data.frame(y=a, X); m <- lm(y ~ ., d, tol=1e-12); s <- summary(m); lib <- if (startsWith(c$id, "regress: NIST")) "R (NIST)" else "R"
     put_("reg", intercept=coef(m)[1], r2=s$r.squared, adjusted=s$adj.r.squared, sd=s$sigma); for (i in seq_len(p)) o[[paste0(lib, "|reg.value", i-1)]] <- coef(m)[[i+1]]
     if (s$sigma > 1e-6) { f <- s$fstatistic; put_("reg.all", stat=f[1], df=f[2], df2=f[3], p=pf(f[1], f[2], f[3], lower.tail=FALSE), effect=s$r.squared); ci <- confint(m, level=if (t=="two.sided") lv else 2*lv-1); nd <- as.data.frame(t(q)); names(nd) <- colnames(X)
