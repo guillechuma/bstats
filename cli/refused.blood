@@ -23,6 +23,7 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["predict", "newdata"], commands: ["fit"], to: "--at \"COLUMN=VALUE\"" }
         Guess { flags: ["logistic", "binary"], commands: ["fit"], to: "--is VALUE" }
         Guess { flags: ["poisson"], commands: ["fit"], to: "--counts" }
+        Guess { flags: ["negativebinomial", "negbin", "nb", "overdispersion", "overdispersed"], commands: ["fit"], to: "--counts --spread negative-binomial" }
         Guess { flags: ["strata", "stratify", "stratified", "block"], commands: ["survival", "fit"], to: "--within COLUMN" }
         Guess { flags: ["outcome", "measure", "variable", "y", "dv"], commands: ["compare", "mean", "check"], to: "--value COLUMN" }
         Guess { flags: ["groupby", "groups", "treatment", "x", "iv", "factor"], commands: ["compare", "describe", "check", "survival", "proportion"], to: "--by COLUMN" }
@@ -37,10 +38,10 @@ priv fn guesses() -> Vec<Guess> {
 }
 
 /// Names of tests and of commands of other programs, and the command here.
-priv const COMMANDS_ELSEWHERE: [(str, str); 14] = [
+priv const COMMANDS_ELSEWHERE: [(str, str); 15] = [
     ("ttest welch anova aov oneway mannwhitney wilcoxon kruskal kruskalwallis groups", "bstats compare"), ("pairedttest signedrank mcnemar", "bstats paired"), ("friedman", "bstats repeated"), ("tost equivalence", "bstats compare with --margin")
     ("bayes bayesian bayesfactor posterior", "bstats compare with --bayes, or `paired`, `mean`, `proportion`, `relate` and `fit`"), ("chisq chisquare chisquared chi2 fisher contingency", "bstats crosstab"), ("correlation correlate corr cor pearson spearman", "bstats relate"), ("shapiro normality levene", "bstats check"), ("summary summarize summarise stats head info", "bstats describe")
-    ("regression regress lm glm ols linear anc ancova", "bstats fit"), ("logistic logit", "bstats fit with --is"), ("poisson", "bstats fit with --counts"), ("cox coxph", "bstats fit with --event"), ("logrank kaplanmeier km survfit survdiff kmf", "bstats survival")
+    ("regression regress lm glm ols linear anc ancova", "bstats fit"), ("logistic logit", "bstats fit with --is"), ("poisson", "bstats fit with --counts"), ("negativebinomial negbin glmnb nb", "bstats fit with --counts --spread negative-binomial"), ("cox coxph", "bstats fit with --event"), ("logrank kaplanmeier km survfit survdiff kmf", "bstats survival")
 ]
 
 /// What a refused command line is as a problem. `command` is the first word of it.

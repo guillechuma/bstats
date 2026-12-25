@@ -1,0 +1,184 @@
+/// How counts depend on several others at once, when events come in clumps.
+namespace bstats
+
+/// The average count from several predictors, when rows with the same predictors still have different rates (negative binomial
+/// regression). The variance of a count is its average plus `clumping` times the square of that average, so counts vary more the
+/// higher they are. Everything else is as in [[PoissonRegression]], which this is when `clumping` is 0.
+///
+///     let r = bstats.NegativeBinomialRegression.fit([age, dose], falls, months)?
+///     r.rate_ratio_test(1)?.estimate.interval
+///     bstats.dist.NegativeBinomial.with_mean(r.rate_at([40.0, 2.5])?.value, 1.0 / r.clumping)   // when that is above 0
+///
+/// Tests and intervals compare likelihoods, each with the clumping that fits it best.
+@derive(Eq, Show)
+pub struct NegativeBinomialRegression {
+    /// Changes in the log of the rate, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// The log of the rate where all predictors are 0.
+    pub intercept: f64
+    /// The variance of the rates of rows with the same predictors, with their average as the unit. Its root is how much they differ:
+    /// 0.25 means rates that are mostly half as high or low again. 0 when counts vary no more than independent events do.
+    pub clumping: f64
+    /// The share of the deviance from independent events with just the right rate in every row that the predictors take away.
+    pub r_squared: f64
+    /// How many times as much counts vary around their averages as this model expects (Pearson). Far above 1 it doesn't describe them.
+    pub dispersion: f64
+    pub n: u64
+    /// All events counted.
+    pub events: u64
+    /// Degrees of freedom: rows that are left after one for the intercept and one for each predictor.
+    pub df: f64
+    /// The log of the chance of all the counts.
+    pub log_likelihood: f64
+    /// The log of the rate over all rows.
+    priv level: f64
+    priv model: Likelihood<Clumped>
+}
+
+/// Counts of events that come in clumps of a known size.
+@derive(Eq, Show)
+priv struct Clumped {
+    rows: Each<Count>
+    /// Each count that there is, and how often.
+    kinds: Vec<(f64, u64)>
+    /// The log of each kind.
+    logs: Vec<f64>
+    /// Where the count of each row is in `kinds`.
+    kind: Vec<u64>
+    clumping: f64 = 0.0
+    /// How surprising each kind is at least, whatever its average, and `ln(1 + clumping * count)`.
+    least: Vec<(f64, f64)>
+}
+
+/// What the average of a count does to it. `share` is `mean / (1 + clumping * mean)`, `off` how far the count is above its average, divided by the same,
+/// and `ratio` the log of `(1 + clumping * mean) / (1 + clumping * count)`.
+@derive(Copy)
+priv struct Off { level: f64, mean: f64, share: f64, off: f64, ratio: f64 }
+
+priv fn Clumped.of(move ys: Vec<Count>) -> Clumped {
+    let sorted = [y.events for y in ys]
+    std.slice.sort_f64(mut sorted)
+    let kinds: Vec<(f64, u64)> = []
+    for y in sorted { if kinds.len() > 0 && kinds[kinds.len() - 1].0 == y { kinds[kinds.len() - 1].1 += 1 } else { kinds.push((y, 1)) } }
+    let kind: Vec<u64> = [{ let (low, high): (u64, u64) = (0, kinds.len()); while high - low > 1 { let mid = (low + high) / 2; if kinds[mid].0 <= y.events { low = mid } else { high = mid } }; low } for y in ys]
+    let (logs, least): (Vec<f64>, Vec<(f64, f64)>) = ([y.ln() for (y, _) in kinds], [(0.0, 0.0) for _ in kinds])
+    Clumped { rows: Each { ys }, kinds, logs, kind, least }
+}
+
+priv fn Clumped.off(c: Clumped, i: u64, log: f64) -> Off {
+    let (y, a) = (c.rows.ys[i].events, c.clumping)
+    let level = log + c.rows.ys[i].log_exposure
+    let mean = level.exp()
+    let share = 1.0 / (1.0 / mean + a)
+    let more = if a * mean < 1.0e300 { std.f64.log1p(a * mean) } else { level + a.ln() }
+    Off { level, mean, share, off: if mean > 1.0 { (y / mean - 1.0) * share } else { (y - mean) / (1.0 + a * mean) }, ratio: more - c.least[c.kind[i]].1 }
+}
+
+/// `x ln(x / m) + m - x`, with `off = x - m` and `ratio = ln(x / m)`, whichever of them has the digits.
+priv fn gap_of(x: f64, m: f64, off: f64, ratio: f64) -> f64 { if off.abs() < 0.1 * (x + m) { special.deviance_by(x, m, off) } else { x * ratio - off } }
+
+impl Outcomes for Clumped {
+    fn count(c: Clumped) -> u64 { c.kind.len() }
+    fn lead(c: Clumped) -> u64 { 1 }
+    /// The surprise is what is left of it above that of independent events with an average that is equal to the count, so that it can be compared between clumpings.
+    fn rows(c: Clumped, logs: [f64]) -> Vec<Row> {
+        if c.clumping == 0.0 { return c.rows.rows(logs) }
+        let a = c.clumping
+        [{
+            let (y, o) = (c.rows.ys[i].events, c.off(i, logs[i]))
+            let k = 1.0 + a * y
+            // (1 + a * count) / (1 + a * mean)
+            let shrink = if o.level < 600.0 { k / (1.0 + a * o.mean) } else { (-o.ratio).exp() }
+            let surprise = if y == 0.0 { o.ratio / a } else { c.least[c.kind[i]].0 + gap_of(y, o.share * k, o.off, c.logs[c.kind[i]] - o.level + o.ratio) + gap_of(1.0 / a, shrink / a, -o.off, o.ratio) }
+            Row { surprise, pull: o.off, bend: o.share * shrink }
+        } for i in 0..logs.len()]
+    }
+    fn bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_rows(across, [r.bend for r in rows]) }
+    fn safe_bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { c.rows.safe_bends(across, logs, rows) }
+    fn turned(c: Clumped, turn: [f64]) -> Turned { c.rows.turned(turn) }
+    fn wishes(c: Clumped) -> Vec<f64> { c.rows.wishes() }
+    /// From clumps that hardly show in the largest count to rates that differ by far more than their average.
+    fn extras(c: Clumped) -> Vec<f64> {
+        let out: Vec<f64> = [0.0]
+        let at = 0.05 / c.kinds[c.kinds.len() - 1].0
+        while at < 30.0 { out.push(at); at *= 3.0 }
+        out
+    }
+    fn knowing(c: Clumped, extra: f64) -> Option<Clumped> {
+        let least = [{ let ratio = std.f64.log1p(extra * y); (if extra == 0.0 || y == 0.0 { 0.0 } else { 0.5 * ratio + special.stirling_error(1.0 / extra) - special.stirling_error(y + 1.0 / extra) }, ratio) } for (y, _) in c.kinds]
+        .Some(Clumped { clumping: extra, least, ..c.clone() })
+    }
+    fn drift(c: Clumped, logs: [f64]) -> Drift {
+        let a = c.clumping
+        let (slope, bend, pulls): (Sum, Sum, Vec<f64>) = (Sum.new(), Sum.new(), [])
+        if a == 0.0 {
+            for i in 0..logs.len() { let y = c.rows.ys[i].events; let off = y - (logs[i] + c.rows.ys[i].log_exposure).exp(); slope.push(0.5 * (y - off * off)); pulls.push(0.0) }
+            return Drift { slope: slope.total(), bend: 0.0, pulls }
+        }
+        let r = 1.0 / a
+        let (fall, slowing) = special.stirling_slopes(r)
+        for (y, times) in c.kinds {
+            if y == 0.0 { continue }
+            let (k, t) = (1.0 + a * y, times.to_f64())
+            let (f, s) = special.stirling_slopes(r + y)
+            slope.push(t * (0.5 * y / k + r * r * (fall - f)))
+            bend.push(t * (r * r * r * (r * slowing - 2.0 * fall - (r * s - 2.0 * f)) - 0.5 * (y / k) * (y / k)))
+        }
+        for i in 0..logs.len() {
+            let (y, o) = (c.rows.ys[i].events, c.off(i, logs[i]))
+            let v = a * o.off
+            // (v - ln(1 + v)) / v², which is a half where v is 0.
+            let part = if v.abs() < 1.0e-8 { 0.5 - v / 3.0 } else { gap_of(1.0, 1.0 + v, -v, o.ratio) / v / v }
+            slope.push(-o.off * o.off * part)
+            bend.push(r * o.off * o.off * (2.0 * part - 1.0 / (1.0 + a * y)))
+            pulls.push(-o.off * o.share)
+        }
+        Drift { slope: slope.total(), bend: bend.total(), pulls }
+    }
+}
+
+/// `columns`, `counts` and `exposure` are as in [[PoissonRegression.fit]], and it fails for the same reasons. Counts that vary no more
+/// than independent events do give a `clumping` of 0.
+pub fn NegativeBinomialRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f64> = []) -> NegativeBinomialRegression fails { Error } {
+    let c = counted(counts, exposure)?
+    let n = counts.len()
+    let outcomes = Clumped.of(c.ys.clone())
+    // With one predictor at least, so that what is wrong with those comes first.
+    let model = Likelihood.fit(columns, outcomes.clone(), c.level, 0.0)?
+    model.alone = least_alone(outcomes, c.level)?
+    let a = model.best.extra
+    let df = (n - columns.len() - 1).to_f64()
+    let known = outcomes.knowing(a) ?? outcomes
+    let off = sum([{ let o = known.off(i, model.best.logs[i]); if o.mean > 0.0 { o.off / o.mean * (c.ys[i].events - o.mean) } else { 0.0 } } for i in 0..n])
+    NegativeBinomialRegression {
+        coefficients: model.coefficients.clone(), intercept: model.intercept, clumping: a, r_squared: model.eased(), dispersion: off / df, n, events: c.events.to_u64(), df, level: c.level
+        log_likelihood: most_log(c.ys) - model.best.surprise(), model
+    }
+}
+
+/// How many times higher the rate is for 1 more of the predictor at this position, when the others stay equal. The
+/// statistic is the signed root of the likelihood ratio.
+pub fn NegativeBinomialRegression.rate_ratio_test(r: NegativeBinomialRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once, as in [[PoissonRegression.weighted_test]].
+pub fn NegativeBinomialRegression.weighted_test(r: NegativeBinomialRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .NegativeBinomial, .RateRatio, o)? }
+
+/// Whether the rate depends on any of the predictors at all.
+pub fn NegativeBinomialRegression.overall_test(r: NegativeBinomialRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .NegativeBinomial) { x, _ => Effect.DevianceRSquared(x) } }
+
+/// Whether the rate depends on any of the predictors at these positions, when the others stay equal. This is how to
+/// test a category with several groups as a whole.
+pub fn NegativeBinomialRegression.together_test(r: NegativeBinomialRegression, at: [u64]) -> Overall fails { Error } {
+    let (surprise, df) = r.model.without(at, r.level)?
+    r.model.compared(surprise, df, .NegativeBinomial) { x, _ => Effect.DevianceRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
+/// [[Regression.widening]].
+pub fn NegativeBinomialRegression.widening(r: NegativeBinomialRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The average that the model gives for the count of each row, to see which ones are far from it.
+pub fn NegativeBinomialRegression.expected(r: NegativeBinomialRegression) -> Vec<f64> { [(r.model.best.logs[i] + r.model.outcomes.rows.ys[i].log_exposure).exp() for i in 0..r.n] }
+
+/// The average count for an exposure of 1 where the predictors have these values, with its interval.
+pub fn NegativeBinomialRegression.rate_at(r: NegativeBinomialRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } { rate_of(r.model.log_at(xs, level)?)? }

@@ -15,9 +15,9 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
-from likelihood import logistic, poisson
+from likelihood import clumped, logistic, poisson
 import bayes, survival
-from statsmodels.api import GLM, OLS, Logit, add_constant, families
+from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
@@ -562,6 +562,28 @@ data["counted"] = [
 ]
 
 
+def in_clumps(name, columns, effects, rate, clumping, exposure=None, tail="two_sided", level=0.95, events=None):
+    """As `counted`, for rates that differ between rows that are alike."""
+    middle, times = [sum(c) / len(c) for c in columns], exposure or [1.0] * len(columns[0])
+    rand = np.random.default_rng(len(name))
+    means = [rate * t * math.exp(sum(e * (v - m) for e, v, m in zip(effects, row, middle))) for t, row in zip(times, zip(*columns))]
+    events = events or [int(rand.poisson(m * (rand.gamma(1 / clumping, clumping) if clumping else 1))) for m in means]
+    k, q = len(columns), [m + 0.5 for m in middle]
+    weights = [1.0] + [-0.5] * (k - 1)
+    some = [k - 2, k - 1] if k > 1 else [0]
+    w = clumped(columns, events, times, level, tail, q, some, weights)
+    if w["clumping"]:
+        # At a top the slopes are 0. Its own search can run away from there.
+        model = NegativeBinomial(events, add_constant(np.array(columns).T - middle), exposure=times)
+        top = np.array([w["intercept"] + sum(w[f"x{j}.log"] * m for j, m in enumerate(middle)), *[w[f"x{j}.log"] for j in range(k)], w["clumping"]])
+        model._transparams = False  # The clumping as it is, and not its log.
+        assert abs(model.loglike(top) - w["log"]) < 1e-7 * max(1, abs(w["log"])), name
+        assert all(abs(model.score(top)) < 1e-5 * np.sqrt(np.diag(-model.hessian(top)))), name
+    return {"name": name, "columns": columns, "counts": events, "exposure": exposure or [], "tail": tail, "level": level, "q": q, "weights": weights, "together": some,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"),
+            "whole": [w["intercept"], w["r2"], w["dispersion"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"], w["clumping"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+
+
 def summed(name, kind, a, b, others, ys, weights, level=0.95, tail="two_sided"):
     """A weighted sum of the coefficients of a, b, their products and any others: the change with `a` at some value of `b`."""
     columns = [*a, *b, *[[u * v for u, v in zip(x, z)] for x in a for z in b], *others]
@@ -734,6 +756,20 @@ known = [
     ("rates", {"events": [12], "exposure": [340.0], "prior": [2.0, 100.0], "against": 0.05}), ("rates", {"events": [0], "exposure": [8.5], "against": 0.1, "level": 0.9}),
     ("rates", {"events": [12, 25], "exposure": [340.0, 310.0], "prior": [2.0, 100.0]}), ("rates", {"events": [0, 3], "exposure": [10.0, 30.0], "prior": [0.5, 0.0]}),
     ("rates", {"events": [4100, 3900], "exposure": [1.5, 1.6], "prior": [1.0, 0.001], "level": 0.99}),
+]
+data["clumps"] = [
+    in_clumps("events in some time", [draw(40, 60, 8), draw(40, 0, 1)], [0.05, 0.3], 0.4, 0.8, draw(40, 12, 2, 1)),
+    in_clumps("a category and a number", [draw(70, 20, 4), *three_groups(70)], [0.1, 0.5, -0.7], 8, 0.3, tail="greater", level=0.9),
+    in_clumps("no clumps", [draw(30, 5, 2, 0)], [0.1], 4, 0, events=[4, 3, 5, 4, 4, 5, 3, 4, 6, 4] * 3, tail="less"),
+    in_clumps("large counts", [draw(30, 0, 1), draw(30, 1e5, 10)], [0.2, 0.01], 3e4, 0.02, level=0.99),
+    in_clumps("mostly none", [draw(60, 0, 1), draw(60, 0, 1)], [0.8, 0.2], 0.5, 3),
+    # One row far out makes two sizes of clumps better than those around them.
+    in_clumps("two tops", [[-0.32, -1.9, 0.96, -0.36, -0.85]], [], 1, 1, events=[6, 3, 150, 20, 5]),
+    in_clumps("two tops and the other wins", [[2.0, -0.5, 0.4, 1.2, -0.7]], [], 1, 1, events=[45, 4, 0, 11, 0]),
+    # The best one changes on the way to an end of the interval.
+    in_clumps("tops that trade places", [[0.0, 1.0, 0.0, 1.0]], [], 1, 1, events=[1, 11, 0, 1]),
+    in_clumps("tops that trade places again", [[0.0, 1.0] * 4], [], 1, 1, events=[0, 0, 5, 1, 3, 0, 0, 0]),
+    in_clumps("clumps only at the ends", [[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]], [], 1, 1, events=[2, 0, 1, 0, 0, 2, 1, 0]),
 ]
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:

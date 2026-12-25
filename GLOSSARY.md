@@ -239,6 +239,14 @@ _Avoid_: Proportional hazards
 How many times as much counts vary around what a model gives as independent events would. 1 is as much. More means that events come in clumps, or that a predictor is missing.
 _Avoid_: Overdispersion, which is only when it is above 1
 
+**Clump**:
+Events that come together, because one brings on the next or because some rows have a higher rate than others that look the same. Counts then vary more than those of independent events.
+_Avoid_: Cluster, which is a group of rows
+
+**Clumping**:
+How much rates differ between rows that are alike in every predictor: their variance, with the square of their average as the unit. 0 is no clumps, and at 1 their standard deviation is as large as their average. The variance of a count is its average plus clumping times the square of that average.
+_Avoid_: Alpha, theta or size, which are 1 / clumping, dispersion, which is about counts and not rates
+
 ## Beliefs
 
 **Prior**:

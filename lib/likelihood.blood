@@ -20,7 +20,18 @@ priv trait Outcomes {
     /// For each row whether a higher log makes its outcome less surprising, above 0, or a lower one does, so that every
     /// comparison that the outcomes make has a part in it. 0 when it is best where it is.
     fn wishes(ys: Self) -> Vec<f64>;
+    /// Values from 0 up for one more number that is unknown besides the coefficients, such as how much events come in clumps. The most likely
+    /// one is looked for between each two of them. Empty when there is no such number.
+    fn extras(ys: Self) -> Vec<f64> { [] }
+    /// The same outcomes when that number is known, if there is one.
+    fn knowing(ys: Self, extra: f64) -> Option<Self> { .None }
+    /// What a little more of that number does.
+    fn drift(ys: Self, logs: [f64]) -> Drift { Drift { slope: 0.0, bend: 0.0, pulls: [] } }
 }
+
+/// How the surprise changes with the extra number: its slope, how fast that changes, and how fast the pull of each row does.
+@derive(Eq, Show)
+priv struct Drift { slope: f64, bend: f64, pulls: Vec<f64> }
 
 /// How much less surprising outcomes keep getting in some direction: the one that gains most, and the one that loses most, below 0.
 /// That one wants the log of row `up` to be higher, or that of `down` to be lower, or both compared with each other.
@@ -134,7 +145,7 @@ fn Likelihood.fit<O: Outcomes>(columns: [Vec<f64>], move outcomes: O, level: f64
     }
     let (centered, means, noise) = around_means(columns)?
     let shape = shape_of(centered, lead, n, noise)?
-    let best = likeliest(shape.across, outcomes, start_at(level, many + lead, n), .None, 1.0e-26) catch {
+    let best = most_likely(shape.across, outcomes, start_at(level, many + lead, n), .None, 1.0e-26) catch {
         NoHighest.Endless { toward } => fail .Separated { at: mover(shape, toward, lead) }
         NoHighest.Lost { toward } => fail .TooFlat { at: mover(shape, toward, lead) }
     }
@@ -176,7 +187,7 @@ fn Likelihood.ratio_test<O: Outcomes>(r: Likelihood<O>, weights: [f64], method: 
     check_to_square(weights, 1)?
     if !(r.dispersion > 0.0) || weights.all({ w => w == 0.0 }) { fail .NoSpread }
     let place = r.place_of(0.0, weights)
-    let z = r.away(place, 0.0, r.best)?.0 / r.dispersion.sqrt()
+    let z = r.away(place, 0.0, r.best, true)?.0 / r.dispersion.sqrt()
     let i = r.interval(place, o)?
     let value = Sum.new()
     for j in 0..weights.len() { value.push_product(weights[j], r.coefficients[j]) }
@@ -207,7 +218,7 @@ fn Likelihood.without<O: Outcomes>(r: Likelihood<O>, at: [u64], level: f64) -> (
     if rest.len() == 0 { return (r.alone, many) }
     let (n, lead) = (r.outcomes.count(), r.outcomes.lead())
     let shape = shape_of(rest, lead, n, 0.0)?
-    let left = likeliest(shape.across, r.outcomes, start_at(level, rest.len() + lead, n), .None, 1.0e-26) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: at[0] } }
+    let left = most_likely(shape.across, r.outcomes, start_at(level, rest.len() + lead, n), .None, 1.0e-26) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: at[0] } }
     (left.surprise(), many - rest.len())
 }
 
@@ -251,6 +262,14 @@ priv fn Likelihood.edge<O: Outcomes>(r: Likelihood<O>, out: f64) -> f64 {
 /// nearly a straight line, so Newton's method takes few steps. An end so far out that its `exp` is 0 or too large for
 /// a number is infinite here. Fails when the way there is lost in rounding, since the end is not known to be open then.
 priv fn Likelihood.end<O: Outcomes>(r: Likelihood<O>, place: [f64], z: f64) -> f64 fails { Error } {
+    let at = r.end_by(place, z, false)?
+    if r.outcomes.extras().len() == 0 || !at.is_finite() { return at }
+    // The way there followed one top. Another one can be higher by now, and then the end is further away.
+    if (r.away(place, at, r.best, true)?.0 + z).abs() <= 1.0e-9 * z.abs() { at } else { r.end_by(place, z, true)? }
+}
+
+/// With `thorough`, every step looks for all tops.
+priv fn Likelihood.end_by<O: Outcomes>(r: Likelihood<O>, place: [f64], z: f64, thorough: bool) -> f64 fails { Error } {
     let middle = dot(place, r.best.along)
     let error = squares(r.best.bends.solve_down(place)).sqrt()
     let (open, furthest) = if z < 0.0 { (std.f64.NEG_INFINITY, middle.min(0.0) - FURTHEST) } else { (std.f64.INFINITY, middle.max(0.0) + FURTHEST) }
@@ -262,7 +281,7 @@ priv fn Likelihood.end<O: Outcomes>(r: Likelihood<O>, place: [f64], z: f64) -> f
     for _ in 0..200 {
         if (at - furthest) * z > 0.0 { at = furthest }
         // Too far for one step says nothing about the end, so it takes a shorter one.
-        let (root, slope, there) = (try r.away(place, at, from)).ok() ?? { at = 0.5 * (inside + at); if (at - inside).abs() <= 1.0e-12 * error { break }; continue }
+        let (root, slope, there) = (try r.away(place, at, from, thorough)).ok() ?? { at = 0.5 * (inside + at); if (at - inside).abs() <= 1.0e-12 * error { break }; continue }
         let off = -root - z
         if off.abs() <= 1.0e-14 * z.abs() { return at }
         if off * z < 0.0 {
@@ -301,8 +320,8 @@ fn with_ties(logs: [f64]) -> Vec<f64> {
 priv const CLOSE: f64 = 1.0e-5
 
 /// The signed root of the likelihood ratio when a weighted sum of the parts has to be `value`, how much the negative of
-/// it changes with that value, and the model there. `from` is a model near it, or the best one.
-priv fn Likelihood.away<O: Outcomes>(r: Likelihood<O>, place: [f64], value: f64, from: Likeliest) -> (f64, f64, Likeliest) fails { Error } {
+/// it changes with that value, and the model there. `from` is a model near it, or the best one. Unless it is `thorough`, the extra number stays near that one's.
+priv fn Likelihood.away<O: Outcomes>(r: Likelihood<O>, place: [f64], value: f64, from: Likeliest, thorough: bool) -> (f64, f64, Likeliest) fails { Error } {
     let far = value - dot(place, r.best.along)
     let error = squares(r.best.bends.solve_down(place))
     // This close the surprise only changes in its last digits, and the root of that is mostly rounding. The bend at the top gives it better.
@@ -324,8 +343,8 @@ priv fn Likelihood.away<O: Outcomes>(r: Likelihood<O>, place: [f64], value: f64,
     // What is missing from the top only counts by its square, so this keeps 15 digits.
     let enough = 1.0e-16 * (far * far / error).min(1.0)
     // Where the first search gets lost, one that starts with only the held sum can still get there.
-    let held = (try likeliest(r.shape.across, r.outcomes, start, .Some(place.to_vec()), enough)).ok()
-        ?? (likeliest(r.shape.across, r.outcomes, plain, .Some(place.to_vec()), enough) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: mover(r.shape, toward, r.outcomes.lead()) } })
+    let held = (if thorough { try most_likely(r.shape.across, r.outcomes, start, .Some(place.to_vec()), enough) } else { try likely_near(r.shape.across, r.outcomes, from.extra, start, .Some(place.to_vec()), enough) }).ok()
+        ?? (most_likely(r.shape.across, r.outcomes, plain, .Some(place.to_vec()), enough) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: mover(r.shape, toward, r.outcomes.lead()) } })
     // Row by row, so that the difference keeps its digits.
     let gone = Sum.new()
     for i in 0..r.outcomes.count() { gone.push(held.each[i]); gone.push(-r.best.each[i]) }
@@ -346,12 +365,95 @@ struct Likeliest {
     bends: Bends
     /// How strongly the data pull on a sum that is held.
     pull: f64
+    /// The most likely value of what else is unknown. See `Outcomes.extras`.
+    extra: f64 = 0.0
 }
 
 fn Likeliest.surprise(l: Likeliest) -> f64 { sum(l.each) }
 
 /// The likelihood keeps rising in this direction, without a highest point, or it is so flat that rounding hides where that is.
 priv enum NoHighest { Endless { toward: Vec<f64> }, Lost { toward: Vec<f64> } }
+
+/// The surprise that is left when all rows have the same log, for outcomes where that has no formula.
+fn least_alone<O: Outcomes>(outcomes: O, level: f64) -> f64 fails { Error } {
+    let n = outcomes.count()
+    let across: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0 / n.to_f64().sqrt())]
+    let found = most_likely(across, outcomes, start_at(level, 1, n), .None, 1.0e-26) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: 0 } }
+    found.surprise()
+}
+
+/// The most likely coefficients for one value of the extra number, and what a little more of it does when they follow.
+@derive(Eq, Show)
+priv struct Tried { found: Likeliest, slope: f64, bend: f64 }
+
+/// The bends of what it gives are those when the extra number follows the coefficients.
+priv fn tried<O: Outcomes>(across: [Vec<f64>], outcomes: O, extra: f64, move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Tried fails { NoHighest } {
+    let known = outcomes.knowing(extra) ?? { fail .Lost { toward: along } }
+    let found = likeliest(across, known, along, hold, enough)?
+    found.extra = extra
+    let d = known.drift(found.logs)
+    let mixed = [{ let s = Sum.new(); for i in 0..d.pulls.len() { s.push_product(across[j][i], d.pulls[i]) }; s.total() } for j in 0..across.len()]
+    // The coefficients can only follow as far as the held sum lets them.
+    let followed = found.bends.climb(mixed, hold).2
+    if extra > 0.0 && d.bend > 0.0 && squares(found.bends.solve_down(mixed)) < d.bend {
+        found.bends = Bends.from_matrix([[dot(found.bends.down[i][..=j], found.bends.down[j]) - mixed[i] / d.bend * mixed[j] for j in 0..=i] for i in 0..mixed.len()])
+    }
+    Tried { found, slope: d.slope, bend: d.bend - followed }
+}
+
+/// The most likely coefficients, together with the extra number when there is one. For each value of that number there is only one best answer, but
+/// a row that is far from all others can make two values better than those around them. So this goes through all of them, and
+/// looks closer wherever the slope turns.
+priv fn most_likely<O: Outcomes>(across: [Vec<f64>], outcomes: O, move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Likeliest fails { NoHighest } {
+    let values = outcomes.extras()
+    if values.len() == 0 { return likeliest(across, outcomes, along, hold, enough)? }
+    let rough = enough.max(1.0e-6)
+    // From the highest one down, since outcomes that can be anything forgive a start that is far off.
+    let high = tried(across, outcomes, values[values.len() - 1], along, hold, rough)?
+    while high.slope < 0.0 && high.found.extra < 1.0e100 { high = tried(across, outcomes, 3.0 * high.found.extra, high.found.along.clone(), hold, rough)? }
+    let best: Option<Likeliest> = .None
+    for back in 0..values.len() {
+        let extra = values[values.len() - 1 - back]
+        if extra >= high.found.extra { continue }
+        let low = tried(across, outcomes, extra, high.found.along.clone(), hold, if extra == 0.0 { enough } else { rough })?
+        if low.slope < 0.0 && high.slope >= 0.0 {
+            // The slopes are rough, so it can also be just outside.
+            let found = between(across, outcomes, low, 0.9 * extra, 1.1 * high.found.extra, hold, enough)?
+            if found is .Some(f) && !(best is .Some(b) && b.surprise() <= f.surprise()) { best = found }
+        }
+        high = low
+    }
+    if best is .Some(b) && (high.slope < 0.0 || b.surprise() <= high.found.surprise()) { return b.clone() }
+    // More would be better than none, but where the best one is got lost.
+    if high.slope < 0.0 { fail .Lost { toward: high.found.along.clone() } }
+    high.found
+}
+
+/// Where the slope passes 0 between these two values, by Newton's method, or by halving where that leads away. Nothing when it doesn't.
+priv fn between<O: Outcomes>(across: [Vec<f64>], outcomes: O, start: Tried, low: f64, high: f64, hold: Option<Vec<f64>>, enough: f64) -> Option<Likeliest> fails { NoHighest } {
+    let (below, above, now, last) = (low, high, start.clone(), std.f64.INFINITY)
+    for _ in 0..100 {
+        if now.slope < 0.0 { below = now.found.extra } else { above = now.found.extra }
+        let (from, step) = (now.found.extra, -now.slope / now.bend)
+        // Steps that are only rounding don't get shorter.
+        if now.bend > 0.0 && (step.abs() <= 1.0e-13 * from || (last <= 1.0e-8 * from && step.abs() >= 0.5 * last)) { break }
+        let at = from + step
+        if !(now.bend > 0.0 && at > below && at < above && step.abs() < 0.5 * last) { at = 0.5 * (below + above) }
+        last = (at - from).abs()
+        now = tried(across, outcomes, at, now.found.along.clone(), hold, enough)?
+        if now.slope == 0.0 || at <= below || at >= above { break }
+    }
+    let at = now.found.extra
+    if at - low < 1.0e-9 * at || high - at < 1.0e-9 * at || now.bend <= 0.0 { .None } else { .Some(now.found) }
+}
+
+/// The same as `most_likely`, when the extra number is about `near`, and only the top around there matters.
+priv fn likely_near<O: Outcomes>(across: [Vec<f64>], outcomes: O, near: f64, move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Likeliest fails { NoHighest } {
+    if outcomes.extras().len() == 0 { return likeliest(across, outcomes, along, hold, enough)? }
+    let start = tried(across, outcomes, near, along.clone(), hold, enough)?
+    if near == 0.0 { if start.slope >= 0.0 { return start.found } } else if between(across, outcomes, start, 0.3 * near, 3.0 * near, hold, enough)? is .Some(found) { return found.clone() }
+    most_likely(across, outcomes, along, hold, enough)?
+}
 
 /// Newton's method, with shorter steps where a whole one would be worse, and safe steps where even those don't
 /// help. With `hold`, that weighted sum of the parts keeps the value it has at the start. It stops when another
@@ -374,7 +476,7 @@ priv fn likeliest<O: Outcomes>(across: [Vec<f64>], outcomes: O, move along: Vec<
         let noise = (1.0e-15 * now).max(1.0e-12)
         let stuck = gain <= enough || (gain < noise && gain >= last)
         // Where nothing bends, rounding can hide what Newton's step would gain, but not what the safe one would.
-        let lost = !gain.is_finite() || (stuck && safe_step(across, outcomes, logs, rows, up, hold).1 > noise)
+        let lost = !gain.is_finite() || (stuck && safe_step(across, outcomes, logs, rows, up, hold).1 > noise.max(enough))
         if stuck && !lost {
             // So flat along some direction that it may go on for ever.
             if hold is .None && !ends && bends.too_flat() { if way_out(across, outcomes) is .Some(toward) { fail .Endless { toward } } }

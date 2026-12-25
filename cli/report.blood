@@ -188,6 +188,10 @@ struct LineModel { slope: f64, intercept: f64, residual_sd: f64, r_squared: f64,
 @derive(std.Json)
 pub struct PoissonModel { events: u64, n: u64, @std.Json(omit_empty) per: str, intercept: f64, r_squared: f64, dispersion: f64, df: f64 }
 
+/// The same when events come in clumps. The variance of a count is its average + `clumping` * average².
+@derive(std.Json)
+pub struct NegativeBinomialModel { events: u64, n: u64, @std.Json(omit_empty) per: str, intercept: f64, r_squared: f64, clumping: f64, dispersion: f64, df: f64 }
+
 /// How well several predictors together say who has an event first.
 @derive(Copy, std.Json)
 pub struct CoxModel { events: u64, n: u64, r_squared: f64, concordance: f64 }
@@ -271,6 +275,7 @@ pub struct Report {
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
+    @std.Json(omit_empty) negative_binomial: Option<NegativeBinomialModel> = .None
     @std.Json(omit_empty) cox: Option<CoxModel> = .None
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>

@@ -60,6 +60,22 @@ pub fn ln_minus_digamma(x: f64) -> f64 requires x > 0.0 {
     steps + 0.5 / at + s * (1.0 / 12.0 - s * (1.0 / 120.0 - s * (1.0 / 252.0 - s * (1.0 / 240.0 - s * (1.0 / 132.0 - s * 691.0 / 32760.0)))))
 }
 
+/// How fast [[stirling_error]] falls at x, and how fast that slows down, for x > 0. About `1 / (12 x²)` and `1 / (6 x³)`.
+fn stirling_slopes(x: f64) -> (f64, f64) {
+    let (at, fall, slowing): (f64, f64, f64) = (x, 0.0, 0.0)
+    while at < 16.0 {
+        // 1 / at - 1 / (at + 1)
+        let apart = 1.0 / (at * (at + 1.0))
+        fall += deviance_by(1.0, 1.0 + 1.0 / at, -1.0 / at) - 0.5 * apart
+        slowing += 0.5 * apart * apart
+        at += 1.0
+    }
+    let s = 1.0 / (at * at)
+    fall += s * (1.0 / 12.0 - s * (1.0 / 120.0 - s * (1.0 / 252.0 - s * (1.0 / 240.0 - s * (1.0 / 132.0 - s * 691.0 / 32760.0)))))
+    slowing += s / at * (1.0 / 6.0 - s * (1.0 / 30.0 - s * (1.0 / 42.0 - s * (1.0 / 30.0 - s * (5.0 / 66.0 - s * 691.0 / 2730.0)))))
+    (fall, slowing)
+}
+
 /// The log of `a / (a + b)`, also when that is almost 1.
 priv fn ln_share(a: f64, b: f64) -> f64 { if a > b { -std.f64.log1p(b / a) } else { (a / (a + b)).ln() } }
 
@@ -79,7 +95,7 @@ pub fn ln_choose(n: u64, k: u64) -> f64 requires k <= n {
 fn deviance(x: f64, m: f64) -> f64 { deviance_by(x, m, x - m) }
 
 /// The same when `off`, which is `x - m`, is known better than x and m are.
-priv fn deviance_by(x: f64, m: f64, off: f64) -> f64 {
+fn deviance_by(x: f64, m: f64, off: f64) -> f64 {
     if off.abs() < 0.1 * (x + m) {
         let v = off / (x + m)
         let s = off * v

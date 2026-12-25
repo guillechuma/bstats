@@ -150,6 +150,28 @@ test "regression of counts" {
     }
 }
 
+test "regression of counts in clumps" {
+    verify.property(seed: 37, trials: 900) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let most = [2u64, 9, 1000000, 3000000000000000][t.pick(4)]
+        let counts = [t.uint_span(0, most) for _ in 0..n]
+        let hours = if t.bool() { numbers(mut t, n) } else { [] }
+        t.show("columns", columns)
+        t.show("counts", counts)
+        t.show("hours", hours)
+        t.show("options", o)
+        let r = (try bstats.NegativeBinomialRegression.fit(columns, counts, hours)).ok() ?? return true
+        let (at, weights) = (numbers(mut t, columns.len()), numbers(mut t, columns.len()))
+        t.show("at", at)
+        t.show("weights", weights)
+        // Independent events are one of the sizes of clumps, so they can't be more likely.
+        let plain = match (try bstats.PoissonRegression.fit(columns, counts, hours, .Poisson)) { .Ok(p) => p.log_likelihood, .Err(_) => std.f64.NEG_INFINITY }
+        r.clumping >= 0.0 && r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.dispersion >= 0.0 && r.log_likelihood >= plain - 1.0e-9 * plain.abs().max(1.0) && overall(.Ok(r.overall_test())) && overall(try r.together_test([0]))
+            && agreeing(try r.rate_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o)) && match (try r.rate_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0, .Err(_) => true }
+    }
+}
+
 test "waits" {
     verify.property(seed: 24, trials: 3000) { mut t =>
         let o = options(mut t)

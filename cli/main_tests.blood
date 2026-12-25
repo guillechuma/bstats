@@ -583,6 +583,25 @@ test "fit compares how often something happens" {
         // Counts that vary far more than independent events.
         let wild = bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--spread", "poisson", "--x", "age"])?.1
         assert wild.contains("more_spread") && wild.contains(r#""method":"poisson""#) && !bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--x", "age"])?.1.contains("more_spread")
+        // The same when they come in clumps, which are there or not.
+        let (fine, clumps) = bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--spread", "negative-binomial", "--x", "age", "--at", "age=70"])?
+        assert fine == 0 && clumps.contains(r#""method":"negative_binomial","measure":"rate_ratio""#) && clumps.contains(r#""negative_binomial":{"events":"#) && clumps.contains(r#""clumping":"#) && clumps.contains("The rates of rows that are alike in these columns have a standard deviation of ") && !clumps.contains("no_clumps") && !clumps.contains(r#""poisson":"#)
+        assert bstats_with(["fit", "f.csv", "--y", "falls", "--counts", "--spread", "negative-binomial", "--x", "home"])?.1.contains("no_clumps")
+        let (under, one): (str, str) = ("n,x\n", "n,g\n")
+        for i in 0..40u64 { under.push("${4 + i % 2},$i\n"); one.push("${if i == 7 { 1000000 } else { i % 4 }},${if i % 2 == 0 { "a" } else { "b" }}\n") }
+        std.sys.Fs.write("u.csv", std.bytes.of_str(under))?
+        assert bstats_with(["fit", "u.csv", "--y", "n", "--counts", "--spread", "negative-binomial", "--x", "x"])?.1.contains("so there are no clumps, and these intervals are too wide")
+        std.sys.Fs.write("w.csv", std.bytes.of_str(one))?
+        assert bstats_with(["fit", "w.csv", "--y", "n", "--counts", "--spread", "negative-binomial", "--x", "g"])?.1.contains("row 8 alone has more than half of everything that was counted: `n` is 1000000 there")
+        // The interval of such data ends where numbers end.
+        let far = "n,g\n5000,a\n0,b\n1,b\n"
+        for _ in 0..30u64 { far.push("0,a\n") }
+        std.sys.Fs.write("z.csv", std.bytes.of_str(far))?
+        let (lost, reason) = bstats_with(["fit", "z.csv", "--y", "n", "--counts", "--spread", "negative-binomial", "--x", "g"])?
+        assert lost == 0 || reason.contains("so wide a range of rate ratios for `g` that the interval can't be worked out")
+        assert bstats_with(["fit", "f.csv", "--y", "falls", "--x", "home", "--spread", "negative-binomial"])?.1.contains("add --counts")
+        std.sys.Fs.write("s.csv", std.bytes.of_str("n,x\n1,1\n30,2\n0,3\n4,4\n90,5\n2,6\n8,7\n"))?
+        assert bstats_with(["fit", "s.csv", "--y", "n", "--counts", "--spread", "negative-binomial", "--x", "x"])?.1.contains("and the size of the clumps. In simulations with 12 rows")
         assert bstats_with(["fit", "f.csv", "--y", "falls", "--x", "age"])?.1.contains("maybe_counts") && !bstats_with(["fit", "f.csv", "--y", "half", "--x", "age"])?.1.contains("maybe_counts")
         std.sys.Fs.write("t.csv", std.bytes.of_str("n,x\n2,0.001\n9,0.002\n30,0.003\n200,0.004\n800,0.005\n"))?
         let (far, why) = bstats_with(["fit", "t.csv", "--y", "n", "--counts", "--x", "x"])?
@@ -920,7 +939,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 41
+        assert ran == 42
     }
 }
 

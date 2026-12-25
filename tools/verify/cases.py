@@ -69,6 +69,7 @@ for i in range(140):
     y=[poisson(rate*(per[j] if per else 1)*(q.gammavariate(1/clumps,clumps) if clumps else 1)*math.exp(max(-4,min(4,sum((v-u)*(-1)**m*.4 for m,(v,u) in enumerate(zip(row,mid))))))) for j,row in enumerate(zip(*X))]
     if any(len(set(x))<2 for x in X) or not sum(y): continue
     add(f"rand counts {i} {sh}","counts",name="poisson" if i%3==0 else "measured",groups=X,counts=[y],a=per,b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
+    if i%2: add(f"rand clumped counts {i} {sh}","counts",name="clumped",groups=X,counts=[y],a=per if i%4==1 else [],b=[1.0]+[1.5-j for j in range(1,k)],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
 q=random.Random(84+SEED)
 for i in range(60):

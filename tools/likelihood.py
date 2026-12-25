@@ -1,4 +1,4 @@
-"""Logistic and Poisson regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
+"""Logistic, Poisson and negative binomial regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
 end of an interval as one system of equations (Venzon and Moolgavkar). Used by update_test_answers.py and verify."""
 import math
 import numpy as np
@@ -40,7 +40,132 @@ def parts(X, y, beta):
     return -np.logaddexp(L(0), -s).sum(), X.T @ (np.where(y > 0, 1 / (1 + np.exp(t)), -p)), (X * (p / (1 + np.exp(t)))[:, None]).T @ X
 
 
+class Clumps(Counts):
+    """Counts with a variance of mean + clumping * mean², where the clumping is the most likely one for every model. The rising factorials are plain
+    sums over the events, so there is no gamma function. Goes through many clumpings, since there can be more than one top. The search has 15 digits,
+    and its last steps, for all unknowns at once, have 18."""
+    def __init__(self, events, exposure, digits=L):
+        super().__init__(events, exposure, False)
+        self.events, self.logs, self.usual, self.digits = self.events.astype(digits), self.logs.astype(digits), self.usual.astype(digits), digits
+        self.kinds, self.times = np.unique(self.events, return_counts=True)
+        self.risen, self.below = (None, None), np.arange(int(self.kinds[-1]), dtype=digits)
+        self.tries = [0.0, *np.exp(np.linspace(math.log(0.02 / float(self.kinds[-1])), math.log(300), 30))]
+        if digits is L: self.quick = Clumps(events, exposure, float)
+
+    def rising(self, a):
+        """The log of (1 + a) (1 + 2 a) .. up to each count, all together, with its slope and bend in a."""
+        if self.risen[0] != a:
+            at = [0, *self.kinds.astype(int)]
+            each = [np.log1p(a * self.below), self.below / (1 + a * self.below), -(self.below / (1 + a * self.below)) ** 2]
+            # Sums of parts, because one that takes every term in turn loses digits.
+            self.risen = a, [(np.cumsum([v[i:j].sum() for i, j in zip(at, at[1:])]) * self.times).sum() for v in each]
+        return self.risen[1]
+
+    def whole(self, X, beta, a, start):
+        """The log of the likelihood, its slopes and minus its bends, with the clumping as the last unknown."""
+        t, y = X @ beta + start + self.logs, self.events
+        with np.errstate(over="ignore", invalid="ignore"):
+            m = np.exp(t)
+            c, up, v = 1 + a * m, self.rising(a), a * m
+            # ln(1 + v) / a and what it does with a, by series where v is small.
+            plain = [np.log1p(v) / a, (m / c - np.log1p(v) / a) / a, (2 * np.log1p(v) / a - 2 * m / c - a * (m / c) ** 2) / a**2] if a else [m, m, m]
+            if a * m.min() < 0.01:
+                one = self.digits(1)
+                for i, f in enumerate((lambda j: one / (j + 1), lambda j: -one * (j + 1) / (j + 2), lambda j: one * (j + 1) * (j + 2) / (j + 3))):
+                    plain[i] = np.where(v < 0.01, sum((-v) ** j * f(j) for j in range(10)) * m ** (i + 1), plain[i])
+            l = up[0] + (y * (t - np.log(c)) - plain[0] - self.usual).sum()
+            slopes = np.append(X.T @ ((y - m) / c), up[1] - (y * m / c + plain[1]).sum())
+            mixed = X.T @ ((y - m) * m / c**2)
+            bends = np.vstack([np.column_stack([(X * (m * (1 + a * y) / c**2)[:, None]).T @ X, mixed]), np.append(mixed, -up[2] - (y * (m / c) ** 2 - plain[2]).sum())])
+        return l, slopes, bends
+
+    def known(self, X, a, start, beta):
+        """The best coefficients for one clumping."""
+        for _ in range(100 if len(beta) else 0):
+            now, up, bends = self.whole(X, beta, a, start)
+            step, part = np.linalg.solve(bends[:-1, :-1], up[:-1]), 1.0
+            gain = up[:-1] @ step
+            while part > 1e-6 and gain > 1e-9 and not self.whole(X, beta + part * step, a, start)[0] >= now: part /= 2
+            beta = beta + part * step
+            if gain < 1e-18: break
+        return beta
+
+    def search(self, X, start, near=None):
+        """With 15 digits. With `near`, only the top around there."""
+        beta = np.linalg.solve(X.T @ X, X.T @ (math.log(self.events.sum() / np.exp(self.logs).sum()) - start)) if X.shape[1] else np.zeros(0)
+        found = []
+        for a in (near * 1.3, near * 0.75) if near else self.tries[::-1]:
+            beta = self.known(X, a, start, beta)
+            found.append((a, beta, *self.whole(X, beta, a, start)[:2]))
+        found.reverse()
+        if near and not found[0][3][-1] > 0 >= found[1][3][-1]: return self.search(X, start)
+        out = [(l, b, a) for a, b, l, up in found[:1] if up[-1] <= 0]
+        for (a, _, _, up), (c, b, _, down) in zip(found, found[1:]):
+            if not up[-1] > 0 >= down[-1]: continue
+            low, high, at = a, c, (a + c) / 2
+            for _ in range(60):
+                b = self.known(X, at, start, b)
+                l, up, bends = self.whole(X, b, at, start)
+                if up[-1] > 0: low = at
+                else: high = at
+                bend = bends[-1, -1] - (bends[-1, :-1] @ np.linalg.solve(bends[:-1, :-1], bends[:-1, -1]) if len(b) else 0)
+                to = at + up[-1] / bend if bend > 0 else low
+                if not low < to < high: to = (low + high) / 2
+                if abs(to - at) < 1e-9 * at: break
+                at = to
+            out.append((l, b, at))
+        return max(out, key=lambda v: v[0])
+
+    def best(self, X, start=0):
+        """Coefficients, the log of the likelihood and the clumping. `start` is added to the log of every rate."""
+        start = np.zeros(len(X), L) + start
+        _, b, a = self.quick.search(X.astype(float), start.astype(float))
+        b, a, on = b.astype(L), L(a), len(b) + (a > 0)
+        for _ in range(4):
+            _, up, bends = self.whole(X, b, a, start)
+            step = solve(bends[:on, :on], up[:on]) if on else []
+            b, a = b + step[:len(b)], a + (step[-1] if a > 0 else 0)
+        return b, self.whole(X, b, a, start)[0], a
+
+    def climb(self, X): return self.best(X)[:2]
+
+    def end(self, X, beta, best, z):
+        """Where the signed root is z, by the slope of the top along the first coefficient, or by halving."""
+        D, quick, way, goal = X.astype(float), self.quick, float(np.sign(z)), float(best)
+        def off(v, near=None):
+            l, b, a = quick.search(D[:, 1:], v * D[:, 0], near)
+            root = math.sqrt(max(2 * (goal - l), 0))
+            return root - abs(z), abs(quick.whole(D, np.append(v, b), a, 0)[1][0]) / max(root, 1e-9), b, a
+        for near in (True, False):
+            low, far, size, last = float(beta[0]), None, 0.1, None
+            at = low + way * size
+            while far is None:
+                value, slope, b, last = off(at, last if near else None)
+                if value >= 0: far = at
+                else: low, size = at, size * 2; at = float(beta[0]) + way * size
+                if size > 1e4: return way * L("inf")
+            for _ in range(60):
+                to = at - way * value / slope
+                if not min(low, far) < to < max(low, far): to = (low + far) / 2
+                done, at = abs(to - at) < 1e-9 * max(1, abs(at)), to
+                value, slope, b, last = off(at, last if near else None)
+                if value >= 0: far = at
+                else: low = at
+                if done: break
+            # The top that was followed may not be the highest one any more.
+            if not near or abs(off(at)[0]) < 1e-7: break
+        b, a = np.append(at, b).astype(L), L(last)
+        on = len(b) + (a > 0)
+        for _ in range(5):
+            l, up, bends = self.whole(X, b, a, 0)
+            step = solve(np.vstack([up[:on], -bends[1:on, :on]]), np.concatenate([[best - L(z) ** 2 / 2 - l], -up[1:on]]))
+            b, a = b + step[:len(b)], a + (step[-1] if a > 0 else 0)
+        assert max(abs(step)) < 1e-11 * max(1, max(abs(b))), "no end"
+        return b[0]
+
+
 def climb(X, y):
+    if hasattr(y, "climb"): return y.climb(X)
     beta = np.zeros(X.shape[1], L)
     if isinstance(y, Counts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(y.events.sum() / np.exp(y.logs).sum())))
     for _ in range(200):
@@ -80,6 +205,7 @@ def halved_end(X, y, start, best, z):
 
 def end(X, y, beta, best, bends, z):
     """Where the first coefficient is as unlikely as z standard errors, with the others as likely as they can be."""
+    if hasattr(y, "end"): return y.end(X, beta, best, z)
     inverse = solve(bends, np.eye(1, len(beta))[0])
     b = beta + z * inverse / np.sqrt(inverse[0])
     goal = best - L(z) ** 2 / 2
@@ -102,6 +228,10 @@ def poisson(columns, events, exposure, measured, level, tail, q, some, weights=N
     return model(columns, Counts(events, exposure, measured), level, tail, q, some, weights)
 
 
+def clumped(columns, events, exposure, level, tail, q, some, weights=None):
+    return model(columns, Clumps(events, exposure), level, tail, q, some, weights)
+
+
 def model(columns, y, level, tail, q, some, weights):
     X = np.array(columns, L).T
     n, k = X.shape
@@ -120,6 +250,10 @@ def model(columns, y, level, tail, q, some, weights):
         null = (e * (np.log(rate) + y.logs) - rate * np.exp(y.logs) - y.usual).sum()
         mean = np.exp(design @ beta + y.logs)
         out["dispersion"] = ((e - mean) ** 2 / mean).sum() / (n - k - 1)
+        if isinstance(y, Clumps):
+            _, null, _ = y.best(ones)
+            out["clumping"] = y.best(design)[2]
+            out["dispersion"] = ((e - mean) ** 2 / mean / (1 + out["clumping"] * mean)).sum() / (n - k - 1)
         if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
     else:
         yes = int(y.sum())

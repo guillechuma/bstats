@@ -445,6 +445,33 @@ test "regression of counts compares rates, and stops where nothing happens" (see
     assert (try even.rate_ratio_test(0)) is .Err(.NoSpread) && (try even.overall_test()) is .Err(.NoSpread) && PoissonRegression.fit([[1.0, 1.0, 0.0, 0.0]], [4, 4, 2, 2], [], .Poisson)?.rate_ratio_test(0)?.p > 0.1
 }
 
+test "regression of counts in clumps is between a distribution and independent events" {
+    let (x, counts, hours): (Vec<f64>, Vec<u64>, Vec<f64>) = ([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0], [4, 19, 2, 7, 1, 0, 9, 2], [2.0, 3.0, 1.5, 1.0, 2.0, 4.0, 1.0, 2.5])
+    // Without an exposure, two groups are the ratio of their averages.
+    let r = NegativeBinomialRegression.fit([x.clone()], counts)?
+    let f = r.rate_ratio_test(0)?
+    assert close(f.estimate.value, 32.0 / 12.0) && close(r.rate_at([1.0])?.value, 8.0) && r.clumping > 0.1 && f.method is .NegativeBinomial && f.df is .None
+    assert close(f.p, r.overall_test().p) && close(f.p, r.together_test([0])?.p) && close(f.statistic * f.statistic, r.overall_test().statistic)
+    assert close(r.rate_ratio_test(0, level: 1.0 - f.p)?.estimate.interval.low, 1.0) && close(r.rate_ratio_test(0, tail: .Greater)?.p, f.p / 2.0)
+    // Another unit of time changes the rates, and nothing that is compared. Turning the predictor around turns the ratio over.
+    let (h, m) = (NegativeBinomialRegression.fit([x.clone()], counts, hours)?, NegativeBinomialRegression.fit([[-v for v in x]], counts, [60.0 * h for h in hours])?)
+    assert close(h.rate_ratio_test(0)?.p, m.rate_ratio_test(0)?.p) && close(h.clumping, m.clumping) && close(h.rate_ratio_test(0)?.estimate.value * m.rate_ratio_test(0)?.estimate.value, 1.0) && close(h.rate_at([1.0])?.value, 60.0 * m.rate_at([-1.0])?.value)
+    // With the same counts in both groups, it is the distribution fitted to all of them.
+    let same = NegativeBinomialRegression.fit([[1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]], [4, 19, 2, 7, 7, 2, 4, 19])?
+    let d = dist.NegativeBinomial.fit([4, 19, 2, 7, 7, 2, 4, 19])?
+    assert close(same.clumping, 1.0 / d.distribution.successes) && close(same.log_likelihood, d.log_likelihood) && same.rate_ratio_test(0)?.p > 0.999
+    // Counts that vary less than independent events have no clumps, and then nothing differs from those.
+    let (even, plain) = (NegativeBinomialRegression.fit([x.clone()], [6, 5, 7, 6, 3, 2, 3, 3])?, PoissonRegression.fit([x.clone()], [6, 5, 7, 6, 3, 2, 3, 3], [], .Poisson)?)
+    assert even.clumping == 0.0 && close(even.log_likelihood, plain.log_likelihood) && close(even.r_squared, plain.r_squared) && close(even.dispersion, plain.dispersion)
+    let (e, p) = (even.rate_ratio_test(0)?, plain.rate_ratio_test(0)?)
+    assert close(e.p, p.p) && close(e.estimate.value, p.estimate.value)
+    // The interval can need clumps where the best model has none.
+    assert e.estimate.interval.high >= p.estimate.interval.high * 0.999999 && e.estimate.interval.low <= p.estimate.interval.low * 1.000001
+
+    assert (try NegativeBinomialRegression.fit([[1.0, 1.0, 1.0, 0.0, 0.0]], [3, 1, 2, 0, 0])) is .Err(.Separated { at: 0 }) && (try NegativeBinomialRegression.fit([[1.0, 2.0, 3.0]], [0, 0, 0])) is .Err(.NoSpread)
+    assert (try NegativeBinomialRegression.fit([[1.0, 2.0, 3.0, 4.0], [2.0, 4.0, 6.0, 8.0]], [1, 2, 0, 4])) is .Err(.Redundant { at: 1 }) && (try NegativeBinomialRegression.fit([[1.0, 2.0, 3.0, 4.0]], [1, 2, 0, 4], [1.0])) is .Err(.UnequalLengths)
+}
+
 test "products of columns are an interaction" (seed: u64) {
     let rand = std.rand.seeded(seed)
     let groups: Vec<Vec<Vec<f64>>> = [[[3.0 * (i * j).to_f64() + rand.normal() for _ in 0..6u64] for j in 0..3u64] for i in 0..2u64]

@@ -27,6 +27,8 @@ struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: V
 struct LogisticCase { name: str, columns: Vec<Vec<f64>>, ys: Vec<bool>, tail: dist.Tail, level: f64, q: Vec<f64>, each: Vec<Want>, whole: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
 struct CountedCase { name: str, columns: Vec<Vec<f64>>, counts: Vec<u64>, exposure: Vec<f64>, spread: CountSpread, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
+@derive(std.Json)
+struct ClumpsCase { name: str, columns: Vec<Vec<f64>>, counts: Vec<u64>, exposure: Vec<f64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
 /// A weighted sum of the coefficients of `a`, `b`, their products and `others`.
 @derive(std.Json)
 struct SumCase { name: str, kind: str, a: Vec<Vec<f64>>, b: Vec<Vec<f64>>, others: Vec<Vec<f64>>, ys: Vec<f64>, weights: Vec<f64>, tail: dist.Tail, level: f64, want: Want, some: Vec<f64> }
@@ -65,7 +67,7 @@ struct PartsCase { hits: Vec<u64>, prior: Vec<f64>, level: f64, against: Option<
 @derive(std.Json)
 struct KnownCase { kind: str, a: Vec<f64>, b: Vec<f64>, events: Vec<u64>, exposure: Vec<f64>, prior: Vec<f64>, level: f64, against: f64, margin: Option<f64>, factor: Option<f64>, want: Vec<f64> }
 @derive(std.Json)
-struct Answers { known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -258,6 +260,18 @@ test "regressions of counts match a solver with more digits" {
         let (all, some, at) = (r.overall_test()?, r.together_test([k - 2, k - 1])?, r.rate_at(c.q, c.level)?)
         let got = [r.intercept, r.r_squared, r.dispersion, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 5 || i == 7 { " p" } else { "" }}", got[i], if i < 8 { c.whole[i] } else { c.at[i - 8] }) }
+    }
+}
+
+test "regressions of counts in clumps match a solver with more digits" {
+    for c in answers()?.clumps {
+        let r = NegativeBinomialRegression.fit(c.columns, c.counts, c.exposure)?
+        let o = TestOptions { tail: c.tail, level: c.level }
+        for i in 0..c.columns.len() { assert matches("${c.name} predictor $i", r.rate_ratio_test(i, o)?, c.each[i]) }
+        assert matches("${c.name} sum", r.weighted_test(c.weights, o)?, c.sum)
+        let (all, some, at) = (r.overall_test(), r.together_test(c.together)?, r.rate_at(c.q, c.level)?)
+        let got = [r.intercept, r.r_squared, r.dispersion, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, r.clumping, at.value, at.interval.low, at.interval.high]
+        for i in 0..got.len() { assert near("${c.name} number $i${if i == 5 || i == 7 { " p" } else { "" }}", got[i], if i < 9 { c.whole[i] } else { c.at[i - 9] }) }
     }
 }
 

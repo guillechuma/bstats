@@ -19,7 +19,7 @@ Each file uses only those above it.
 1. `error`, `sum`, `special`, `search`: `search` finds where a function passes 0, and the area under one
 2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data. `curve` and `density` use `order`. `blend` has distributions that are made of others
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `relate`: correlations and lines. `posterior`: what is probable after seeing data, from a prior. `means`, `ranked`, `proportions`, `regression`, `likelihood` (the search that `logistic`, `poisson` and `cox` share), `logistic`, `poisson`, `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `power`
+4. `relate`: correlations and lines. `posterior`: what is probable after seeing data, from a prior. `means`, `ranked`, `proportions`, `regression`, `likelihood` (the search that `logistic`, `poisson`, `clumped` and `cox` share), `logistic`, `poisson`, `clumped`, `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `power`
 
 ## Rules
 

@@ -73,6 +73,12 @@ def run(c):
             X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); f=sm.Logit(a,sm.add_constant((X-M)/S)).fit(disp=0,method="newton",tol=1e-14,maxiter=200); p=X.shape[1]; w=f.params[1:]/S
             put("statsmodels",log__log=f.llf,log__r2=f.prsquared,log__all__stat=f.llr,log__all__p=f.llr_pvalue,log__intercept=f.params[0]-(w*M).sum(),log__at__value=f.predict([[1,*((np.array(q)-M)/S)]])[0],**{f"log__x{i}__log":w[i] for i in range(p)})
         go(lg)
+    elif k=="counts" and c["name"]=="clumped" and mine[c["id"]]:
+        def nb():
+            X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); y=np.array(c["counts"][0]); per=np.array(c["a"] or [1.0]*len(y)); D=sm.add_constant((X-M)/S); start=sm.GLM(y,D,family=sm.families.Poisson(),exposure=per).fit().params
+            f=sm.NegativeBinomial(y,D,exposure=per).fit(start_params=[*start,max(mine[c["id"]].get("cnt.clumping",1),1e-3)],method="newton",maxiter=300,disp=0); w=f.params[1:-1]/S
+            if f.mle_retvals["converged"] and f.params[-1]>0: put("statsmodels (search)",cnt__intercept=f.params[0]-(w*M).sum(),cnt__log=f.llf,cnt__clumping=f.params[-1],**{f"cnt__x{i}__log":v for i,v in enumerate(w)})
+        go(nb)
     elif k=="counts" and mine[c["id"]]:
         def gl():
             X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); y=np.array(c["counts"][0]); measured=c["name"]!="poisson"

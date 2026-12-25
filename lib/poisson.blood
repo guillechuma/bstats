@@ -34,7 +34,7 @@ pub struct PoissonRegression {
 }
 
 /// How much counts vary around their averages.
-@derive(Copy, Eq, Show, std.Json, cli.Value)
+@derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
 pub enum CountSpread {
     /// As much as they do in the data (quasi-Poisson). Events mostly come in clumps, and then this keeps its promises.
@@ -65,6 +65,29 @@ impl Outcome for Count {
 /// or one side of a predictor, has no events at all, since a rate ratio of 0 has no interval here.
 /// Fails with `.TooFlat` when rounding hides which coefficients fit best, mostly because of a value extremely far from all others.
 pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f64> = [], spread: CountSpread = .Measured) -> PoissonRegression fails { Error } {
+    let c = counted(counts, exposure)?
+    let (ys, n) = (c.ys.clone(), counts.len())
+    let model = Likelihood.fit(columns, Each { ys: ys.clone() }, c.level, sum([y.row(c.level).surprise for y in ys]))?
+    let df = (n - columns.len() - 1).to_f64()
+    let means = [(model.best.logs[i] + ys[i].log_exposure).exp() for i in 0..n]
+    let off = sum([(ys[i].events - means[i]) / means[i] * (ys[i].events - means[i]) for i in 0..n if means[i] > 0.0])
+    // What is left when the averages are the counts is only rounding.
+    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + c.level.abs()), 2.0) * c.events
+    let dispersion = if off <= least { 0.0 } else { off / df }
+    if spread is .Measured {
+        model.dispersion = dispersion
+        model.df = .Some(df)
+    }
+    PoissonRegression {
+        coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased(), dispersion, n, events: c.events.to_u64(), df, level: c.level, spread
+        log_likelihood: most_log(ys) - model.best.surprise(), model
+    }
+}
+
+/// Counts that have been checked, all of them together, and the log of the rate over all rows.
+priv struct Counted { ys: Vec<Count>, events: f64, level: f64 }
+
+fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
     let n = counts.len()
     if exposure.len() != 0 && exposure.len() != n { fail .UnequalLengths { left: exposure.len(), right: n } }
     if exposure.len() > 0 { check_to_square(exposure, 1)? }
@@ -75,25 +98,12 @@ pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f
     for c in counts { if c > MOST_EVENTS { fail .Extreme { low: 0.0, high: c.to_f64() } } }
     let ys: Vec<Count> = [Count { events: counts[i].to_f64(), log_exposure: if exposure.len() > 0 { exposure[i].ln() } else { 0.0 } } for i in 0..n]
     let events = sum([y.events for y in ys])
-    let whole = if exposure.len() > 0 { sum(exposure) } else { n.to_f64() }
     if !(events > 0.0) { fail .NoSpread }
-    let level = (events / whole).ln()
-    let model = Likelihood.fit(columns, Each { ys: ys.clone() }, level, sum([y.row(level).surprise for y in ys]))?
-    let df = (n - columns.len() - 1).to_f64()
-    let means = [(model.best.logs[i] + ys[i].log_exposure).exp() for i in 0..n]
-    let off = sum([(ys[i].events - means[i]) / means[i] * (ys[i].events - means[i]) for i in 0..n if means[i] > 0.0])
-    // What is left when the averages are the counts is only rounding.
-    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + level.abs()), 2.0) * events
-    let dispersion = if off <= least { 0.0 } else { off / df }
-    if spread is .Measured {
-        model.dispersion = dispersion
-        model.df = .Some(df)
-    }
-    PoissonRegression {
-        coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased(), dispersion, n, events: events.to_u64(), df, level, spread
-        log_likelihood: sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) - model.best.surprise(), model
-    }
+    Counted { ys, events, level: (events / if exposure.len() > 0 { sum(exposure) } else { n.to_f64() }).ln() }
 }
+
+/// The log of the chance of independent events when every average is equal to its count, which is the most it can be.
+fn most_log(ys: [Count]) -> f64 { sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) }
 
 /// Above this, a number can't hold every count.
 const MOST_EVENTS: u64 = 1000000000000000
@@ -131,6 +141,10 @@ pub fn PoissonRegression.expected(r: PoissonRegression) -> Vec<f64> { [(r.model.
 
 /// The average count for an exposure of 1 where the predictors have these values, with its interval.
 pub fn PoissonRegression.rate_at(r: PoissonRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
-    let e = r.model.log_at(xs, level)?
-    Estimate { value: check_exp(e.value)?, error: .None, interval: Interval { low: e.interval.low.exp(), high: e.interval.high.exp(), level } }
+    rate_of(r.model.log_at(xs, level)?)?
+}
+
+/// A rate from the estimate of its log.
+fn rate_of(log: Estimate) -> Estimate fails { Error } {
+    Estimate { value: check_exp(log.value)?, error: .None, interval: Interval { low: log.interval.low.exp(), high: log.interval.high.exp(), level: log.interval.level } }
 }
