@@ -8,6 +8,10 @@ priv fn guesses() -> Vec<Guess> {
     let tested: Vec<str> = ["compare", "paired", "repeated", "mean", "proportion", "relate", "fit", "survival", "power"]
     [
         Guess { flags: ["equivalence", "tost", "bound", "bounds", "sesoi"], commands: ["compare", "paired", "mean"], to: "--margin NUMBER" }
+        Guess { flags: ["bayesian", "posterior", "bf", "bayesfactor"], commands: ["compare", "paired", "mean", "proportion"], to: "--bayes" }
+        Guess { flags: ["rscale", "priors", "priorwidth", "cauchy", "beta"], commands: ["compare", "paired", "mean", "proportion"], to: "--prior, with --bayes" }
+        Guess { flags: ["credible", "hdi"], commands: ["compare", "paired", "mean", "proportion"], to: "--level NUMBER" }
+        Guess { flags: ["rope"], commands: ["compare", "paired", "mean", "proportion"], to: "--margin NUMBER, with --bayes" }
         Guess { flags: ["hr", "ratio", "effect"], commands: ["power"], to: "--hazard-ratio RATIO, with `bstats power survival`" }
         Guess { flags: ["time", "duration", "times", "days"], commands: ["survival"], to: "--wait COLUMN" }
         Guess { flags: ["status", "censor", "censored", "failed"], commands: ["survival", "fit"], to: "--event COLUMN, where 1 means that it happened" }
@@ -33,9 +37,9 @@ priv fn guesses() -> Vec<Guess> {
 }
 
 /// Names of tests and of commands of other programs, and the command here.
-priv const COMMANDS_ELSEWHERE: [(str, str); 13] = [
+priv const COMMANDS_ELSEWHERE: [(str, str); 14] = [
     ("ttest welch anova aov oneway mannwhitney wilcoxon kruskal kruskalwallis groups", "bstats compare"), ("pairedttest signedrank mcnemar", "bstats paired"), ("friedman", "bstats repeated"), ("tost equivalence", "bstats compare with --margin")
-    ("chisq chisquare chisquared chi2 fisher contingency", "bstats crosstab"), ("correlation correlate corr cor pearson spearman", "bstats relate"), ("shapiro normality levene", "bstats check"), ("summary summarize summarise stats head info", "bstats describe")
+    ("bayes bayesian bayesfactor posterior", "bstats compare with --bayes, or `paired`, `mean` and `proportion`"), ("chisq chisquare chisquared chi2 fisher contingency", "bstats crosstab"), ("correlation correlate corr cor pearson spearman", "bstats relate"), ("shapiro normality levene", "bstats check"), ("summary summarize summarise stats head info", "bstats describe")
     ("regression regress lm glm ols linear anc ancova", "bstats fit"), ("logistic logit", "bstats fit with --is"), ("poisson", "bstats fit with --counts"), ("cox coxph", "bstats fit with --event"), ("logrank kaplanmeier km survfit survdiff kmf", "bstats survival")
 ]
 

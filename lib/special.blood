@@ -131,8 +131,14 @@ pub fn poisson_term(x: f64, mean: f64) -> f64 {
 
 /// The logs of those two, also where they are too small for a number. x is between 0 and n, or above 0.
 pub fn ln_binomial_term(x: f64, n: f64, p: f64, q: f64) -> f64 {
-    if x <= 0.0 || x >= n || p == 0.0 || q == 0.0 { return binomial_term(x, n, p, q).ln() }
-    split_exponent(x, n - x, p, q) + 0.5 * (n / (std.f64.TAU * x * (n - x))).ln()
+    if x <= 0.0 || x >= n { return binomial_term(x, n, p, q).ln() }
+    ln_split_term(x, n - x, p, q)
+}
+
+/// The log of [[split_term]], for hits and misses above 0.
+pub fn ln_split_term(hits: f64, misses: f64, p: f64, q: f64) -> f64 {
+    if p <= 0.0 || q <= 0.0 { return std.f64.NEG_INFINITY }
+    split_exponent(hits, misses, p, q) + 0.5 * ((hits + misses) / (std.f64.TAU * hits * misses)).ln()
 }
 
 pub fn ln_poisson_term(x: f64, mean: f64) -> f64 {

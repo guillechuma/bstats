@@ -129,6 +129,14 @@ for i in range(40):
     if len(set(x))>1: add(f"rand density {i}","density",a=x,q=[z.choice(x),sum(x)/n,max(x)+.3*(max(x)-min(x)),z.choice([.1,1.5])])
 for i in range(24): add(f"power hazards {i}","power",name="hazards",q=[z.choice([.3,.67,.9,1.2,2,4]),z.choice([5,30,66.5,300]),z.choice([.5,.25,.7])],tail=T[i%3],level=L[i%4])
 r.setstate(state)
+q=random.Random(90+SEED); state=r.getstate(); r.seed(91+SEED)
+for i in range(120):
+    sh=SH[i%5]; n,m=q.choice([2,3,5,9,30,120,600]),q.choice([2,4,8,25,300]); a=draw(n,sh); b=draw(m,sh,at=q.choice([0,.5,2,8]),s=1 if sh in("far","whole") else q.choice([.3,1,4])) if i%3 else []
+    if len(set(a))<2 or b and len(set(b))<2: continue
+    add(f"rand beliefs {i} {sh}","beliefs",a=a,b=b,q=[q.choice([0,.1,.35,.7071067811865476,.7071067811865476,1.4,20]),q.choice([.1,.5,2])],against=q.choice([0,0,.5,1])+(1e5 if sh=="far" and not b else 0),level=L[i%4])
+    n,m=q.choice([1,7,30,400,20000]),q.choice([2,12,90,1000]); one=[[q.choice([0,1,n//2,n,r.randint(0,n)]),n]]; two=one+[[q.choice([0,m//3,m,r.randint(0,m)]),m]]; own=q.choice([[1,1],[1,1],[.5,.5],[2,8],[.1,3],[40,7.5]])
+    add(f"rand parts {i}","parts",counts=two if i%3 else one,q=own+[q.choice([.01,.1])],against=0 if i%3 else q.choice([.1,.5,.93]),level=L[i%4])
+r.setstate(state)
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
     if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):

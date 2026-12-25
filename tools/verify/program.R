@@ -65,5 +65,12 @@ o <- b("c40"); say("describe mpg by cyl: smooth curves", unlist(lapply(o$numbers
 o <- b("c41"); e <- log(1.5)*sqrt(140/4); say("power survival", c(o$plan$power, o$plan$events), c(pnorm(e-qnorm(.975))+pnorm(-e-qnorm(.975)), 140))
 o <- b("c42"); d <- subset(lung, age >= 60 & ph.ecog != 0); r <- survdiff(Surv(time, status==2) ~ sex, d); m <- cox(Surv(time, status==2) ~ I(sex==o$answers[[1]]$a), d)
 say("survival of lung by sex, only some rows", c(o$rows$used, o$overall$statistic, o$overall$p, two(o$answers[[1]])), c(nrow(d), r$chisq, r$pvalue, exp(coef(m)), lr(m$loglik[1], m)))
+# A Cauchy prior adds up t-distributions over the log of g. Each share is how well that g explains the data.
+known <- function(d, N, ss, df, r, at, margin) { u <- seq(-8, 80, .005); k <- N*r^2*exp(u); t2 <- d^2*N/(ss/df); w <- -log1p(k)/2 - (df+1)/2*log1p(t2/(1+k)/df) + (df+1)/2*log1p(t2/df) - log(2*pi)/2 - u/2 - exp(-u)/2; p <- exp(w)*.005; keep <- k/(1+k)
+  s <- sqrt((ss + N*d^2/(1+k))/(df+1)*keep/N); below <- function(x) sum(p/sum(p)*pt((x-d*keep)/s, df+1)); e <- 9*sqrt(ss/df/N); q <- function(a) uniroot(function(x) below(x)-a, c(min(d,0)-e, max(d,0)+e), tol=1e-14)$root; c(log10(sum(p)), at+q(.5), at+q(.025), at+q(.975), below(0), below(margin)-below(-margin)) }
+held <- function(p) c(p$bayes_factor$log10, p$median, p$credible_interval$low, p$credible_interval$high, p$probability$below, p$equivalence$within)
+o <- b("c43"); g <- split(air$Wind, air$Month); ss <- function(x) sum((x-mean(x))^2); say("compare Wind by Month, beliefs within 2", unlist(lapply(o$posteriors, held)), unlist(lapply(o$posteriors, function(p) { x <- g[[p$a]]; y <- g[[p$b]]; known(mean(x)-mean(y), 1/(1/length(x)+1/length(y)), ss(x)+ss(y), length(x)+length(y)-2, sqrt(.5), 0, 2) })))
+o <- b("c44"); say("mean Wind, beliefs about 10, width 1", held(o$posteriors[[1]]), known(mean(air$Wind)-10, nrow(air), ss(air$Wind), nrow(air)-1, 1, 10, .5))
+o <- b("c45"); p <- o$posteriors; h <- table(cars$cyl, factor(cars$am, 0:1)); own <- function(p) c(p$median, p$credible_interval$low, p$credible_interval$high); say("proportion am = 1 by cyl, beliefs", c(sapply(p[1:3], own), sapply(p[4:6], function(p) p$bayes_factor$log10)), c(sapply(p[1:3], function(p) qbeta(c(.5,.025,.975), 1+h[p$a,2], 1+h[p$a,1])), sapply(p[4:6], function(p) { x <- h[p$a,]; y <- h[p$b,]; B <- function(v) lbeta(1+v[2], 1+v[1]); (B(x)+B(y)-B(x+y))/log(10) })))
 cat(n, "numbers from the program, worst difference", worst, "\n")
 stopifnot(worst < 1e-9)

@@ -11,7 +11,8 @@ Mean difference in body_mass_g, male minus female: 683.4 (95% interval 526.2 to 
 note: 11 rows had no `body_mass_g` or no `sex`
 ```
 
-`--where "species=Adelie"` uses only some of the rows, with any command. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
+`--where "species=Adelie"` uses only some of the rows, with any command. With `--bayes`, `compare`, `paired`, `mean` and
+`proportion` say how probable a difference is, and how much of that comes from the prior. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
 and JSON when piped.
 
 | To | Run |
@@ -38,6 +39,9 @@ f.estimate.interval.low
 let t = bstats.dist.StudentT { df: 9.0 }              // or the parts
 t.quantile(0.975)
 bstats.dist.draws(t, 1000, 7)                         // random values, the same for the same seed
+
+let p = bstats.proportion_difference_posterior(120, 1000, 150, 1000)?
+p.sides                                               // how probable it is that A is above B, and below
 
 let g = bstats.dist.Gamma.fit(waits)?                 // what the data most likely came from
 g.distribution.sf(60.0)

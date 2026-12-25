@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -49,6 +49,7 @@ PROGRAM = [
     "compare air.csv --value Wind --by Month --margin 2", "mean air.csv --value Wind --against 10 --margin 0.5",
     "describe cars.csv --column mpg --by cyl --density", "power survival --hazard-ratio 1.5 --n 100 --happens 0.7",
     "survival lung.csv --wait time --event status --is 2 --by sex --where age>=60 --where ph.ecog!=0",
+    "compare air.csv --value Wind --by Month --bayes --margin 2", "mean air.csv --value Wind --against 10 --bayes --prior 1 --margin 0.5", "proportion cars.csv --value am --is 1 --by cyl --bayes",
 ]
 
 

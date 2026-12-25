@@ -24,6 +24,14 @@ fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
         }
     }
 }
+fn Out.posterior(mut o: Out, p: bstats.Posterior) {
+    o.put("belief.median", p.median)
+    o.put("belief.low", p.credible.low)
+    o.put("belief.high", p.credible.high)
+    if p.sides is .Some(s) { o.put("belief.above", s.above); o.put("belief.below", s.below) }
+    if p.closeness is .Some(c) { o.put("belief.within", c.within); o.put("belief.over", c.above); o.put("belief.under", c.below) }
+    if p.bayes_factor is .Some(f) { o.put("belief.factor", f.log10) }
+}
 fn Out.overall(mut o: Out, k: str, r: Result<bstats.Overall, bstats.Error>) {
     match r {
         .Err(e) => o.errors.push("$k ${e.code()}")
@@ -69,6 +77,15 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
     let t = bstats.TestOptions { tail: c.tail, level: c.level }
     let q = c.q.view_of()
     match c.kind {
+        "beliefs" => {
+            let b = bstats.MeanBeliefs { prior: if q[0] == 0.0 { .Flat } else { .Cauchy { width: q[0] } }, level: c.level, against: c.against, margin: .Some(q[1]) }
+            o.posterior(if c.b.len() == 0 { bstats.mean_posterior(c.a, b)? } else { bstats.difference_posterior(c.a, c.b, b)? })
+        }
+        "parts" => {
+            let b = bstats.ProportionBeliefs { prior: bstats.dist.Beta { a: q[0], b: q[1] }, level: c.level, against: if c.against == 0.0 { .None } else { .Some(c.against) }, margin: .Some(q[2]) }
+            let h = c.counts.clone()
+            o.posterior(if h.len() == 1 { bstats.proportion_posterior(h[0][0], h[0][1], b)? } else { bstats.proportion_difference_posterior(h[0][0], h[0][1], h[1][0], h[1][1], b)? })
+        }
         "fitted" => {
             o.fitted("normal", (try bstats.dist.Normal.fit(c.a))) { d => [("mean", d.mean), ("sd", d.sd)] }
             o.fitted("lnorm", (try bstats.dist.LogNormal.fit(c.a))) { d => [("mean", d.mean_log), ("sd", d.sd_log)] }

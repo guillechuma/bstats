@@ -52,6 +52,9 @@ priv const CHOOSE: str = """
 | Does it work differently with age, or with other columns taken into account? | `fit FILE --y score --x treatment --x age --interaction treatment,age` |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Are two groups the same, give or take 5? | `compare FILE --value mass --by sex --margin 5`. `paired` and `mean --against` take `--margin` too |
+| How probable is it that one group is higher, or that they differ by less than 5? | add `--bayes`, with `--margin 5`, to `compare`, `paired`, `mean --against` or `proportion` |
+| How strongly does the data speak for no difference? | the same: `bayes_factor` |
+| Which of two versions has more yes, and how sure is that? | `proportion FILE --value bought --is yes --by version --bayes` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
 | Do more of the same subjects pass, or say yes, than before? | `paired FILE --before first --after second --is yes` |
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
@@ -131,6 +134,12 @@ Watch out for:
 - **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
   would matter, the data can't tell. To show that there is none that matters, give the largest one that doesn't with `--margin`,
   and read `equivalence`. Choose it before looking at the data, from what matters.
+- **`--bayes` answers from a prior**, which is what was likely before the data. Always say which one, and what the note says
+  about others. Choose it by what is known about the subject, never by the answer. A probability of 97% that a difference is above 0
+  is no proof of a large one: give `--margin` or read the credible interval.
+- **A Bayes factor is not the probability of a difference.** 6 means that the data is 6 times as probable with a difference as without
+  one. How probable a difference is also depends on how probable it was before. 1/3 to 3 says little either way.
+- **Don't run both and report the nicer one.** Decide between a test and `--bayes` before looking at either.
 - **A curve has no single slope.** Read whether there is any relation, whether it bends, and the differences between the
   quartiles, or use `--at` for several places. Near the lowest and highest values it is the least sure.
 - **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
@@ -160,6 +169,11 @@ priv const REPORTS: str = """
 | `answers[].effect` | The size without units, as its name and value, such as `{"hedges_g":0.93}`. See below |
 | `answers[].equivalence` | With `--margin`: a low `p` means that the difference is smaller than the `margin` either way. Use its `p_adjusted` when it is there. `interval` is the one that has to lie within the margin |
 | `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the group, or the value, of the other one that it is about |
+| `posteriors` | From `--bayes`, instead of `answers`. Each has `says`, `a` and `b`, the `prior`, the `median` of what is probable, and a `credible_interval` that holds the true value with a probability of its `level`. `observed` is the value in the data itself, which a prior pulls a little toward `against` |
+| `posteriors[].probability` | How probable it is that the true value is `above` or `below` `against` |
+| `posteriors[].equivalence` | With `--margin`: how probable it is that it lies `within` the margin, or further `above` or `below` |
+| `posteriors[].bayes_factor` | How many times as probable the data is with a difference as without one. Below 1 it speaks for no difference. `value` is `null` when it is too large to write, and `log10` has it as a power of ten. A flat prior for means has none |
+| `posteriors[].other_priors` | The same answers from other reasonable priors. When they differ, a note says so |
 | `line` | From `fit` with one column of numbers |
 | `curves` | From `fit --curve`: whether a curve fits better than a straight line, and its `knots`. Whether there is any relation is in `categories`, or in `overall` when it is the only column. `answers` has the differences between the quartiles |
 | `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
@@ -212,6 +226,12 @@ priv const METHODS: str = """
 - **paired** and **repeated** treat changes that differ only by rounding as equal, such as 0.9 - 0.2 and 0.8 - 0.1.
 - **paired --is** is McNemar's test, in its exact form. Only subjects who changed count for p. The interval is Tango's,
   about the change in the proportion of all subjects.
+- **--bayes** for means starts from a Cauchy distribution over the difference in standard deviations, with a width of 0.707, which is
+  the usual choice (Jeffreys, Zellner and Siow, as in R's `BayesFactor`). It takes groups to have the same spread. With `--prior flat`
+  each has its own (Behrens and Fisher), which for one mean or for pairs gives the interval of the t-test, and there is no Bayes factor, because
+  a prior without an end makes any data look like no difference.
+- **--bayes** for proportions starts from a beta distribution, by default a flat one, for each group on its own. The Bayes factor for two groups compares
+  two proportions with one they share. Credible intervals leave out as much on each side, and the integrals are exact to about 11 digits.
 - **check** has Shapiro and Wilk's test in Royston's version, for 3 to 5000 values, and Levene's test with distances
   from the median (Brown and Forsythe's version), which also works for long tails.
 - **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
@@ -293,6 +313,11 @@ The parts the tests are made of are there to build with:
 | `proportion_change_test` | Yes or no before and after (McNemar) |
 | `shapiro_wilk_test`, `levene_test` | Whether values look normally distributed, and whether groups have the same spread |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
+| `mean_posterior`, `paired_posterior`, `difference_posterior` | What is probable about a mean or a difference after seeing the data, from a `MeanPrior`, with a Bayes factor |
+| `proportion_posterior`, `proportion_difference_posterior` | The same for proportions, from a `dist.Beta` |
+| `posterior` | The same from any distribution of your own |
+| `dist.Blend`, `dist.BetaDifference` | A weighted mix of t distributions, and the difference between two proportions |
+| `slices`, `ln_area` | The area under any curve with one peak, given its log. It also works when the area is as small as 1e-1000 |
 | `equivalence_test` | Whether the true value is within a margin, by any test with a value to test against |
 | `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power`, `hazards_power` | The chance that a test finds a difference |
 | `smallest_n`, `smallest_effect` | Plan with any of those, or with your own function |

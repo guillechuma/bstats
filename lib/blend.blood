@@ -1,0 +1,104 @@
+/// Distributions that are added up from many others, which is what is known about a true value after seeing data.
+namespace bstats.dist
+
+/// Student's t around several centers and with several widths, each for a share of the whole. The shares add up to 1.
+@derive(Eq, Show)
+pub struct Blend { pub df: f64, pub parts: Vec<Part> }
+
+@derive(Copy, Eq, Show)
+pub struct Part { pub share: f64, pub center: f64, pub scale: f64 }
+
+/// Adds up `f` of every part, weighted by its share.
+priv fn Blend.over(d: Blend, f: Part -> f64) -> f64 { let all: f64 = 0.0; for p in d.parts { all += p.share * f(p) }; all }
+
+impl Continuous for Blend {
+    fn support(d: Blend) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
+    fn middle(d: Blend) -> f64 { d.over { p => p.center } }
+    fn pdf(d: Blend, x: f64) -> f64 {
+        // The same as the pdf of StudentT for each part, with what they share worked out once.
+        let most = (-bstats.special.ln_beta(0.5 * d.df, 0.5)).exp() / d.df.sqrt()
+        most * d.over { p => let t = (x - p.center) / p.scale; (-0.5 * (d.df + 1.0) * std.f64.log1p(t * t / d.df)).exp() / p.scale }
+    }
+    fn tails(d: Blend, x: f64) -> bstats.special.Tails {
+        let t = StudentT { df: d.df }
+        let (lower, upper): (f64, f64) = (0.0, 0.0)
+        for p in d.parts { let s = t.tails((x - p.center) / p.scale); lower += p.share * s.lower; upper += p.share * s.upper }
+        bstats.special.Tails { lower: lower.min(1.0), upper: upper.min(1.0) }
+    }
+    fn mean(d: Blend) -> Option<f64> { if d.df > 1.0 { .Some(d.middle()) } else { .None } }
+    fn variance(d: Blend) -> Option<f64> {
+        let one = StudentT { df: d.df }.variance() ?? return .None
+        let middle = d.middle()
+        .Some(d.over { p => p.scale * p.scale * one + (p.center - middle) * (p.center - middle) })
+    }
+    fn draw(d: Blend, mut r: std.rand.Rng) -> f64 {
+        let (u, at) = (r.unit(), d.parts.len() - 1)
+        for i in 0..d.parts.len() { u -= d.parts[i].share; if u < 0.0 { at = i; break } }
+        d.parts[at].center + d.parts[at].scale * StudentT { df: d.df }.draw(mut r)
+    }
+}
+
+/// One proportion minus another, when each has a beta distribution of its own.
+@derive(Copy, Eq, Show)
+pub struct BetaDifference { pub first: Beta, pub second: Beta }
+
+/// The log of how dense it is around `x` for the log of its odds, which stays finite at both ends. `y` is `1 - x`.
+fn Beta.ln_density(d: Beta, x: f64, y: f64) -> f64 { (d.a * (d.b / (d.a + d.b))).ln() + bstats.special.ln_split_term(d.a, d.b, x, y) }
+
+priv fn Beta.tightness(d: Beta) -> f64 { 1.0 / (d.variance() ?? 1.0) }
+
+/// The lower of two proportions that are `by` apart is `x`, and the higher one `x + by`. `rest` is how far that is below 1.
+@derive(Copy)
+priv struct Both { x: f64, rest: f64, by: f64 }
+
+/// The logs of how dense the lower and the higher one are, for the log of `x / rest`.
+priv fn Both.low(p: Both, d: Beta) -> f64 { d.ln_density(p.x, p.rest + p.by) + (p.rest / (p.rest + p.by) / (1.0 - p.by)).ln() }
+priv fn Both.high(p: Both, d: Beta) -> f64 { d.ln_density(p.x + p.by, p.rest) + (p.x / (p.x + p.by) / (1.0 - p.by)).ln() }
+
+/// Adds up over all places where the two can be `by` apart. `low` and `high` are the distributions of the lower and the higher one.
+priv fn over_both(low: Beta, high: Beta, by: f64, f: Both -> f64) -> f64 {
+    let room = 1.0 - by
+    // Between the two, closer to the one that is known better.
+    let (k, l) = (low.tightness(), high.tightness())
+    let near = ((k * low.middle() + l * (high.middle() - by)) / (k + l) / room).max(1.0e-9).min(1.0 - 1.0e-9)
+    bstats.ln_area(bstats.slices((near / (1.0 - near)).ln()) { u => f(Both { x: room / (1.0 + (-u).exp()), rest: room / (1.0 + u.exp()), by }) }).exp()
+}
+
+/// The probability that `a` is more than `by` above `b`. It adds up the density of the one that is known better times a tail of the
+/// other one, so that nothing changes faster than the slices are wide.
+priv fn above(a: Beta, b: Beta, by: f64) -> f64 {
+    if by >= 1.0 { return 0.0 }
+    if by <= -1.0 { return 1.0 }
+    let sharp = a.tightness() > b.tightness()
+    let whole = if by >= 0.0 {
+        over_both(b, a, by) { p => if sharp { p.high(a) + bstats.special.beta_tails(b.a, b.b, p.x, p.rest + p.by).lower.ln() } else { p.low(b) + bstats.special.beta_tails(a.a, a.b, p.x + p.by, p.rest).upper.ln() } }
+    } else if sharp {
+        a.sf(1.0 + by) + over_both(a, b, -by) { p => p.low(a) + bstats.special.beta_tails(b.a, b.b, p.x + p.by, p.rest).lower.ln() }
+    } else {
+        b.cdf(-by) + over_both(a, b, -by) { p => p.high(b) + bstats.special.beta_tails(a.a, a.b, p.x, p.rest + p.by).upper.ln() }
+    }
+    whole.min(1.0)
+}
+
+impl Continuous for BetaDifference {
+    fn support(d: BetaDifference) -> (f64, f64) { (-1.0, 1.0) }
+    fn middle(d: BetaDifference) -> f64 { d.first.middle() - d.second.middle() }
+    fn pdf(d: BetaDifference, x: f64) -> f64 {
+        if x.abs() >= 1.0 { return 0.0 }
+        let (low, high) = if x < 0.0 { (d.first, d.second) } else { (d.second, d.first) }
+        over_both(low, high, x.abs()) { p => p.low(low) + high.ln_density(p.x + p.by, p.rest) - (p.x + p.by).ln() - p.rest.ln() }
+    }
+    fn tails(d: BetaDifference, x: f64) -> bstats.special.Tails {
+        // The smaller side has the digits, and the other one is what is left of 1.
+        if x < d.middle() {
+            let lower = above(d.second, d.first, -x)
+            bstats.special.Tails { lower, upper: if lower < 0.5 { 1.0 - lower } else { above(d.first, d.second, x) } }
+        } else {
+            let upper = above(d.first, d.second, x)
+            bstats.special.Tails { lower: if upper < 0.5 { 1.0 - upper } else { above(d.second, d.first, -x) }, upper }
+        }
+    }
+    fn mean(d: BetaDifference) -> Option<f64> { .Some(d.middle()) }
+    fn variance(d: BetaDifference) -> Option<f64> { .Some((d.first.variance() ?? 0.0) + (d.second.variance() ?? 0.0)) }
+    fn draw(d: BetaDifference, mut r: std.rand.Rng) -> f64 { let a = d.first.draw(mut r); a - d.second.draw(mut r) }
+}

@@ -61,6 +61,13 @@ writes that sentence, because it is what people copy into reports.
 | No loess | `--curve` gives a smooth relation as well, with an interval, a test, and room for other columns |
 | `--where` is part of the program | Choosing rows with another tool breaks on quoted commas and counts columns, so a mistake chooses other rows without a word. Here names and values are checked, and a note says how many rows were chosen. A missing cell is like no condition but `=NA`, also for `!=` |
 | `--margin` needs a number, without a default | What difference matters depends on the subject. A default such as 0.2 standard deviations would be a choice nobody sees |
+| `--bayes` is asked for, and never mixed with p-values | They answer different questions. Side by side, whoever reads them takes the nicer one |
+| A Cauchy prior of width 0.707 for means | It is what most papers and R's `BayesFactor` use, so others can check it. It counts in standard deviations, so it needs no knowledge of the unit |
+| A flat prior for proportions | Beta 1, 1 is the simplest to explain. The note shows how much others change |
+| A note about other priors, always | With few rows an answer can come from the prior alone, and only trying another one shows it |
+| No Bayes factor with a flat prior for means | It would depend on an arbitrary constant, and always speak for no difference |
+| A posterior is described by its median | The mean of a t distribution doesn't exist for 2 values, and the peak changes with the scale |
+| Models that need random walks (MCMC) are left out | Whether such a run has settled can't be decided for sure, so a wrong answer would look like a right one |
 | Silverman's rule for the width of a density | It is a formula that anyone can check, and R's default. It flattens several peaks, so there is `--width` |
 | Fixed seed for resampling | The same data gives the same answer |
 
@@ -109,12 +116,16 @@ was called open before without having been shown to be. On 39,777 random regress
 every time, and none is too flat. Of 545,000 made to be hard, with values
 thousands of times further out than the rest, 38 are too flat, and 4 that are split by exact fractions still get an answer.
 
+Posteriors are integrals without a formula. `slices` climbs to the peak of what is to be integrated, puts places around it that get
+further apart, and halves the step until the area stays the same. `tools/bayes.py` works out the same from the definition,
+over a grid of every spread and every true value. R's `BayesFactor` and `asht` agree with both, as far as their own integrals go.
+
 Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
 fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), two categories by ranks, fitting beta and uniform distributions,
+Repeated measurements in groups or with gaps (mixed models), two categories by ranks, posteriors for rates, correlations and regressions, fitting beta and uniform distributions,
 uncertainty for the parameters of a fitted one, equivalence of proportions, and interactions with a curve. For waits: subjects that are seen from
 later on, predictors that change over time, and several kinds of event.
 Another regression that compares likelihoods needs an `Outcome` for `lib/likelihood.blood`, which says how surprising a

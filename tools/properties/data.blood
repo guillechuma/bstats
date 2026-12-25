@@ -87,3 +87,18 @@ priv fn effect(e: bstats.Effect) -> bool {
         .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => share(x)
     }
 }
+
+/// A clear error, or a posterior whose probabilities add up, agree with its interval, and are numbers.
+fn belief(r: Result<bstats.Posterior, bstats.Error>) -> bool {
+    let p = match r { .Ok(p) => p, .Err(e) => return e.message().len() > 0 }
+    let i = p.credible
+    let out = (1.0 - i.level) / 2.0
+    let sides = match p.sides {
+        // The value is outside of the interval exactly when one side has less than the interval leaves out.
+        .Some(s) => share(s.above) && share(s.below) && (s.above + s.below - 1.0).abs() < 1.0e-9 && (s.against > i.low || s.below < out * 1.001) && (s.against < i.high || s.above < out * 1.001)
+        .None => true
+    }
+    let close = match p.closeness { .Some(c) => share(c.within) && share(c.above) && share(c.below) && (c.within + c.above + c.below - 1.0).abs() < 1.0e-9, .None => true }
+    let factor = match p.bayes_factor { .Some(f) => f.log10.is_finite() && f.value >= 0.0, .None => true }
+    p.observed.is_finite() && p.median.is_finite() && i.low.is_finite() && i.high.is_finite() && i.low <= p.median && p.median <= i.high && sides && close && factor
+}

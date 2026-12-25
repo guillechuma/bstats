@@ -110,6 +110,15 @@ run <- function(c) { o <- list(); lib <- "R"
     for (j in seq_len(p)) { b <- coef(m)[[j]]; z <- sign(b)*sqrt(max(0, 2*(l[2]-less(all[-j])))); put_(paste0("cox.x", j-1), log=b, value=exp(b), stat=z, p=switch(t, two.sided=2*pnorm(-abs(z)), less=pnorm(z), greater=pnorm(z, lower.tail=FALSE))) }
     go("zph", { z <- cox.zph(m, terms=FALSE)$table; for (j in seq_len(p)) put_(paste0("cox.steady", j-1), stat=z[j,1], p=z[j,3]); put_("cox.steadyall", stat=z[nrow(z),1], p=z[nrow(z),3]) })
     go("at", { s <- summary(survfit(m, cbind(setNames(data.frame(t(q)), all), s=0), conf.type="log-log", conf.int=lv), times=c$against); put_("cox.at", value=s$surv, low=s$lower, high=s$upper) }) }
+  # BayesFactor and asht integrate until about 5 digits are right.
+  if (k=="beliefs") { z <- X[[c$id]]; two <- length(b) > 0
+    if (q[1] > 0 && !is.null(z$belief.factor)) { lib <- "BayesFactor (search)"; go("bf", { t <- if (two) t.test(a, b, mu=c$against, var.equal=TRUE)$statistic else t.test(a, mu=c$against)$statistic
+      put_("belief", factor=BayesFactor::ttest.tstat(t, length(a), if (two) length(b) else 0, rscale=q[1])[["bf"]]/log(10)) }) }
+    if (q[1] == 0 && two) { lib <- "asht (search)"; go("bf", { r <- asht::bfTest(a, b, mu=c$against, conf.level=lv); put_("belief", low=r$conf.int[1], high=r$conf.int[2]) }) }
+    if (q[1] == 0 && !two) { r <- t.test(a, mu=c$against, conf.level=lv); put_("belief", median=r$estimate, low=r$conf.int[1], high=r$conf.int[2], below=pt(r$statistic, r$parameter, lower.tail=FALSE), above=pt(r$statistic, r$parameter)) } }
+  if (k=="parts") { h <- n1(c$counts); a1 <- q[1]+h[1]; b1 <- q[2]+h[2]-h[1]
+    if (length(h) == 2) put_("belief", median=qbeta(.5, a1, b1), low=qbeta((1-lv)/2, a1, b1), high=qbeta((1-lv)/2, a1, b1, lower.tail=FALSE), below=pbeta(c$against, a1, b1), above=pbeta(c$against, a1, b1, lower.tail=FALSE))
+    if (length(h) == 4 && q[1] == 1 && q[2] == 1) { lib <- "BayesFactor"; go("table", { m <- rbind(c(h[1], h[2]-h[1]), c(h[3], h[4]-h[3])); put_("belief", factor=suppressMessages(BayesFactor::contingencyTableBF(m, sampleType="indepMulti", fixedMargin="rows", priorConcentration=1))@bayesFactor$bf/log(10)) }) } }
   if (k=="fitted") { n <- length(a); fit <- function(name, l, gap, ...) { v <- list(...); do.call(put_, c(list(name), v)); put_(name, likely=as.numeric(l), gap=suppressWarnings(gap)$statistic) }
     f <- MASS::fitdistr(a, "normal"); e <- f$estimate; fit("normal", f$loglik, ks.test(a, "pnorm", e[1], e[2]), mean=e[1], sd=e[2])
     f <- MASS::fitdistr(a, "lognormal"); e <- f$estimate; fit("lnorm", f$loglik, ks.test(a, "plnorm", e[1], e[2]), mean=e[1], sd=e[2]); f <- MASS::fitdistr(a, "exponential"); e <- f$estimate; fit("exp", f$loglik, ks.test(a, "pexp", e[1]), mean=1/e[1])

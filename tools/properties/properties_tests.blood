@@ -298,6 +298,32 @@ test "counts" {
     }
 }
 
+test "beliefs about means" {
+    verify.property(seed: 30, trials: 1500) { mut t =>
+        let (n, m) = (t.pick(9), t.pick(9))
+        let (a, b, o) = (numbers(mut t, n), numbers(mut t, m), options(mut t))
+        let after = numbers(mut t, n)
+        t.show("a", a)
+        t.show("b", b)
+        t.show("after", after)
+        let prior: bstats.MeanPrior = [bstats.MeanPrior.Flat, .Cauchy { width: 0.05 }, .Cauchy { width: 0.7 }, .Cauchy { width: 30.0 }][t.pick(4)]
+        let beliefs = bstats.MeanBeliefs { prior, level: o.level, against: o.against, margin: if t.pick(2) == 0 { .None } else { .Some(0.5) } }
+        belief(try bstats.mean_posterior(a, beliefs)) && belief(try bstats.difference_posterior(a, b, beliefs)) && belief(try bstats.paired_posterior(a, after, beliefs))
+    }
+}
+
+test "beliefs about proportions" {
+    verify.property(seed: 31, trials: 600) { mut t =>
+        let most = [3u64, 40, 1000000][t.pick(3)]
+        let k = [t.uint_span(0, most) for _ in 0..4u64]
+        let o = options(mut t)
+        t.show("counts", k)
+        let prior = [bstats.dist.Beta { a: 1.0, b: 1.0 }, bstats.dist.Beta { a: 0.1, b: 0.1 }, bstats.dist.Beta { a: 2.0, b: 80.0 }][t.pick(3)]
+        let beliefs = bstats.ProportionBeliefs { prior, level: o.level, margin: if t.pick(2) == 0 { .None } else { .Some(0.05) } }
+        belief(try bstats.proportion_posterior(k[0], k[1], bstats.ProportionBeliefs { against: .Some(0.3), ..beliefs })) && belief(try bstats.proportion_difference_posterior(k[0], k[1], k[2], k[3], beliefs))
+    }
+}
+
 test "plans and corrections" {
     verify.property(seed: 12, trials: 4000) { mut t =>
         let most = [4u64, 400][t.pick(2)]

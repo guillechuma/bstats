@@ -8,7 +8,7 @@ blood test                                               # all tests, a few seco
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
 uv run tools/verify/run.py                               # against R, Python and NIST, a minute. Needs Docker
-uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 2 minutes
+uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 3 minutes
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -16,10 +16,10 @@ blood map --sig 'bstats.*'                               # every signature
 
 Each file uses only those above it.
 
-1. `error`, `sum`, `special`, `search`
-2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data. `curve` and `density` use `order`
+1. `error`, `sum`, `special`, `search`: `search` finds where a function passes 0, and the area under one
+2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data. `curve` and `density` use `order`. `blend` has distributions that are made of others
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that `logistic`, `poisson` and `cox` share), `logistic`, `poisson`, `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `power`
+4. `posterior`: what is probable after seeing data, from a prior. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that `logistic`, `poisson` and `cox` share), `logistic`, `poisson`, `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `power`
 
 ## Rules
 
@@ -31,6 +31,7 @@ Each file uses only those above it.
 - **Nothing silent.** The program reports every row it leaves out and every choice it makes, in `notes`.
 - **Any input gives a clear error or a sensible answer.** `tools/properties` tries awkward ones: ties, sizes near the limits, empty lists, messy files. Check with `check_to_square` when a method squares values.
 - **No method switches itself** because of a test on the data. Add a note instead.
+- **A prior is never hidden.** An answer that starts from one names it, and a note says how much other reasonable ones change.
 - **Every number has a reference** from outside this code, at 1e-11 or better.
 
 ## Adding a test

@@ -886,3 +886,85 @@ test "a steep line far from 0 keeps its digits" {
     // From fractions, and Student's t with 50 digits.
     assert (e.interval.low - 184.98200268125078).abs() < 1.0e-9 && (e.interval.high - 122695.77680440612).abs() < 1.0e-9
 }
+
+test "the area under a curve is found from anywhere near its peak, however narrow or lopsided" {
+    for start in [0.0f64, 7.0, -30.0] {
+        for width in [1.0e-6f64, 1.0, 1.0e6] {
+            let area = ln_area(slices(start) { x => { let z = (x - 3.0) / width; -0.5 * z * z } })
+            // Places so close together around 3 have only 10 digits left.
+            assert (area - (width * std.f64.TAU.sqrt()).ln()).abs() < if width < 1.0 { 1.0e-10 } else { 1.0e-12 }
+        }
+        // One side falls off like a straight line, and the other much faster.
+        assert (ln_area(slices(start) { x => 0.5 * x - x.exp() }) - special.ln_gamma(0.5)).abs() < 1.0e-12
+    }
+    assert ln_area(slices(0.0) { _ => std.f64.NEG_INFINITY }) == std.f64.NEG_INFINITY
+}
+
+test "a posterior turns around with the groups, and units don't matter" (seed: u64) {
+    let (a, b) = (some_values(seed, 9, 0.0), some_values(seed + 100, 14, 2.0))
+    for prior in [MeanPrior.Flat, .Cauchy { width: 0.5 }] {
+        let o = MeanBeliefs { prior, margin: .Some(1.0) }
+        let (x, y) = (difference_posterior(a, b, o)?, difference_posterior(b, a, o)?)
+        assert (x.median + y.median).abs() < 1.0e-12 && (x.credible.low + y.credible.high).abs() < 1.0e-12
+        let (s, t) = (x.sides ?? return, y.sides ?? return)
+        assert (s.above / t.below - 1.0).abs() < 1.0e-12 && (s.above + s.below - 1.0).abs() < 1.0e-13
+        let c = x.closeness ?? return
+        assert (c.within + c.above + c.below - 1.0).abs() < 1.0e-13 && c.above <= s.above && c.below <= s.below
+        let grams = difference_posterior([v * 1024.0 for v in a], [v * 1024.0 for v in b], MeanBeliefs { margin: .Some(1024.0), ..o })?
+        assert (grams.median / 1024.0 - x.median).abs() < 1.0e-12 && ((grams.closeness ?? return).within - c.within).abs() < 1.0e-13
+        // Testing against a value is the same as shifting the data.
+        let moved = difference_posterior([v - 2.0 for v in a], b, MeanBeliefs { against: 0.0, ..o })?
+        let against = difference_posterior(a, b, MeanBeliefs { against: 2.0, ..o })?
+        assert (against.median - moved.median - 2.0).abs() < 1.0e-11 && ((against.sides ?? return).above - (moved.sides ?? return).above).abs() < 1.0e-12
+    }
+}
+
+test "a flat prior gives the numbers of the t-test, and a very wide one almost the same" {
+    let xs = some_values(3, 20, 1.0)
+    let (t, flat) = (mean_test(xs)?, mean_posterior(xs, prior: .Flat)?)
+    assert (flat.credible.low - t.estimate.interval.low).abs() < 1.0e-12 && (flat.credible.high - t.estimate.interval.high).abs() < 1.0e-12
+    assert flat.bayes_factor is .None && (2.0 * (flat.sides ?? return).below.min((flat.sides ?? return).above) - t.p).abs() < 1.0e-13
+    let wide = mean_posterior(xs, prior: .Cauchy { width: 1.0e5 })?
+    assert (wide.median - flat.median).abs() < 0.02 && (wide.bayes_factor ?? return).value < 0.01
+    // One that is very narrow hardly allows for a difference, so the data can't tell.
+    let narrow = mean_posterior(xs, prior: .Cauchy { width: 1.0e-6 })?
+    assert ((narrow.bayes_factor ?? return).log10).abs() < 1.0e-4 && narrow.median.abs() < 1.0e-3
+}
+
+test "proportions turn around with the groups and with what counts as yes" {
+    for (h, n, k, m) in [(0u64, 5u64, 5u64, 5u64), (3, 9, 200, 1000), (999999, 1000000, 999000, 1000000), (0, 40, 0, 3), (1, 1, 0, 1)] {
+        for prior in [dist.Beta { a: 1.0, b: 1.0 }, dist.Beta { a: 0.1, b: 30.0 }] {
+            let turned = dist.Beta { a: prior.b, b: prior.a }
+            let x = proportion_difference_posterior(h, n, k, m, prior: prior, margin: .Some(0.01))?
+            for y in [proportion_difference_posterior(k, m, h, n, prior: prior, margin: .Some(0.01))?, proportion_difference_posterior(n - h, n, m - k, m, prior: turned, margin: .Some(0.01))?] {
+                assert (x.median + y.median).abs() < 1.0e-12 && (x.credible.low + y.credible.high).abs() < 1.0e-12
+                let (s, t, c) = (x.sides ?? return, y.sides ?? return, x.closeness ?? return)
+                assert (s.above / t.below - 1.0).abs() < 1.0e-10 && (s.above + s.below - 1.0).abs() < 1.0e-12 && (c.within - (y.closeness ?? return).within).abs() < 1.0e-12
+                assert ((x.bayes_factor ?? return).log10 - (y.bayes_factor ?? return).log10).abs() < 1.0e-10
+            }
+        }
+    }
+}
+
+test "random values of what the posteriors are made of have the right middle and spread" {
+    let gap = dist.BetaDifference { first: dist.Beta { a: 3.0, b: 9.0 }, second: dist.Beta { a: 5.0, b: 4.0 } }
+    let blend = dist.Blend { df: 9.0, parts: [dist.Part { share: 0.3, center: -2.0, scale: 0.5 }, dist.Part { share: 0.7, center: 1.0, scale: 2.0 }] }
+    let (x, y) = (Moments.from_slice(dist.draws(gap, 20000))?, Moments.from_slice(dist.draws(blend, 20000))?)
+    assert (x.mean() - (gap.mean() ?? 9.0)).abs() < 0.006 && (x.variance()? / (gap.variance() ?? 9.0) - 1.0).abs() < 0.05
+    assert (y.mean() - (blend.mean() ?? 9.0)).abs() < 0.07 && (y.variance()? / (blend.variance() ?? 9.0) - 1.0).abs() < 0.05
+    // The density is how fast the tail changes.
+    for at in [-0.9f64, -0.3, 0.0, 0.2, 0.7] { assert ((gap.cdf(at + 1.0e-5) - gap.cdf(at - 1.0e-5)) / 2.0e-5 / gap.pdf(at) - 1.0).abs() < 1.0e-5 }
+}
+
+priv fn code_of_posterior(p: Result<Posterior, Error>) -> str { match p { .Ok(_) => "ok", .Err(e) => e.code() } }
+
+test "posteriors without an answer say why" {
+    let xs = [1.0f64, 2.0, 4.0]
+    assert code_of_posterior(try mean_posterior([3.0, 3.0])) == "no_spread"
+    assert code_of_posterior(try difference_posterior(xs, [1.0])) == "too_few"
+    assert code_of_posterior(try mean_posterior(xs, prior: .Cauchy { width: 0.0 })) == "out_of_range"
+    assert code_of_posterior(try mean_posterior(xs, margin: .Some(-1.0))) == "out_of_range"
+    assert code_of_posterior(try proportion_posterior(1, 3, prior: dist.Beta { a: 0.0, b: 1.0 })) == "out_of_range"
+    assert code_of_posterior(try proportion_posterior(1, 3, against: .Some(1.0))) == "out_of_range"
+    assert code_of_posterior(try proportion_posterior(4, 3)) == "out_of_range"
+}

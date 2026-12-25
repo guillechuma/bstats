@@ -125,7 +125,7 @@ _Avoid_: Error alone, standard deviation
 
 **Interval**:
 A confidence interval: a range made by a method that catches the true value in a given share of samples, its level.
-_Avoid_: Range, error bar, margin, which is chosen beforehand
+_Avoid_: Range, error bar, margin, which is chosen beforehand, credible interval, which is about beliefs
 
 **Level**:
 How often the method behind an interval catches the true value, such as 0.95.
@@ -238,6 +238,32 @@ _Avoid_: Proportional hazards
 **Dispersion**:
 How many times as much counts vary around what a model gives as independent events would. 1 is as much. More means that events come in clumps, or that a predictor is missing.
 _Avoid_: Overdispersion, which is only when it is above 1
+
+## Beliefs
+
+**Prior**:
+How likely each true value was before seeing the data. It is chosen, so it is always named with the answer, and so is how much another one would change.
+_Avoid_: Assumption, guess
+
+**Flat**:
+Of a prior: every value is as likely. It is a choice like any other, and not the absence of one.
+_Avoid_: Uninformative, objective, no prior
+
+**Posterior**:
+How likely each true value is after seeing the data: the prior, changed by how well each value explains the data.
+_Avoid_: Updated belief, distribution alone
+
+**Probability**:
+How sure it is that something about the true value holds, such as being above 0, given the data and the prior. A p-value is not one.
+_Avoid_: Chance, which is how often something happens, and confidence, likelihood
+
+**Credible interval**:
+A range that holds the true value with a given probability, its level, given the data and the prior.
+_Avoid_: Interval alone, which is a confidence interval
+
+**Bayes factor**:
+How many times as probable the data is with a difference as without one. It says how much the data should change a belief, not what to believe, and it depends on the prior more than an interval does.
+_Avoid_: Probability of a difference, odds
 
 ## Evidence
 

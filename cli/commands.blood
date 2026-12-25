@@ -156,7 +156,12 @@ priv fn words(t: Table, column: u64) -> Words {
 
 priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     if a.by.len() == 0 { fail Problem { code: "missing_option", at: "--by", message: "say which column has the groups", suggest: "--by COLUMN" } }
+    if a.by.len() > 1 && a.bayes { fail Problem { code: "conflicting_options", at: "--bayes", message: "this compares the groups of one column", suggest: "one --by, and --where to choose a group of the other" } }
+    let prior = mean_prior(a.bayes, a.prior, true)?
     if a.by.len() > 1 { return compare_two(t, a)? }
+    if a.bayes && a.method is .Some(_) { fail Problem { code: "conflicting_options", at: "--method", message: "with --bayes, the prior decides how groups are compared", suggest: "leave it out. `--prior flat` lets each group have a spread of its own, as welch does" } }
+    if a.bayes && !(a.adjust is .Holm) { fail Problem { code: "conflicting_options", at: "--adjust", message: "--bayes has no p-values to correct", suggest: "leave out one of them" } }
+    if a.bayes { check_beliefs(a.tail, a.level)? }
     let (value, by) = (t.find(a.value, "--value")?, t.find(a.by[0], "--by")?)
     let groups = chosen_groups(groups_of(t, t.numbers(value, "--value")?, by), a.group, a.by[0], "")?
     let r = Report.new()
@@ -170,25 +175,41 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     r.rows = .Some(Rows { read: t.rows, used })
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     check_margin(a.margin, a.tail, a.level)?
-    if groups.len() > 2 { overall(mut r, a, [g.values.clone() for g in groups]) }
+    if groups.len() > 2 && !a.bayes { overall(mut r, a, [g.values.clone() for g in groups]) }
     let paired_up = groups.len() <= MOST_GROUPS
     if !paired_up { r.note("too_many_pairs", "with ${groups.len()} groups there are ${groups.len() * (groups.len() - 1) / 2} pairs, so they were not compared one by one", if t.any_number(by) { "bstats relate FILE --x ${word(a.by[0])} --y ${word(a.value)}, if `${a.by[0]}` is a number and not a group" } else { "choose up to $MOST_GROUPS groups with --group" }) }
     note_wait(mut r, t, a.value, .Some("--by ${word(a.by[0])}"))
     if groups.all({ g => only_yes_or_no(g.values) }) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so these averages are proportions, and this test is made for numbers", "bstats proportion FILE --value ${word(a.value)} --is 1 --by ${word(a.by[0])}") }
+    if a.bayes {
+        for i in 0..groups.len() { for j in i + 1..groups.len() {
+            if !paired_up { break }
+            let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
+            r.posteriors.push(try { weighed(prior, "Mean difference in ${a.value}, ${spoken(a.by[0], groups[i].name)} minus ${spoken(a.by[0], groups[j].name)}", groups[i].name, groups[j].name, true) { p => bstats.difference_posterior(x, y, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
+        } }
+        note_priors(mut r)
+        note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
+        note_shape(mut r, "--method mann-whitney without --bayes")
+        let ratio = spread_ratio(r)
+        if prior is .Cauchy { .. } && ratio > 1.5 { r.note("uneven_spread", "this prior counts in standard deviations, so it takes the groups to have the same one, but one has ${short(ratio)} times that of another", "--prior flat, which lets each have its own and has no Bayes factor") }
+        return r
+    }
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         if !paired_up { break }
         let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
-        let (f, same) = try { (a.method.ask(x, y, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(x, y, o)? }?) } catch { e => fail explained(e, "--value") }
+        let (f, same) = try { (a.how().ask(x, y, o)?, same_within(a.margin, a.level, 0.0) { o => a.how().ask(x, y, o)? }?) } catch { e => fail explained(e, "--value") }
         r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None, equivalence: same })
     } }
-    finish_pairs(mut r, if a.method is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.by[0], a.adjust)?
+    finish_pairs(mut r, if a.how() is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.by[0], a.adjust)?
     note_low_level(mut r, a.level)
     finish_margins(mut r, a.adjust, a.level)?
     note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
-    if !(a.method is .MannWhitney) { note_shape(mut r, "--method mann-whitney") }
-    if a.method is .Pooled { note_uneven(mut r) }
+    if !(a.how() is .MannWhitney) { note_shape(mut r, "--method mann-whitney") }
+    if a.how() is .Pooled { note_uneven(mut r) }
     r
 }
+
+/// Welch's test unless another one was asked for.
+fn CompareArgs.how(a: CompareArgs) -> CompareMethod { a.method ?? .Welch }
 
 /// The method for two groups.
 priv fn CompareMethod.ask(m: CompareMethod, x: [f64], y: [f64], o: bstats.TestOptions) -> bstats.Finding fails { bstats.Error } {
@@ -202,7 +223,7 @@ priv fn CompareMethod.ask(m: CompareMethod, x: [f64], y: [f64], o: bstats.TestOp
 /// The test of all groups at once that goes with the method for pairs.
 priv fn overall(mut r: Report, a: CompareArgs, groups: Vec<Vec<f64>>) {
     let found = try {
-        match a.method {
+        match a.how() {
             .Welch => bstats.welch_anova(groups)?
             .Pooled => bstats.pooled_anova(groups)?
             .MannWhitney => bstats.kruskal_wallis_test(groups)?
@@ -212,7 +233,7 @@ priv fn overall(mut r: Report, a: CompareArgs, groups: Vec<Vec<f64>>) {
         r.note("no_overall", "there is no test of all groups at once: ${e.message()}", "")
         return
     } }
-    if a.method is .MannWhitney {
+    if a.how() is .MannWhitney {
         for g in groups { if g.len() < 5 { r.note("small_groups", "the p-value for all groups at once is rough, because a group has fewer than 5 values", ""); break } }
     }
     if !(a.tail is .TwoSided) { r.note("overall_has_no_direction", "the test of all groups at once ignores --tail, because it has no direction", "") }
@@ -353,6 +374,12 @@ fn Both.report(b: Both, t: Table, x: str, y: str) -> Report fails { Problem } {
 }
 
 priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
+    let prior = mean_prior(a.bayes, a.prior, true)?
+    if a.bayes {
+        if a.r#is is .Some(_) { fail Problem { code: "conflicting_options", at: "--bayes", message: "this is for numbers, and --is is for yes or no", suggest: "leave out one of them" } }
+        if a.method is .SignedRank { fail Problem { code: "conflicting_options", at: "--method", message: "--bayes is about means, and not about ranks", suggest: "leave out one of them" } }
+        check_beliefs(a.tail, a.level)?
+    }
     let ends: Vec<Named> = [Named { name: a.before.clone(), at: "--before" }, Named { name: a.after.clone(), at: "--after" }]
     let m = if rows_of(a.value, a.subject, a.time)? is .Some(of) { times_in_rows(t, of, ends, a.r#is)? } else { times_in_columns(t, ends, a.r#is)? }
     if a.r#is is .Some(yes) { return paired_outcomes(t, a, m, yes)? }
@@ -362,16 +389,29 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     let ranked = a.method is .SignedRank
     if a.value is .Some(name) { note_wait(mut r, t, name, .Some("")) }
     check_margin(a.margin, a.tail, a.level)?
+    if a.bayes {
+        r.posteriors.push(try { weighed(prior, "${m.change(false)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", a.after, a.before, true) { p => bstats.paired_posterior(before, after, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, m.at) })
+        note_priors(mut r)
+        note_changes(mut r, before, after, "--method signed-rank without --bayes")
+        return r
+    }
     let (f, same) = try { (a.method.ask(before, after, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(before, after, o)? }?) } catch { e => fail explained(e, m.at) }
     if f.n < m.subjects() { r.note("no_change", "${counted(m.subjects() - f.n, m.each)} without any change say nothing about its direction and were not ranked", "") }
     r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None, equivalence: same })
     note_low_level(mut r, a.level)
     finish_margins(mut r, .None, a.level)?
-    if !ranked && m.subjects() < 50 && skewed([after[s] - before[s] for s in 0..before.len()]) {
-        r.note("skewed", "there are few changes and they have a long tail, so their mean may not describe them well", "--method signed-rank, and see if the conclusion holds")
-    }
-    if only_yes_or_no(before) && only_yes_or_no(after) { r.note("yes_or_no", "there is only 0 and 1", "--is 1 for a test that is made for yes and no") }
+    if ranked { note_only_yes(mut r, before, after) } else { note_changes(mut r, before, after, "--method signed-rank") }
     r
+}
+
+/// When the mean of the changes says little about them.
+priv fn note_changes(mut r: Report, before: [f64], after: [f64], instead: str) {
+    if before.len() < 50 && skewed([after[s] - before[s] for s in 0..before.len()]) { r.note("skewed", "there are few changes and they have a long tail, so their mean may not describe them well", "$instead, and see if the conclusion holds") }
+    note_only_yes(mut r, before, after)
+}
+
+priv fn note_only_yes(mut r: Report, before: [f64], after: [f64]) {
+    if only_yes_or_no(before) && only_yes_or_no(after) { r.note("yes_or_no", "there is only 0 and 1", "--is 1 for a test that is made for yes and no") }
 }
 
 priv fn PairedMethod.ask(m: PairedMethod, before: [f64], after: [f64], o: bstats.TestOptions) -> bstats.Finding fails { bstats.Error } {
@@ -634,6 +674,15 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     if only_yes_or_no(values) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so its average is a proportion, and this test is made for numbers", "bstats proportion FILE --value ${word(a.value)} --is 1") }
     if a.margin is .Some(_) && a.against is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the mean should be the same as", suggest: "--against 100" } }
     check_margin(a.margin, a.tail, a.level)?
+    let prior = mean_prior(a.bayes, a.prior, a.against is .Some(_))?
+    if a.bayes {
+        check_beliefs(a.tail, a.level)?
+        r.posteriors.push(try { weighed(prior, "Mean ${a.value}", a.value, "", a.against is .Some(_)) { p => bstats.mean_posterior(values, bstats.MeanBeliefs { prior: p, level: a.level, against: a.against ?? 0.0, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
+        note_priors(mut r)
+        r.numbers.push(try { summary(a.value, Group { name: "", missing: t.rows - values.len(), values: move values })? } catch { e => fail explained(e, "--value") })
+        note_shape(mut r, "describe the median and quartiles instead")
+        return r
+    }
     let (f, same) = try {
         (bstats.mean_test(values, bstats.TestOptions { tail: a.tail, level: a.level, against: a.against ?? 0.0 })?, same_within(a.margin, a.level, a.against ?? 0.0) { o => bstats.mean_test(values, o)? }?)
     } catch { e => fail explained(e, "--value") }
@@ -649,6 +698,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     let column = t.find(a.value, "--value")?
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
     if by is .Some(_) && a.against is .Some(_) { fail Problem { code: "conflicting_options", at: "--against", message: "with --by, groups are compared with each other", suggest: "leave out --against or --by" } }
+    let prior = proportion_prior(a)?
     // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
     let marks = hits(t, column, a.r#is)
     let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, marks, b), [], a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in marks if h is .Some(_)], missing: 0 }] }
@@ -661,6 +711,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     if found == 0 { fail not_there(t, column, a.r#is) }
     r.rows = .Some(Rows { read: t.rows, used })
     note_missing(mut r, t.rows - used, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
+    if a.bayes { return believed(move r, a, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     // Each group's own proportion first. Without --against its p-value means nothing, and the sentence leaves it out.
     for i in 0..groups.len() {

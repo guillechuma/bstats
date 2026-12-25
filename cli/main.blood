@@ -34,6 +34,7 @@ Examples (from the repository root):
   bstats compare examples/penguins.csv --value body_mass_g --by species --method mann-whitney
   bstats compare examples/penguins.csv --value body_mass_g --by sex --by species
   bstats compare examples/penguins.csv --value body_mass_g --by species --group Adelie --group Chinstrap --margin 150
+  bstats compare examples/penguins.csv --value body_mass_g --by sex --bayes --margin 500
   bstats paired examples/pain.csv --before week0 --after week8
   bstats repeated examples/pain.csv --column week0 --column week4 --column week8
   bstats repeated examples/pain_rows.csv --value pain --subject subject --time week
@@ -127,11 +128,13 @@ pub struct CompareArgs {
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Column with the groups. Repeat it for a second category, to see whether the differences between the first groups depend on it") pub by: Vec<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group. With two --by columns, write COLUMN=GROUP") pub group: Vec<str>
-    @cli.Command(help: "welch compares means, mann-whitney compares ranks. With 3 or more groups, the matching test of all at once comes first", default: "welch") pub method: CompareMethod
+    @cli.Command(help: "welch compares means and is used unless given, mann-whitney compares ranks. With 3 or more groups, the matching test of all at once comes first") pub method: Option<CompareMethod>
     @cli.Command(value_name: "NUMBER", help: "Ask whether groups are the same, give or take this much: the largest difference that doesn't matter (equivalence)") pub margin: Option<f64>
     @cli.Command(help: "Ask whether the first group is greater or less than the second", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was likely to be before the data. With 0.707, which is used unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -149,6 +152,8 @@ pub struct PairedArgs {
     @cli.Command(value_name: "NUMBER", help: "Ask whether nothing changed, give or take this much: the largest change that doesn't matter (equivalence)") pub margin: Option<f64>
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was likely to be before the data. With 0.707, which is used unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -186,6 +191,8 @@ pub struct MeanArgs {
     @cli.Command(value_name: "NUMBER", help: "Ask whether the mean is the same as --against, give or take this much (equivalence)") pub margin: Option<f64>
     @cli.Command(help: "Ask whether the mean is greater or less than --against", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how far the mean was likely to be from --against before the data. With 0.707, which is used with --against unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -200,6 +207,9 @@ pub struct ProportionArgs {
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(value_name: "NUMBER", help: "With --bayes: give the probability of a difference no larger than this, from 0 to 1, which is the largest that doesn't matter") pub margin: Option<f64>
+    @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: what was known before, as YES,NO: 2,8 is like having seen 2 yes and 8 no. 1,1, which is used unless given, takes every proportion to be as likely, and so does flat") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 

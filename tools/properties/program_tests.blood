@@ -21,6 +21,13 @@ priv const COMMANDS: [str; 59] = [
     "resemble f.csv --value a", "resemble f.csv --value a --counts"
 ]
 
+/// The same for `--bayes`. They take longer, so they have properties of their own. The last three are about proportions.
+priv const BELIEFS: [str; 10] = [
+    "compare f.csv --value a --by g --bayes", "compare f.csv --value a --by g --bayes --prior flat --margin 1", "compare f.csv --value a --by g --bayes --prior 0.2", "paired f.csv --before a --after b --bayes --margin 0.5"
+    "paired f.csv --before a --after b --bayes --prior flat", "mean f.csv --value a --bayes", "mean f.csv --value a --bayes --against 1 --margin 1", "proportion f.csv --value a --is 1 --bayes --against 0.3 --margin 0.1"
+    "proportion f.csv --value a --is 1 --by g --bayes --margin 0.1", "proportion f.csv --value a --is 1 --by g --bayes --prior 0.5,7"
+]
+
 /// Each distribution with the options it needs.
 priv const DISTRIBUTIONS: [str; 17] = [
     "normal --mean --sd", "t --df", "chi-squared --df", "f --df --df2", "beta --a --b", "gamma --a --b", "weibull --a --b", "exponential --mean", "log-normal --mean --sd", "uniform --low --high"
@@ -51,17 +58,27 @@ priv fn ran(command: str, text: str) -> (u8, str) fails { std.sys.IoError, std.M
     }
 }
 
+/// Runs a command on a file, and says whether that gave an answer or an explanation.
+priv fn answers(mut t: std.Tape, command: str) -> bool {
+    let text = file(mut t)
+    t.show("command", command)
+    t.show("file", text)
+    let (code, out) = (try ran(command, text)).ok() ?? return false
+    t.show("printed", out)
+    let readable = (try std.json.format_pretty(out)) is .Ok(_)
+    readable && if code == 0 { out.starts_with(r#"{"ok":true"#) } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
+}
+
 test "the program answers or explains" {
-    verify.property(seed: 20, trials: 6000) { mut t =>
-        let command = COMMANDS[t.pick(59)]
-        let text = file(mut t)
-        t.show("command", command)
-        t.show("file", text)
-        let (code, out) = (try ran(command, text)).ok() ?? return false
-        t.show("printed", out)
-        let readable = (try std.json.format_pretty(out)) is .Ok(_)
-        readable && if code == 0 { out.starts_with(r#"{"ok":true"#) } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
-    }
+    verify.property(seed: 20, trials: 6000) { mut t => let command = COMMANDS[t.pick(59)]; answers(mut t, command) }
+}
+
+test "the program answers or explains with --bayes for means" {
+    verify.property(seed: 32, trials: 400) { mut t => let command = BELIEFS[t.pick(7)]; answers(mut t, command) }
+}
+
+test "the program answers or explains with --bayes for proportions" {
+    verify.property(seed: 33, trials: 80) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
 }
 
 test "every distribution answers or explains" {

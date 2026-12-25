@@ -1,0 +1,201 @@
+/// Answers of `--bayes`: how probable something is after seeing the data, and how much of that comes from the prior.
+namespace bstats_cli
+
+/// The prior for a mean or a difference between means. Without something to compare a mean with, only a flat one makes sense.
+priv fn mean_prior(bayes: bool, given_prior: Option<str>, compared: bool) -> bstats.MeanPrior fails { Problem } {
+    needs_bayes(bayes, given_prior)?
+    let text = given_prior ?? return if compared { bstats.MeanBeliefs {}.prior } else { .Flat }
+    if squash(text) == "flat" { return .Flat }
+    let width = number_in(text) ?? fail Problem { code: "invalid_value", at: "--prior", message: "`$text` is not a prior for a mean", suggest: "a number of standard deviations such as 0.707, or flat" }
+    if !compared { fail Problem { code: "missing_option", at: "--against", message: "a prior with a width needs a value to be around", suggest: "--against 100, or --prior flat" } }
+    if !(width >= 1.0e-6 && width <= 1.0e6) { fail Problem { code: "out_of_range", at: "--prior", message: "${given(width)} has to be above 0, and is in standard deviations", suggest: "--prior 0.707" } }
+    .Cauchy { width }
+}
+
+/// The prior for a proportion, and what else `proportion --bayes` can't go with.
+priv fn proportion_prior(a: ProportionArgs) -> bstats.dist.Beta fails { Problem } {
+    needs_bayes(a.bayes, a.prior)?
+    let flat = bstats.dist.Beta { a: 1.0, b: 1.0 }
+    if !a.bayes {
+        if a.margin is .Some(_) { fail Problem { code: "missing_option", at: "--margin", message: "for proportions, this is only there with --bayes", suggest: "add --bayes, or leave it out and read the interval" } }
+        return flat
+    }
+    check_beliefs(a.tail, a.level)?
+    if !(a.adjust is .Holm) { fail Problem { code: "conflicting_options", at: "--adjust", message: "--bayes has no p-values to correct", suggest: "leave out one of them" } }
+    if a.against is .Some(p) && !(p > 0.0 && p < 1.0) { fail Problem { code: "out_of_range", at: "--against", message: "with --bayes, ${given(p)} has to be between 0 and 1, and not 0 or 1 itself", suggest: "--against 0.5" } }
+    if a.margin is .Some(m) {
+        if !(m > 0.0 && m < 1.0) { fail Problem { code: "out_of_range", at: "--margin", message: "${given(m)} has to be between 0 and 1", suggest: "--margin 0.05 for 5 percentage points" } }
+        if a.against is .None && a.by is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the proportion should be the same as", suggest: "--against 0.5, or --by to compare groups" } }
+    }
+    let text = a.prior ?? return flat
+    if squash(text) == "flat" { return flat }
+    let parts: Vec<str> = [p.trim() for p in text.split(",")]
+    let numbers: Vec<f64> = [number_in(p) ?? -1.0 for p in parts]
+    if numbers.len() != 2 || !numbers.all({ x => x >= 0.1 && x <= 1.0e9 }) { fail Problem { code: "invalid_value", at: "--prior", message: "`$text` is not a prior for a proportion. It needs two numbers of at least 0.1", suggest: "--prior 2,8 for having seen 2 yes and 8 no before, or flat" } }
+    bstats.dist.Beta { a: numbers[0], b: numbers[1] }
+}
+
+priv fn needs_bayes(bayes: bool, prior: Option<str>) fails { Problem } {
+    if !bayes && prior is .Some(_) { fail Problem { code: "missing_option", at: "--prior", message: "only an answer with --bayes starts from a prior", suggest: "add --bayes" } }
+}
+
+priv fn check_beliefs(tail: bstats.dist.Tail, level: f64) fails { Problem } {
+    if !(tail is .TwoSided) { fail Problem { code: "conflicting_options", at: "--tail", message: "with --bayes, `probability` always has both directions", suggest: "leave out one of them" } }
+    if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
+}
+
+/// The posterior with one prior for a mean, and with the others that are reasonable. `compared` says whether there is something to compare it with.
+priv fn weighed(prior: bstats.MeanPrior, what: str, a: str, b: str, compared: bool, ask: bstats.MeanPrior -> bstats.Posterior fails E) -> Belief fails { E } {
+    let others: Vec<OtherBelief> = []
+    // Without a value to be around, there is no other prior to try.
+    if compared { for p in prior.others() { others.push(OtherBelief.of(ask(p)?)) } }
+    Belief.of(ask(prior)?, what, a, b, compared, others)
+}
+
+/// The proportions of one or more groups, and every difference between two of them.
+priv fn believed(move r: Report, a: ProportionArgs, prior: bstats.dist.Beta, spoken_names: Vec<str>, names: Vec<str>, counts: Vec<(u64, u64)>) -> Report fails { Problem } {
+    let priors: Vec<bstats.dist.Beta> = [prior]
+    for p in bstats.other_beta_priors(prior) { priors.push(p) }
+    let alone = a.by is .None
+    for i in 0..counts.len() {
+        let (h, n) = counts[i]
+        let found: Vec<bstats.Posterior> = try { [bstats.proportion_posterior(h, n, bstats.ProportionBeliefs { prior: p, level: a.level, against: a.against, margin: if alone { a.margin } else { .None } })? for p in priors] } catch { e => fail explained(e, "--is") }
+        let what = "Proportion of ${a.r#is}${if names[i] != "" { " in ${spoken_names[i]}" } else { "" }}, $h of $n"
+        r.posteriors.push(Belief.of(found[0], what, names[i], "", a.against is .Some(_), [OtherBelief.of(found[k]) for k in 1..found.len()]))
+    }
+    for i in 0..counts.len() { for j in i + 1..counts.len() {
+        let ((h, n), (k, m)) = (counts[i], counts[j])
+        let found: Vec<bstats.Posterior> = try { [bstats.proportion_difference_posterior(h, n, k, m, bstats.ProportionBeliefs { prior: p, level: a.level, margin: a.margin })? for p in priors] } catch { e => fail explained(e, "--is") }
+        r.posteriors.push(Belief.of(found[0], "Difference in proportion of ${a.r#is}, ${spoken_names[i]} minus ${spoken_names[j]}", names[i], names[j], true, [OtherBelief.of(found[k]) for k in 1..found.len()]))
+    } }
+    note_priors(mut r)
+    r
+}
+
+priv fn OtherBelief.of(p: bstats.Posterior) -> OtherBelief { OtherBelief { prior: shown(p), median: p.median, credible_interval: p.credible, probability: p.sides, equivalence: p.closeness, bayes_factor: p.bayes_factor } }
+
+priv fn Belief.of(p: bstats.Posterior, what: str, a: str, b: str, compared: bool, move others: Vec<OtherBelief>) -> Belief {
+    let x = Belief { says: "", a: a.clone(), b: b.clone(), measure: p.measure, prior: shown(p), observed: p.observed, median: p.median, credible_interval: p.credible, probability: if compared { p.sides } else { .None }, equivalence: if compared { p.closeness } else { .None }, bayes_factor: p.bayes_factor, n: p.n, other_priors: move others }
+    x.says = x.sentence(what)
+    x
+}
+
+/// What the prior takes to be likely, in words.
+priv fn shown(p: bstats.Posterior) -> PriorShown {
+    match p.prior {
+        .Mean(.Flat) => PriorShown { kind: "flat", says: "every value is as likely (flat)" }
+        .Mean(.Cauchy { width }) => PriorShown { kind: "cauchy", width: .Some(width), says: "as probably within ${short(width)} standard deviations of ${given((p.sides ?? bstats.Sides { against: 0.0, above: 0.0, below: 0.0 }).against)} as further away (Cauchy)" }
+        .Proportion(b) => PriorShown { kind: "beta", yes: .Some(b.a), no: .Some(b.b), says: if b.a == 1.0 && b.b == 1.0 { "every proportion is as likely (beta 1, 1)" } else { "like having seen ${given(b.a)} yes and ${given(b.b)} no before (beta ${given(b.a)}, ${given(b.b)})" } }
+    }
+}
+
+/// A probability that never looks certain.
+priv fn probability_text(p: f64) -> str { if p > 0.9999 { "more than 99.99%" } else if p < 0.0001 { "less than 0.01%" } else { percent(p) } }
+
+
+priv fn Belief.is_proportion(b: Belief) -> bool { b.measure is .Proportion | .ProportionDifference }
+
+/// What it is compared with, as a percentage for a proportion.
+priv fn Belief.place(b: Belief, against: f64) -> str { if b.is_proportion() && against != 0.0 { percent_given(against) } else { given(against) } }
+
+priv fn Belief.sentence(b: Belief, what: str) -> str {
+    let i = b.credible_interval
+    let wide = i.high - i.low
+    let show = if b.is_proportion() { [percent_within(b.median, wide), percent_within(i.low, wide), percent_within(i.high, wide)] } else { [within(b.median, wide), within(i.low, wide), within(i.high, wide)] }
+    let out = "$what: ${show[0]} (${percent_given(i.level)} credible interval ${show[1]} to ${show[2]})"
+    if b.probability is .Some(s) {
+        let up = s.above >= s.below
+        out.push(". It is ${if up { "above" } else { "below" }} ${b.place(s.against)} with a probability of ${probability_text(s.above.max(s.below))}")
+    }
+    if b.equivalence is .Some(c) {
+        let size = if b.is_proportion() { "${given((c.margin * 1.0e12).round() / 1.0e10)} percentage points" } else { given(c.margin) }
+        out.push(", and no more than $size ${if (b.probability ?? bstats.Sides { against: 0.0, above: 0.0, below: 0.0 }).against == 0.0 { "either way" } else { "away from it" }} with a probability of ${probability_text(c.within)}")
+    }
+    if b.bayes_factor is .Some(f) {
+        let little = if speaks(f) == 0 { ", which says little" } else { "" }
+        out.push(if f.log10.abs() < 0.002 { ". The data is as probable with a difference as without one, which says nothing" } else if f.log10 > 0.0 { ". The data is ${plain_factor(f.log10)} times as probable with a difference as without one$little" } else { ". The data is ${plain_factor(-f.log10)} times as probable without a difference as with one$little" })
+        out.push(" (Bayes factor)")
+    }
+    out.push(". Prior: ${b.prior.says}")
+    out
+}
+
+// ---- How much the prior matters
+
+/// The Bayes factor from which on data is mostly said to speak for something.
+priv const SPEAKS: f64 = 3.0
+
+/// Which side of the interval the value to compare with is on, or 0 when it is inside.
+priv fn side_of(s: bstats.Sides, out: f64) -> i64 { if s.below < out { 1 } else if s.above < out { -1 } else { 0 } }
+
+/// Whether the data speaks for a difference, against one, or for neither.
+priv fn speaks(f: bstats.BayesFactor) -> i64 { if f.log10 >= std.f64.log10(SPEAKS) { 1 } else if f.log10 <= -std.f64.log10(SPEAKS) { -1 } else { 0 } }
+
+/// Whether another prior changes what is concluded: which side of `against` the interval leaves out, or whether the data speaks for or against a difference.
+priv fn Belief.turns(b: Belief) -> bool {
+    let out = (1.0 - b.credible_interval.level) / 2.0
+    for o in b.other_priors {
+        if b.probability is .Some(s) && o.probability is .Some(q) && side_of(s, out) != side_of(q, out) { return true }
+        if o.bayes_factor is .Some(f) && b.bayes_factor is .Some(g) && speaks(f) != speaks(g) { return true }
+    }
+    false
+}
+
+/// `97.1% to 98.4%`, or one of them when they look the same.
+priv fn span(low: str, high: str) -> str { if low == high { low.clone() } else { "$low to $high" } }
+
+/// What changes with the other priors.
+priv fn Belief.spans(b: Belief) -> str {
+    let parts: Vec<str> = []
+    if b.probability is .Some(s) {
+        let up = s.above >= s.below
+        let (low, high): (f64, f64) = (1.0, 0.0)
+        for o in b.other_priors { if o.probability is .Some(q) { let p = if up { q.above } else { q.below }; low = low.min(p); high = high.max(p) } }
+        parts.push("the probability that it is ${if up { "above" } else { "below" }} ${b.place(s.against)} is ${span(probability_text(low), probability_text(high))}")
+    } else {
+        let (low, high): (f64, f64) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        for o in b.other_priors { low = low.min(o.median); high = high.max(o.median) }
+        let wide = b.credible_interval.high - b.credible_interval.low
+        parts.push("it is ${if b.is_proportion() { span(percent_within(low, wide), percent_within(high, wide)) } else { span(within(low, wide), within(high, wide)) }}")
+    }
+    let (low, high): (f64, f64) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for o in b.other_priors { if o.bayes_factor is .Some(f) { low = low.min(f.log10); high = high.max(f.log10) } }
+    if low <= high {
+        parts.push(if low >= 0.0 { "the data is ${span(plain_factor(low), plain_factor(high))} times as probable with a difference as without one" } else if high <= 0.0 { "the data is ${span(plain_factor(-high), plain_factor(-low))} times as probable without a difference as with one" }
+            else { "the data is from ${plain_factor(-low)} times as probable without a difference to ${plain_factor(high)} times as probable with one" })
+    }
+    std.text.join(parts, ", and ")
+}
+
+/// How many times as probable. From a million on only the power of ten.
+priv fn plain_factor(log10: f64) -> str { if log10.abs() < 6.0 { short(std.f64.pow(10.0, log10)) } else { "10^${given(log10.round())}" } }
+
+/// The other priors, in words.
+priv fn tried(b: Belief) -> str {
+    match b.prior.kind {
+        "flat" => "with priors that expect a difference of about 0.35, 0.71 or 1.4 standard deviations"
+        "cauchy" => "with a prior half or twice as wide, or a flat one"
+        _ => if b.other_priors.len() > 2 { "with a prior that counts half or twice as much, or a flat one" } else { "with a prior that counts half or twice as much" }
+    }
+}
+
+/// Says for every report how much the prior matters. It is never silent, because an answer can come from the prior alone.
+priv fn note_priors(mut r: Report) {
+    let many = r.posteriors.len()
+    let turned: Vec<str> = []
+    let pairs: u64 = 0
+    for b in r.posteriors { if b.b != "" { pairs += 1 }; if b.turns() { turned.push(if b.b != "" { "${b.a} minus ${b.b}" } else { b.a.clone() }) } }
+    if many == 0 { return }
+    let first = tried(r.posteriors[0])
+    if r.posteriors[0].other_priors.len() == 0 {
+        r.note("prior", "with a flat prior, this is the same interval that the command gives without --bayes", "--against, to see how probable it is that the mean is above or below a value")
+    } else if many == 1 {
+        let spans = r.posteriors[0].spans()
+        if turned.len() > 0 { r.note("prior_matters", "the conclusion depends on the prior: $first, $spans", "say so, and choose the prior by what was known before the data") } else { r.note("prior", "$first, $spans", "") }
+    } else if turned.len() > 0 {
+        r.note("prior_matters", "the conclusion depends on the prior for ${listed(turned)}: $first, it is another one. `other_priors` has the numbers", "say so, and choose the prior by what was known before the data")
+    } else {
+        r.note("prior", "$first, no conclusion changes. `other_priors` has the numbers", "")
+    }
+    if pairs > 1 { r.note("several_comparisons", "nothing here is corrected for making $pairs comparisons, and the most striking of them is probably exaggerated", "") }
+}

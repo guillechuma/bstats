@@ -5,7 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import logistic, poisson
-import survival
+import survival, bayes
 from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
@@ -28,6 +28,20 @@ def assumed(c):
     if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
     if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); return dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}
     return {"change."+k:v for k,v in change(*c["counts"][0],c["tail"],c["level"]).items()}
+def belief(c):
+    v={k[7:]:x for k,x in B[c["id"]].items() if k.startswith("belief.")}; q,lv=c["q"],c["level"]
+    if not v: return {}
+    if c["kind"]=="beliefs":
+        a,b,at=c["a"],c["b"] or None,c["against"]; d=bayes.distance(a,b,at); se=float(m.sqrt(d[2]/d[3]/d[1]))
+        if q[0]==0: tails=bayes.fast_flat(a,b) if b else (lambda t: lambda x:tuple(map(float,t(x))))(bayes.flat(a)); return bayes.looked(v,tails,lv,at,q[1],se*1e-3)
+        # Counted from what it is tested against, as the reference does.
+        near={k:x-at if k in("median","low","high") else x for k,x in v.items()}; ln,tails=bayes.cauchy(d,q[0]); o=bayes.looked(near,tails,lv,0.0,q[1],se*1e-3)
+        return {**{k:x+at if k in("median","low","high") else x for k,x in o.items()},"factor":ln/math.log(10)}
+    (h,n),*two=c["counts"]; a,b=q[0]+h,q[1]+n-h; sd=math.sqrt(a*b/(a+b+1))/(a+b)
+    if two:
+        (g,k),=two; r,s=q[0]+g,q[1]+k-g; at,ln=0.0,bayes.shares(h,n,g,k,q[0],q[1]); tails=lambda x:(bayes.fast_apart(r,s,a,b,-x),bayes.fast_apart(a,b,r,s,x))
+    else: at=c["against"]; ln=bayes.share(h,n,q[0],q[1],at); tails=bayes.beta_sides(a,b)
+    return {**bayes.looked(v,tails,lv,at,q[2],sd*1e-3*(1 if two else min(1,v["median"]/sd))),"factor":float(ln)/math.log(10)}
 def waited(c):
     o,q,lv={},c["q"],c["level"]; groups=list(zip(c["groups"],c["counts"])); root_=lambda v:float(survival.real(v)) if isinstance(v,F) else float(v)
     def put(k,names,vs): o.update({f"{k}.{n}":root_(v) for n,v in zip(names,vs) if v is not None})
@@ -63,6 +77,7 @@ several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
+believed=[c for c in C.values() if c["kind"] in("beliefs","parts")]; posteriors=pool.map(belief,believed,chunksize=2)
 others=[c for c in C.values() if c["kind"] in("shape","several","change")]; assumptions=pool.map(assumed,others,chunksize=4)
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
@@ -218,4 +233,5 @@ for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.
         judge(i,name+k,x if x is not None else math.inf)
 for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*zip(shapes,smoothed)]:
     for k,x in v.items(): judge(c["id"],k,x)
+for c,v in zip(believed,posteriors): out[c["id"]].update({"exact|belief."+k:x for k,x in v.items()})
 json.dump(out,open("exact.json","w"))

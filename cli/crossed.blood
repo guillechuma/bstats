@@ -12,7 +12,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     if a.by.len() > 2 { fail Problem { code: "too_many_categories", at: "--by", message: "compare takes one or two categories, and this gives ${a.by.len()}", suggest: "`bstats fit` with --x for each one takes any number into account" } }
     if a.by[0] == a.by[1] { fail Problem { code: "repeated_column", at: "--by", message: "`${a.by[0]}` is there twice" } }
     if a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "a margin is for one --by, where each pair of groups is one difference", suggest: "leave out --margin, or the second --by" } }
-    if a.method is .MannWhitney { fail Problem { code: "conflicting_options", at: "--method", message: "ranks can't tell whether one difference depends on another", suggest: "--method welch, or a single --by" } }
+    if a.how() is .MannWhitney { fail Problem { code: "conflicting_options", at: "--method", message: "ranks can't tell whether one difference depends on another", suggest: "--method welch, or a single --by" } }
     let values = t.numbers(t.find(a.value, "--value")?, "--value")?
     for g in a.group { let (name, _) = in_category(g, a.by)?; if !a.by.contains(name) { fail Problem { code: "unknown_column", at: "--group", message: "`$name` is not one of the --by columns", suggest: "--group ${word("${a.by[0]}=GROUP")}" } } }
     let (first, second) = (sides(t, a, a.by[0], values)?, sides(t, a, a.by[1], values)?)
@@ -32,13 +32,13 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
         least = std.num.min(least, n)
         most = std.num.max(most, n)
         let s = try { summary(a.value, g)? } catch { e => fail explained(e, "--value") }
-        if a.method is .Welch && s.min == s.max { fail Problem { code: "no_spread", at: "--value", message: "all values of ${g.name} are ${given(s.min)}, so there is no spread to compare with", suggest: "leave out a group with --group, or use --method pooled if the spreads should be the same" } }
+        if a.how() is .Welch && s.min == s.max { fail Problem { code: "no_spread", at: "--value", message: "all values of ${g.name} are ${given(s.min)}, so there is no spread to compare with", suggest: "leave out a group with --group, or use --method pooled if the spreads should be the same" } }
         r.numbers.push(move s)
     } }
     r.rows = .Some(Rows { read: t.rows, used })
     let groups: Vec<Vec<Vec<f64>>> = [[g.values.clone() for g in row] for row in cells]
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    let two = try { if a.method is .Pooled { bstats.pooled_two_way(groups)? } else { bstats.welch_two_way(groups)? } } catch { e => fail explained(e, "--value") }
+    let two = try { if a.how() is .Pooled { bstats.pooled_two_way(groups)? } else { bstats.welch_two_way(groups)? } } catch { e => fail explained(e, "--value") }
 
     // With two groups on a side, its difference is one number with an interval.
     let flat: Vec<Vec<f64>> = []
@@ -58,7 +58,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     let pairs = wide * first.groups.len() * (first.groups.len() - 1) / 2
     if pairs > MOST_PAIRS { r.note("too_many_pairs", "there are $pairs pairs of combinations, so they were not compared one by one", "choose fewer groups with --group") } else {
         for j in 0..wide { for i in 0..first.groups.len() { for k in i + 1..first.groups.len() {
-            let f = try { if a.method is .Pooled { bstats.pooled_test(groups[i][j], groups[k][j], o)? } else { bstats.welch_test(groups[i][j], groups[k][j], o)? } } catch { e => fail explained(e, "--value") }
+            let f = try { if a.how() is .Pooled { bstats.pooled_test(groups[i][j], groups[k][j], o)? } else { bstats.welch_test(groups[i][j], groups[k][j], o)? } } catch { e => fail explained(e, "--value") }
             r.answers.push(Answer { says: "", a: first.groups[i].clone(), b: first.groups[k].clone(), by: first.name.clone(), within: second.says(j), finding: move f, p_adjusted: .None })
         } } }
         finish_pairs(mut r, "Mean difference in ${a.value}", first.name, a.adjust)?
@@ -66,16 +66,16 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     note_missing(mut r, t.rows - used, "had no `${a.value}`, `${first.name}` or `${second.name}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     if two.interaction.p < 0.05 { r.note("depends_on_the_other", "the difference between groups of `${first.name}` is not the same for every `${second.name}`, so the averages in `categories` hide that", "read each answer for its own `${second.name}`") }
     // In simulations of 4 by 6 groups with 3 values each, 9% had p < 0.05 without any interaction.
-    if a.method is .Welch && least < 8 && two.interaction.df > 6.0 { r.note("small_combinations", "with this many combinations and as few as $least values in one, the p-value of the interaction is somewhat too low", "choose fewer groups with --group, or collect more") }
+    if a.how() is .Welch && least < 8 && two.interaction.df > 6.0 { r.note("small_combinations", "with this many combinations and as few as $least values in one, the p-value of the interaction is somewhat too low", "choose fewer groups with --group, or collect more") }
     if least < most { r.note("different_sizes", "combinations have from $least to $most values, and each one counts equally in the averages", "") }
     if !(a.tail is .TwoSided) { r.note("overall_has_no_direction", "only the pairs use --tail. The other tests have no direction", "") }
     note_shape(mut r, "look at the values with `bstats describe --histogram`")
-    if a.method is .Pooled { note_uneven(mut r) }
+    if a.how() is .Pooled { note_uneven(mut r) }
     r
 }
 
 priv fn contrast(a: CompareArgs, groups: Vec<Vec<f64>>, weights: Vec<f64>) -> bstats.Finding fails { Problem } {
-    try { if a.method is .Pooled { bstats.pooled_contrast_test(groups, weights, level: a.level)? } else { bstats.contrast_test(groups, weights, level: a.level)? } } catch { e => fail explained(e, "--value") }
+    try { if a.how() is .Pooled { bstats.pooled_contrast_test(groups, weights, level: a.level)? } else { bstats.contrast_test(groups, weights, level: a.level)? } } catch { e => fail explained(e, "--value") }
 }
 
 priv fn on_average(value: str, s: Sides, other: Sides, move found: bstats.Overall, move difference: Option<bstats.Finding>) -> CategoryAnswer {

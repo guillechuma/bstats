@@ -57,8 +57,13 @@ struct WithinCase { name: str, strata: Vec<Vec<WaitGroup>>, expected: Vec<f64>, 
 /// `rows` has the columns at each of `at`.
 @derive(std.Json)
 struct CurveCase { name: str, xs: Vec<f64>, count: u64, knots: Vec<f64>, at: Vec<f64>, rows: Vec<Vec<f64>> }
+/// `want` has the median and the ends of the credible interval, the probability above and below `against`, and that of being within the margin, above and below it.
 @derive(std.Json)
-struct Answers { within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct BeliefCase { name: str, a: Vec<f64>, b: Vec<f64>, width: Option<f64>, level: f64, against: f64, margin: f64, factor: Option<f64>, want: Vec<f64> }
+@derive(std.Json)
+struct PartsCase { hits: Vec<u64>, prior: Vec<f64>, level: f64, against: Option<f64>, margin: f64, factor: f64, want: Vec<f64> }
+@derive(std.Json)
+struct Answers { beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -346,4 +351,29 @@ test "regressions match statsmodels" {
         let got = [m.value, m.interval.low, m.interval.high, n.interval.low, n.interval.high]
         for k in 0..5 { assert near("${c.name} at $k", got[k], c.at[k]) }
     }
+}
+
+/// Whether a posterior has the numbers it should.
+priv fn believes(name: str, p: Posterior, want: Vec<f64>, factor: Option<f64>) -> bool {
+    let (s, c) = (p.sides ?? return false, p.closeness ?? return false)
+    let got = [p.median, p.credible.low, p.credible.high, s.above, s.below, c.within, c.above, c.below]
+    let ok = true
+    for i in 0..8 { if !near("$name number $i${if i > 2 { " p" } else { "" }}", got[i], want[i]) { ok = false } }
+    if factor is .Some(f) { ok = near("$name Bayes factor", (p.bayes_factor ?? return false).log10, f / 10.0f64.ln()) && ok }
+    ok && p.bayes_factor.is_some() == factor.is_some()
+}
+
+test "posteriors match integrals over every spread and every true value" {
+    let bad: u64 = 0
+    for c in answers()?.beliefs {
+        let prior: MeanPrior = if c.width is .Some(w) { .Cauchy { width: w } } else { .Flat }
+        let o = MeanBeliefs { prior, level: c.level, against: c.against, margin: .Some(c.margin) }
+        if !believes(c.name, if c.b.len() == 0 { mean_posterior(c.a, o)? } else { difference_posterior(c.a, c.b, o)? }, c.want, c.factor) { bad += 1 }
+    }
+    for c in answers()?.parts {
+        let o = ProportionBeliefs { prior: dist.Beta { a: c.prior[0], b: c.prior[1] }, level: c.level, against: c.against, margin: .Some(c.margin) }
+        let h = c.hits.clone()
+        if !believes("${h[0]} of ${h[1]}", if h.len() == 2 { proportion_posterior(h[0], h[1], o)? } else { proportion_difference_posterior(h[0], h[1], h[2], h[3], o)? }, c.want, .Some(c.factor)) { bad += 1 }
+    }
+    assert bad == 0
 }

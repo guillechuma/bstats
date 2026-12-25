@@ -9,13 +9,14 @@
 What they don't have, such as intervals for a median difference, is worked out here by its definition,
 with a list of every pair. The tests compare with the committed file and don't need Python.
 """
-import json, math, pathlib, random
+import json, math, multiprocessing, pathlib, random
+from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
 from likelihood import logistic, poisson
-import survival
+import bayes, survival
 from statsmodels.api import GLM, OLS, Logit, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
@@ -703,6 +704,27 @@ def event_power(ratio, events, share, tail, level):
 
 
 data["powers"] += [event_power(2.0, 65.0, 0.5, "two_sided", 0.95), event_power(0.7, 200.5, 0.25, "less", 0.9), event_power(1.1, 30.0, 0.5, "greater", 0.99), event_power(0.5, 20.0, 0.5, "two_sided", 0.95)]
+# These have random numbers of their own, so that the cases above stay as they are.
+own = random.Random(9)
+some = lambda n, mean, sd, digits=2: [round(own.gauss(mean, sd), digits) for _ in range(n)]
+MEDIUM = 0.7071067811865476
+beliefs = [
+    (("one, a difference", some(12, 101.5, 3)), {"width": MEDIUM, "against": 100.0}),
+    (("one, none", some(40, 0, 1)), {"width": 1.0, "margin": 0.2, "level": 0.9}),
+    (("one, flat", some(9, 5, 2)), {"against": 4.0}),
+    (("two values", [1.0, 2.5]), {"width": 0.5, "margin": 0.5}),
+    (("two groups", some(14, 10, 2), some(9, 7.5, 2), MEDIUM), {}),
+    (("two groups, strong", some(60, 30, 2), some(80, 20, 2), 1.4142135623730951, 0.99), {"margin": 9.0}),
+    (("two groups, flat, spreads of their own", some(6, 10, 5), some(30, 8, 1)), {}),
+    (("two groups, flat, very few", [3.0, 4.5], [1.0, 1.75, 2.5]), {"level": 0.8}),
+]
+parts = [
+    (((7, 20),), {"against": 0.5}), (((0, 15), (0.5, 0.5)), {"against": 0.1}), (((310, 1000), (2.0, 8.0), 0.9, 0.3), {}),
+    (((12, 80, 5, 78),), {}), (((0, 9, 4, 10), (0.5, 0.5), 0.9), {}), (((30, 400, 3, 7), (3.0, 1.5), 0.99), {"margin": 0.1}), (((20, 20, 11, 12),), {"margin": 0.2}),
+]
+# Each takes up to 15 seconds.
+with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
+    data["beliefs"], data["parts"] = [[j.result() for j in [pool.submit(f, *a, **k) for a, k in cases]] for f, cases in ((bayes.mean_case, beliefs), (bayes.share_case, parts))]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

@@ -1,4 +1,4 @@
-/// Finding the number that gives an answer, when there is no formula for it.
+/// Finding the number that gives an answer, or the area under a curve, when there is no formula for it.
 namespace bstats
 
 /// Where `f`, which rises, passes 0 between `low` and `high`, to the last digit. When it never does, the end that
@@ -14,4 +14,56 @@ pub fn crossing(low: f64, high: f64, f: f64 -> f64 fails E) -> f64 fails { E } {
         if f(mid)? < 0.0 { below = mid } else { above = mid }
     }
     above
+}
+
+/// A narrow part of the area under a curve: where it is, and the log of its area.
+@derive(Copy, Eq, Show)
+pub struct Slice { pub at: f64, pub ln_area: f64 }
+
+/// Cuts the area under `exp(f)` into slices that add up to all of it, to about 14 digits. For a smooth `f` with one peak, anywhere
+/// near `start` or uphill from there, that keeps going down on both sides at least as fast as a straight line. The slices
+/// go on until `f` is `below` and `above` less than at its peak, on the lower and on the higher side of it. `first` is how wide they are to
+/// begin with, compared with the peak, and is halved until the area stays the same. Slices that something else is added up over, such as
+/// the parts of a `dist.Blend`, need 1/16, because that can change faster than `f`.
+///
+///     bstats.ln_area(bstats.slices(1.0) { x => -0.5 * x * x })
+pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.25, f: f64 -> f64) -> Vec<Slice> {
+    let (at, top, step) = (start, f(start), 1.0f64)
+    if !(top > std.f64.NEG_INFINITY) { return [] }
+    // Uphill, and then to the step that goes down by about a half.
+    for _ in 0..2000 {
+        let (left, right) = (f(at - step), f(at + step))
+        if right > top && right >= left { at += step; top = right; step *= 1.5; continue }
+        if left > top { at -= step; top = left; step *= 1.5; continue }
+        let down = top - left.max(right)
+        if down > 1.0 { step *= 0.5 } else if down < 0.25 { step *= 1.5 } else { break }
+    }
+    // Steps that grow with the distance make the ends fall off faster than any straight line does, and for such a curve
+    // halving the steps doubles the number of right digits.
+    let (fine, last): (f64, f64) = (first, std.f64.INFINITY)
+    while true {
+        let out: Vec<Slice> = []
+        for (side, enough) in [(-1.0f64, below), (1.0, above)] {
+            for i in (if side > 0.0 { 0u64 } else { 1u64 })..100000 {
+                let u = i.to_f64() * fine
+                let x = at + side * step * std.f64.sinh(u)
+                let y = f(x)
+                if !(y > top - enough) && i > 3 { break }
+                if y > std.f64.NEG_INFINITY { out.push(Slice { at: x, ln_area: y + (step * fine * std.f64.cosh(u)).ln() }) }
+            }
+        }
+        let whole = ln_area(out)
+        if (whole - last).abs() < 1.0e-9 || fine < 0.002 { return out }
+        last = whole
+        fine *= 0.5
+    }
+    []
+}
+
+/// The log of the area of all slices together. It is the log because the area itself can be too large or too small for a number.
+pub fn ln_area(parts: [Slice]) -> f64 {
+    let most = std.f64.NEG_INFINITY
+    for s in parts { most = most.max(s.ln_area) }
+    if most == std.f64.NEG_INFINITY { return most }
+    most + sum([(s.ln_area - most).exp() for s in parts]).ln()
 }

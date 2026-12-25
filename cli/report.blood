@@ -110,6 +110,40 @@ pub struct Answer {
 @derive(Copy, std.Json)
 pub struct Same { margin: f64, p: f64, @std.Json(omit_empty) p_adjusted: Option<f64> = .None, interval: bstats.Interval }
 
+/// What is known about a true value after seeing the data, and what was known before.
+@derive(std.Json)
+pub struct Belief {
+    says: str
+    /// About `a`, or about `a` minus `b`.
+    @std.Json(omit_empty) a: str
+    @std.Json(omit_empty) b: str
+    measure: bstats.Measure
+    prior: PriorShown
+    observed: f64
+    median: f64
+    credible_interval: bstats.Interval
+    @std.Json(omit_empty) probability: Option<bstats.Sides>
+    @std.Json(omit_empty) equivalence: Option<bstats.Closeness>
+    @std.Json(omit_empty) bayes_factor: Option<bstats.BayesFactor>
+    n: u64
+    /// The same with other reasonable priors.
+    @std.Json(omit_empty) other_priors: Vec<OtherBelief>
+}
+
+@derive(std.Json)
+pub struct OtherBelief {
+    prior: PriorShown
+    median: f64
+    credible_interval: bstats.Interval
+    @std.Json(omit_empty) probability: Option<bstats.Sides>
+    @std.Json(omit_empty) equivalence: Option<bstats.Closeness>
+    @std.Json(omit_empty) bayes_factor: Option<bstats.BayesFactor>
+}
+
+/// A prior by its name, its numbers and what it takes to be likely.
+@derive(Eq, std.Json)
+pub struct PriorShown { kind: str, @std.Json(omit_empty) width: Option<f64> = .None, @std.Json(omit_empty) yes: Option<f64> = .None, @std.Json(omit_empty) no: Option<f64> = .None, says: str }
+
 /// An answer about several groups at once.
 @derive(std.Json)
 pub struct OverallAnswer { says: str, @std.Json(flatten) found: bstats.Overall }
@@ -228,6 +262,8 @@ pub struct Report {
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
     @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) answers: Vec<Answer>
+    /// From `--bayes`, instead of answers.
+    @std.Json(omit_empty) posteriors: Vec<Belief> = []
     @std.Json(omit_empty) line: Option<LineModel>
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
@@ -458,6 +494,7 @@ fn Report.to_text(r: Report) -> str {
     for c in r.categories { parts.push(c.says.clone()) }
     for c in r.curves { parts.push(c.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }
+    for b in r.posteriors { parts.push(b.says.clone()) }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
     for p in r.predicted {

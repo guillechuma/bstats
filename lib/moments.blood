@@ -71,6 +71,8 @@ pub fn Moments.distances(m: Moments, xs: [f64]) -> Vec<f64> { [(x - m.center) - 
 pub fn Moments.count(m: Moments) -> u64 { m.n }
 /// NaN when there are no values.
 pub fn Moments.mean(m: Moments) -> f64 { if m.n == 0 { std.f64.NAN } else { m.center + m.fine } }
+/// How far the mean is above `x`, without losing digits when both are large.
+pub fn Moments.above(m: Moments, x: f64) -> f64 { (m.center - x) + m.fine }
 /// This mean minus another, with digits that subtracting the two means would lose.
 pub fn Moments.minus(m: Moments, other: Moments) -> f64 { (m.center - other.center) + (m.fine - other.fine) }
 pub fn Moments.min(m: Moments) -> f64 { m.least }
