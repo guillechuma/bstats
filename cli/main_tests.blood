@@ -213,6 +213,99 @@ test "where chooses rows" {
     }
 }
 
+test "odd files are read or refused, and never misread" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Two names that only differ in letters that aren't UTF-8 must not become one group.
+        std.sys.Fs.write("latin.csv", b"g,x\ncaf\xe9,1\ncaf\xe9,2\ncaf\xe8,11\ncaf\xe8,12\n")?
+        let (code, out) = bstats_with(["compare", "latin.csv", "--value", "x", "--by", "g"])?
+        assert code == 1 && out.contains("not_utf8") && out.contains("line 2") && out.contains("iconv")
+        std.sys.Fs.write("wide.csv", b"\xff\xfea\x00,\x00b\x00\n\x00")?
+        assert bstats_with(["describe", "wide.csv"])?.1.contains("UTF-16")
+        // Empty lines are not rows, but between the values of one column they are missing ones.
+        for text in ["a,b\n1,2\n3,4\n\n", "a,b\r\n1,2\r\n\r\n3,4\r\n\r\n", "\na,b\n\n1,2\n3,4"] {
+            std.sys.Fs.write("lines.csv", std.bytes.of_str(text))?
+            assert bstats_with(["describe", "lines.csv"])?.1.contains(r#""rows":{"read":2,"used":2}"#)
+        }
+        std.sys.Fs.write("one.csv", std.bytes.of_str("x\n1\n\n3\n\n\n"))?
+        assert bstats_with(["describe", "one.csv"])?.1.contains(r#""rows":{"read":3,"used":3}"#) && bstats_with(["mean", "one.csv", "--value", "x"])?.1.contains("rows_left_out")
+        // Words for a missing value that could be a group.
+        std.sys.Fs.write("none.csv", std.bytes.of_str("g,x\nNone,1\nNone,2\nNone,4\nDrug,11\nDrug,12\nDrug,15\nB,3\nB,4\nB,9\nna,1\n"))?
+        let said = bstats_with(["compare", "none.csv", "--value", "x", "--by", "g"])?.1
+        assert said.contains("word_for_missing") && said.contains("`None` in `g` is taken as a missing value, in 3 rows") && !said.contains(r#""na""#)
+        assert bstats_with(["compare", "none.csv", "--value", "x", "--by", "g", "--where", "g!=B"])?.1.contains("`None` in `g`") == false
+        std.sys.Fs.write("two.csv", std.bytes.of_str("g,x\nNone,1\nNone,2\nDrug,11\nDrug,12\n"))?
+        let (stopped, why) = bstats_with(["compare", "two.csv", "--value", "x", "--by", "g"])?
+        assert stopped == 1 && why.contains("`None` in `g` is taken as a missing value")
+    }
+}
+
+test "suggested commands keep names and rows" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let text = "s,my score,the group,a=b,g=h,y,n\n"
+        for i in 0..40u64 { text.push("${["m", "f"][i / 20]},${i % 3 % 2},${["one", "two"][i % 2]},${(i * 7) % 11},${["p=1", "q"][i / 2 % 2]},${(i * 5) % 17},${i}\n") }
+        std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
+        let out = bstats_with(["compare", "f.csv", "--value", "my score", "--by", "the group", "--where", "s=m"])?.1
+        assert out.contains(r#"bstats proportion FILE --where \"s=m\" --value \"my score\" --is 1 --by \"the group\""#)
+        // Errors keep the rows too.
+        assert bstats_with(["compare", "f.csv", "--value", "y", "--by", "n", "--where", "s=m"])?.1.contains(r#"bstats relate FILE --where \"s=m\" --x n --y y"#)
+        // Names with a = in them.
+        let (code, both) = bstats_with(["fit", "f.csv", "--y", "y", "--x", "a=b", "--x", "g=h", "--at", "a=b=3, g=h=p=1", "--reference", "g=h=q"])?
+        assert code == 0 && both.contains(r#""predicted""#) && both.contains("p=1 minus q")
+        assert bstats_with(["compare", "f.csv", "--value", "y", "--by", "g=h", "--by", "s", "--group", "g=h=q", "--group", "g=h=p=1"])?.0 == 0
+        // Twice is a mistake, and not the last one.
+        for wrong in [["--at", "a=b=3,a=b=4,g=h=q"], ["--reference", "g=h=q"]] {
+            let args: Vec<str> = ["fit", "f.csv", "--y", "y", "--x", "a=b", "--x", "g=h", wrong[0].clone(), wrong[1].clone()]
+            if wrong[0] == "--reference" { args.push("--reference"); args.push("g=h=p=1") }
+            let (code, why) = bstats_with(args)?
+            assert code == 1 && why.contains("repeated_option")
+        }
+        assert bstats_with(["fit", "f.csv", "--y", "y", "--x", "n", "--at", "n = 20"])?.0 == 0
+        // The place in the file, and not among the rows chosen.
+        std.sys.Fs.write("bad.csv", std.bytes.of_str("s,x,g\nm,1,a\nm,2,a\nf,3,a\nf,4,b\nf,oops,b\nf,6,b\n"))?
+        for extra in [["--level", "0.95"], ["--where", "s=f"]] { assert bstats_with(["compare", "bad.csv", "--value", "x", "--by", "g", extra[0].clone(), extra[1].clone()])?.1.contains("`oops` in row 5") }
+        assert load("bad.csv", ["x<>1"])?.rows == 5
+        assert word("a b") == "\"a b\"" && word("x") == "x" && word("été") == "été" && word("") == "\"\"" && quoted("a\"b") == "'a\"b'" && quoted("it's $$5") == "'it'\\''s $$5'" && word("-x") == "\"-x\""
+    }
+}
+
+test "nothing that was asked is left out without a word" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str("g,h,x,y,one\na,p,1,1,5\na,q,2,1.0,5\n,p,3,0,5\nb,q,4,0,5\nb,p,5,1,5\nb,q,7,0,5\n"))?
+        let out = bstats_with(["describe", "d.csv", "--by", "g"])?.1
+        assert out.contains(r#""rows":{"read":6,"used":5}"#) && out.contains("1 row had no `g`") && out.contains("only_counts") && out.contains("bstats crosstab FILE --rows g --columns h")
+        assert bstats_with(["describe", "d.csv", "--column", "h", "--histogram"])?.1.contains("only_counts") && !bstats_with(["describe", "d.csv"])?.1.contains("only_counts")
+        // 1.0 is 1.
+        assert bstats_with(["proportion", "d.csv", "--value", "y", "--is", "1"])?.1.contains("3 of 6")
+        // The column that is to blame.
+        assert bstats_with(["relate", "d.csv", "--x", "x", "--y", "one"])?.1.contains(r#""at":"--y""#) && bstats_with(["relate", "d.csv", "--x", "one", "--y", "x"])?.1.contains(r#""at":"--x""#)
+        std.sys.Fs.write("huge.csv", std.bytes.of_str("x,y\n1e170,1\n2e170,3\n5e170,2\n6e170,8\n9e170,9\n"))?
+        assert bstats_with(["relate", "huge.csv", "--x", "x", "--y", "y"])?.0 == 1
+        std.sys.Fs.write("empty.csv", std.bytes.of_str("g,y\na,1\na,0\nb,1\nb,0\nc,\nc,\n"))?
+        let (code, why) = bstats_with(["proportion", "empty.csv", "--value", "y", "--is", "1", "--by", "g"])?
+        assert code == 1 && why.contains("`c` has no `y`") && why.contains("--where 'g!=c'") && bstats_with(["proportion", "empty.csv", "--value", "y", "--is", "1", "--by", "g", "--where", "g!=c"])?.0 == 0
+        assert bstats_with(["crosstab", "d.csv", "--rows", "x", "--columns", "h", "--method", "fisher", "--tail", "less"])?.1.contains("without --tail")
+        // Too few values for ranks to be as sure as asked.
+        std.sys.Fs.write("few.csv", std.bytes.of_str("g,x\na,10\na,11\nb,1\nb,2\n"))?
+        let few = bstats_with(["compare", "few.csv", "--value", "x", "--by", "g", "--method", "mann-whitney"])?.1
+        assert few.contains("(66.7% interval 8 to 10)") && few.contains("lower_level") && !bstats_with(["compare", "few.csv", "--value", "x", "--by", "g"])?.1.contains("lower_level")
+        // Nobody of c was ever compared with a or b.
+        let text = "hospital,drug,days,back\n"
+        for i in 0..48u64 { let h = i % 3; text.push("h$h,${if h == 2 { "c" } else { ["a", "b"][i / 3 % 2] }},${1 + (i * 17) % 53},${if i % 4 == 0 { "0" } else { "1" }}\n") }
+        std.sys.Fs.write("strata.csv", std.bytes.of_str(text))?
+        let (stopped, reason) = bstats_with(["fit", "strata.csv", "--y", "days", "--event", "back", "--x", "drug", "--within", "hospital"])?
+        assert stopped == 1 && reason.contains("inside each `hospital`") && reason.contains("`c` of `drug`")
+        let (fine, waits) = bstats_with(["survival", "strata.csv", "--wait", "days", "--event", "back", "--by", "drug", "--within", "hospital"])?
+        assert fine == 0 && waits.contains("not_all_compared") && waits.contains(r#""df":1"#)
+    }
+}
+
+test "shares are never rounded to none or all" {
+    assert percent(0.0004) == "0.04%" && percent(0.0) == "0%" && percent(1.0) == "100%" && percent(0.99996) != "100%" && percent(0.123) == "12.3%"
+    assert percent_given(0.9999) == "99.99%" && percent_given(0.07) == "7%" && percent_given(0.999999) == "99.9999%" && percent_given(2.0 / 3.0) == "66.7%" && percent_given(0.95) == "95%"
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } { assert bstats_with(["dist", "normal", "--mean", "1000000", "--sd", "0.001", "--p", "0.975"])?.1.contains("1000000.00195") }
+    assert within(1000000.00195996, 0.0001) == "1000000.00196"
+}
+
 test "describe draws a smooth curve" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -554,6 +647,9 @@ test "a hazard ratio that changes, or has no end, comes with a way out" {
         assert fine == 0 && none.contains("no_pair") && none.contains("few_events") && none.contains(r#""method":"log_rank""#)
         let (stopped, why) = bstats_with(["fit", "n.csv", "--y", "t", "--event", "e", "--x", "g"])?
         assert stopped == 1 && why.contains("separated") && why.contains("bstats survival --by g")
+        std.sys.Fs.write("f.csv", std.bytes.of_str("y,a,b\n1,1.0,-1.026750942402151\n1,3.0,0.06548436441194003\n1,3.0,-0.6041821015861724\n0,1.0,-1.6444906807559863\n1,1.0,0.7234800833243028\n1,2.0,0.7249347898243907\n1,1.0,0.3532260583245563\n0,3.0,-8842.757942341805\n0,1.0,0.8248878205934945\n0,1.0,0.5551741698651852\n1,2.0,0.8706918650206497\n0,0.0,-2.018144129938385\n1,1.0,0.17321927983093716\n1,2.0,-0.42092237026332846\n"))?
+        let (lost, flat) = bstats_with(["fit", "f.csv", "--y", "y", "--is", "1", "--x", "a", "--x", "b"])?
+        assert lost == 1 && flat.contains(r#""code":"too_flat""#) && flat.contains("mostly for `b`")
     }
 }
 

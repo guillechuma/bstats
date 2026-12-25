@@ -75,10 +75,19 @@ def levene(groups, read=Fraction):
 
 
 def change(gained, lost, n, tail, level):
-    """McNemar's exact p-value as a beta integral, and Tango's interval by searching for the likeliest shares."""
+    """McNemar's exact p-value as a sum, and Tango's interval by searching for the likeliest shares."""
     k = gained + lost
     with m.workdps(30):
-        at_least = lambda x: m.betainc(x, k - x + 1, 0, 0.5, regularized=True) if x else m.mpf(1)
+        def beyond(x, step):
+            """The chance of x heads in k throws, and of each number further from the middle."""
+            term = m.exp(m.loggamma(k + 1) - m.loggamma(x + 1) - m.loggamma(k - x + 1) - k * m.log(2))
+            total = m.mpf(0)
+            while 0 <= x <= k and term > total * m.mpf(10) ** -30:
+                total += term
+                term = term * (k - x) / (x + 1) if step > 0 else term * x / (k - x + 1)
+                x += step
+            return total
+        at_least = lambda x: beyond(x, 1) if 2 * x > k else 1 - beyond(x - 1, -1) if x else m.mpf(1)
         above, below = at_least(gained), at_least(lost)
         p = {"less": below, "greater": above, "two_sided": min(2 * min(above, below), 1)}[tail]
         def score(t):

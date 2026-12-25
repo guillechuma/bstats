@@ -27,14 +27,14 @@ pub fn bootstrap(xs: [f64], o: ResampleOptions = ResampleOptions {}, statistic: 
     let r = std.rand.seeded(o.seed)
     let draw = xs.to_vec()
     let seen = Vec.with_capacity<f64>(o.draws)
-    let (below, equal): (u64, u64) = (0, 0)
     for _ in 0..o.draws {
         for x in mut draw { x = xs[r.below(xs.len())] }
-        let s = statistic(draw)
-        if s < value { below += 1 } else if s == value { equal += 1 }
-        seen.push(s)
+        seen.push(statistic(draw))
     }
     let spread = Moments.from_slice(seen)?
+    let slack = slack_of(value, spread)
+    let (below, equal): (u64, u64) = (0, 0)
+    for s in seen { if s < value - slack { below += 1 } else if s <= value + slack { equal += 1 } }
     let sorted = Sorted.from_vec(move seen)?
     if sorted.min() == sorted.max() { fail .NoSpread }
     // How far the draws are off to one side of the value.
@@ -57,6 +57,10 @@ pub fn bootstrap(xs: [f64], o: ResampleOptions = ResampleOptions {}, statistic: 
     Estimate { value, error: .Some(spread.sd()?), interval: Interval { low, high, level: o.level } }
 }
 
+/// How far apart two statistics can be that only differ by rounding, as sums in another order do. The more so when the values are
+/// far from 0, so this goes by how much the draws differ.
+priv fn slack_of(value: f64, draws: Moments) -> f64 { (1.0e-12 * value.abs()).max(1.0e-9 * ((try draws.sd()).ok() ?? 0.0)) }
+
 priv fn end_at(sorted: Sorted, normal: dist.Normal, bias: f64, skew: f64, z: f64) -> f64 {
     sorted.quantile(normal.cdf(bias + (bias + z) / (1.0 - skew * (bias + z))))
 }
@@ -72,15 +76,17 @@ pub fn permutation_test(a: [f64], b: [f64], tail: dist.Tail = .TwoSided, o: Resa
     check(b, 1)?
     check_draws(o)?
     let seen = statistic(a, b)
-    // Sums in another order can differ in their last digits.
-    let slack = 1.0e-12 * seen.abs()
     let all = a.to_vec()
     for x in b { all.push(x) }
     let r = std.rand.seeded(o.seed)
-    let (above, below): (u64, u64) = (0, 0)
+    let drawn = Vec.with_capacity<f64>(o.draws)
     for _ in 0..o.draws {
         r.shuffle(mut all)
-        let s = statistic(all[0..a.len()], all[a.len()..])
+        drawn.push(statistic(all[0..a.len()], all[a.len()..]))
+    }
+    let slack = slack_of(seen, Moments.from_slice(drawn)?)
+    let (above, below): (u64, u64) = (0, 0)
+    for s in drawn {
         if s >= seen - slack { above += 1 }
         if s <= seen + slack { below += 1 }
     }

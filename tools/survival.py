@@ -91,18 +91,20 @@ def log_rank(*strata):
                 E[g] += F(d * at[g], n)
                 for h in range(k):
                     if n > 1: V[g][h] += F(d * (n - d), n - 1) * (F(at[g], n) * (g == h) - F(at[g] * at[h], n * n))
-    kept = [g for g in range(k) if E[g]][:-1]
-    A = [[V[g][h] for h in kept] + [sum(sum(groups[g][1]) for groups in strata) - E[g]] for g in kept]
+    # As many degrees of freedom as differences that the data says something about: the rank of V. A group that was never next to
+    # another one adds nothing, and neither does the last of those that were.
+    A, rank = [[V[g][h] for h in range(k)] + [sum(sum(groups[g][1]) for groups in strata) - E[g]] for g in range(k)], []
     U = [row[-1] for row in A]
-    for i in range(len(A)):
-        p = next((j for j in range(i, len(A)) if A[j][i]), None)
-        if p is None: return E, None
-        A[i], A[p] = A[p], A[i]
+    for i in range(k):
+        # What is left of V has no negative directions, so a 0 here means that the whole row is.
+        if not A[i][i]: continue
+        rank.append(i)
         A[i] = [x / A[i][i] for x in A[i]]
-        for j in range(len(A)):
+        for j in range(k):
             if j != i: A[j] = [x - A[j][i] * y for x, y in zip(A[j], A[i])]
-    chi = sum(u * row[-1] for u, row in zip(U, A))
-    return E, (float(real(chi)), len(kept), float(m.gammainc(m.mpf(len(kept)) / 2, real(chi) / 2, regularized=True)), float(1 - m.exp(-real(chi) / sum(happened))))
+    if not rank: return E, None
+    chi = sum(U[i] * A[i][-1] for i in rank)
+    return E, (float(real(chi)), len(rank), float(m.gammainc(m.mpf(len(rank)) / 2, real(chi) / 2, regularized=True)), float(1 - m.exp(-real(chi) / sum(happened))))
 
 
 class Order:
@@ -195,6 +197,8 @@ def cox(columns, waits, happened, level, tail, q, some, weights=None, time=None,
     up, mixed, squared = order.look(Z, beta, late)[1], order.look(Z, beta, late)[2], order.look(Z, beta, [v * v for v in late])[2]
     own = squared - mixed @ np.column_stack([solve(bends, mixed[:, j]) for j in range(k)])
     for name, at in [(f"steady{j}", [j]) for j in range(k)] + [("steadyall", list(range(k)))]:
+        # A predictor that only differs among those waiting at one time leaves nothing but rounding.
+        if any(own[j, j] <= 1e-13 * bends[j, j] for j in at): continue
         if min(np.linalg.eigvalsh((own[np.ix_(at, at)] / np.sqrt(np.outer(np.diag(squared)[at], np.diag(squared)[at]) + 1e-300)).astype(float))) < 1e-9: continue
         chi = float(up[at] @ solve(own[np.ix_(at, at)], up[at]))
         out.update({f"{name}.stat": chi, f"{name}.p": stats.chi2.sf(chi, len(at))})

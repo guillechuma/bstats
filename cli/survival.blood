@@ -69,8 +69,9 @@ priv fn survival(t: Table, a: SurvivalArgs) -> Report fails { Problem } {
 
     match (try { if strata.len() > 0 { bstats.log_rank_within_test(strata)? } else { bstats.log_rank_test(all)? } }) {
         .Ok(found) => {
-            r.overall = .Some(OverallAnswer { says: overall_sentence("Any difference in how soon ${e.what} happens between the ${all.len()} groups$inside", found), found: move found })
+            r.overall = .Some(OverallAnswer { says: overall_sentence("Any difference in how soon ${e.what} happens between the ${all.len()} groups$inside", found), found: found.clone() })
             let few: Vec<str> = [groups[i].name.clone() for i in 0..all.len() if expected[i] < EVENTS_EACH]
+            if found.df < (all.len() - 1).to_f64() { r.note("not_all_compared", "some groups were never waiting at the same event as another one${if inside != "" { " of the same `${a.within ?? ""}`" } else { "" }}, so the p-value for all at once is not about them", "") }
             if few.len() > 0 { r.note("few_events", "the p-value for all groups at once is rough, because fewer than ${given(EVENTS_EACH)} events were to be expected in ${listed(few)}", "") }
         }
         .Err(_) => r.note("no_overall", "the groups can't be compared, because at every event only one of them was still waiting", "")
@@ -153,7 +154,7 @@ priv fn described(mut r: Report, a: WaitDetails, what: str, name: str, w: bstats
 /// When half have had it, or what is known about that.
 priv fn half_by(q: bstats.WaitQuantile) -> str {
     let (low, high) = (q.interval.low, q.interval.high)
-    let level = percent(q.interval.level)
+    let level = percent_given(q.interval.level)
     let wide = if high.is_finite() { high - low } else { std.f64.INFINITY }
     let there = if high.is_finite() { "($level interval ${within(low, wide)} to ${within(high, wide)})" } else { "($level interval: at least ${within(low, wide)})" }
     if q.value is .Some(x) { "Half had it by ${within(x, wide)} $there" } else { "Fewer than half had it, so the time for half is unknown $there" }
@@ -204,10 +205,15 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     let m = try { bstats.CoxRegression.fit_within(columns, waits, happened, within)? } catch {
         bstats.Error.Separated { at } => {
             let (who, p) = blamed(predictors, i, at)
-            fail Problem { code: "separated", at: "--x", message: "in some rows these columns tell for whom $what happens first without a mistake, or that it never does. $who does most of it, so its hazard ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats survival --by ${p.name}` shows the events of each" } else { "leave it out" } }
+            fail Problem { code: "separated", at: "--x", message: "in some rows these columns tell for whom $what happens first without a mistake, or that it never does. $who does most of it, so its hazard ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats survival --by ${word(p.name)}` shows the events of each" } else { "leave it out" } }
         }
         bstats.Error.NoSpread => fail Problem { code: "no_spread", at: "--y", message: "nobody${if strata is .Some(s) { " of the same `${s.name}`" } else { "" }} was still waiting when $what happened to someone, so there is nobody to compare with", suggest: "check that `${a.y}` says how long, and not when" }
-        bstats.Error.Redundant { at } => fail not_fitted(bstats.Error.Redundant { at }, predictors, i, columns.len())
+        bstats.Error.Redundant { at } => {
+            let plain = not_fitted(bstats.Error.Redundant { at }, predictors, i, columns.len())
+            let s = strata ?? fail plain
+            let (who, p) = blamed(predictors, i, at)
+            fail Problem { code: "redundant", at: "--within", message: "rows are only compared inside each `${s.name}`, and there $who doesn't differ, or can be worked out from the columns before it, so there is no telling what it does", suggest: "leave out --within, or ${if p.category { "the rows of that group" } else { "--x ${word(p.name)}" }}" }
+        }
         e => fail not_fitted(e, predictors, i, columns.len())
     }
     r.waits.push(described(mut r, WaitDetails { level: a.level }, what, "", Waited { name: "", lengths: waits.clone(), happened: happened.clone() }.whole()?, .None)?)
@@ -217,7 +223,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     r.overall = .Some(OverallAnswer { says: "Any relation of how soon $what happens with ${together(predictors)}${if strata is .Some(s) { ", compared inside each ${s.name}" } else { "" }}: ${p_text(found.p)}. The one with the higher hazard has it first in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
     r.cox = .Some(CoxModel { events: m.events, n: m.n, r_squared: m.r_squared, concordance: m.concordance })
     for p in predictors {
-        if (try m.steady_test([c for c in p.first..p.first + p.columns()])) is .Ok(s) && s.p < 0.05 / predictors.len().to_f64() { note_changing(mut r, "`${p.name}`", s.p, if p.category { "`bstats survival --by ${p.name}` with --at a few times, to see how it does" } else { "" }) }
+        if (try m.steady_test([c for c in p.first..p.first + p.columns()])) is .Ok(s) && s.p < 0.05 / predictors.len().to_f64() { note_changing(mut r, "`${p.name}`", s.p, if p.category { "`bstats survival --by ${word(p.name)}` with --at a few times, to see how it does" } else { "" }) }
     }
     if m.events < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only ${counted(m.events, "event")} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because ratios come out too strong with fewer", "use fewer --x columns") }
     note_not_corrected(mut r)
@@ -234,7 +240,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     }
     for at in 0..places_at.len() { for after in a.after {
         let (text, xs) = (a.at[at].clone(), places_at[at].view_of())
-        r.predicted.push(try { Predicted { x: .None, at: text.clone(), waiting: .Some(m.waiting_at(after, xs, a.level, places[at])?), after: .Some(after), of: what.clone() } } catch {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), waiting: .Some(m.waiting_at(after, xs, a.level, .Some(places[at]))?), after: .Some(after), of: what.clone() } } catch {
             bstats.Error.OutOfRange { low, high, .. } => fail Problem { code: "out_of_range", at: "--after", message: "${given(after)} is outside the data, where $what is first seen after ${given(low)} and nobody was seen for longer than ${given(high)}", suggest: "--after with a time between those" }
             e => fail explained(e, "--at")
         })
@@ -249,12 +255,15 @@ priv fn strata_asked(a: FitArgs, predictors: [Predictor], strata: Option<Strata>
         let own: Option<u64> = .None
         let others: Vec<str> = []
         // The same with a group that exists.
+        let names: Vec<str> = [s.name.clone()]
+        for p in predictors { names.push(p.name.clone()) }
         let kept: Vec<str> = ["${s.name}=${s.groups[0]}"]
-        for piece in parted(text, predictors) { if !piece.trim_start().starts_with("${s.name}=") { kept.push(piece.trim()) } }
-        let example = "--at \"${std.text.join(kept, ",")}\""
+        for piece in parted(text, predictors) { if !(split_name(piece, names) is .Some(both) && both.0 == s.name) { kept.push(piece.trim()) } }
+        let example = "--at ${quoted("${std.text.join(kept, ",")}")}"
         for piece in parted(text, predictors) {
-            if !piece.trim_start().starts_with("${s.name}=") { others.push(piece.clone()); continue }
-            let value = std.text.splitn(piece, "=", 2)[1].trim()
+            let (name, value) = split_name(piece, names) ?? ("", "")
+            if name != s.name { others.push(piece.clone()); continue }
+            if own is .Some(_) { fail Problem { code: "repeated_option", at: "--at", message: "`${s.name}` is there twice in `$text`" } }
             own = .Some(s.groups.find_index({ g => g == value }) ?? fail Problem { code: "unknown_group", at: "--at", message: "`${s.name}` has no group `$value`. It has ${listed(s.groups)}", suggest: example })
         }
         places.push(own ?? fail Problem { code: "missing_option", at: "--at", message: "each `${s.name}` has waits of its own, so say which one this is for", suggest: example })

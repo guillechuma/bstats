@@ -47,6 +47,7 @@ impl Outcome for bool {
 
 /// `columns` has a list for each predictor. Needs at least 2 more rows than predictors, and both outcomes.
 /// Fails with `.Separated` when they tell yes from no without a mistake, since odds ratios then have no end.
+/// Fails with `.TooFlat` when rounding hides which coefficients fit best, mostly because of a value extremely far from all others.
 pub fn LogisticRegression.fit(columns: [Vec<f64>], ys: [bool]) -> LogisticRegression fails { Error } {
     let n = ys.len()
     let yes: u64 = 0

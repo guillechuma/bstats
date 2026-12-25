@@ -209,20 +209,22 @@ pub fn log_rank_test(groups: [Waits]) -> Overall fails { Error } { log_rank_with
 
 /// The same when only subjects of the same stratum are compared, such as patients of one hospital, because hazards can be
 /// anything from one to the next. There is a list for each stratum, with the waits of every group, or `.None` for a group that it
-/// has nobody of.
+/// has nobody of. A group that is never seen next to another one can't be compared, and `df` is lower for it.
 pub fn log_rank_within_test(strata: [Vec<Option<Waits>>]) -> Overall fails { Error } {
     let (expected, shared) = compare_waits(strata)?
     let (n, events, happened): (u64, u64, Vec<u64>) = (0, 0, Vec.filled<u64>(expected.len(), 0))
     for groups in strata { for i in 0..groups.len() { if groups[i] is .Some(g) { n += g.count(); events += g.happened; happened[i] += g.happened } } }
     if events == 0 { fail .NoSpread }
-    // Whoever was only seen before the first event has no part in this.
-    let part: Vec<u64> = [i for i in 0..expected.len() if expected[i] > 0.0]
-    if part.len() < 2 { fail .NoSpread }
-    // The last group follows from the other ones.
-    let kept = part.view_of()[0..part.len() - 1]
-    for i in kept { if !(shared[i][i] > 0.0) { fail .NoSpread } }
+    // Groups can only be compared when some of both were waiting at the same event, or when others link them.
+    let linked: Vec<u64> = [i for i in 0..expected.len()]
+    for i in 0..expected.len() { for j in 0..i { if shared[i][j] < 0.0 {
+        let (from, to) = (linked[i], linked[j])
+        for x in mut linked { if x == from { x = to } }
+    } } }
+    // The last of those that are linked follows from the other ones, and one without any says nothing.
+    let kept: Vec<u64> = [i for i in 0..linked.len() if (for j in i + 1..linked.len() { if linked[j] == linked[i] { break true } } else { false })]
+    if kept.len() == 0 { fail .NoSpread }
     let bends = Bends.from_matrix([[shared[i][j] / (shared[i][i] * shared[j][j]).sqrt() for j in kept if j <= i] for i in kept])
-    // Groups that never wait at the same time can't be compared.
     for i in 0..kept.len() { if bends.down[i][i] < 1.0e-7 { fail .NoSpread } }
     let statistic = squares(bends.solve_down([(happened[i].to_f64() - expected[i]) / shared[i][i].sqrt() for i in kept]))
     let df = kept.len().to_f64()

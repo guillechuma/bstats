@@ -32,7 +32,7 @@ priv fn pair_of(text: str, a: FitArgs) -> (u64, u64) fails { Problem } {
             return (i, j)
         }
     }
-    let example = if a.x.len() > 1 { "--interaction \"${a.x[0]},${a.x[1]}\"" } else { "add an --x for the other one" }
+    let example = if a.x.len() > 1 { "--interaction ${quoted("${a.x[0]},${a.x[1]}")}" } else { "add an --x for the other one" }
     if pieces.len() < 2 { fail Problem { code: "unreadable_option", at: "--interaction", message: "`$text` is one column, and an interaction is between two", suggest: example } }
     fail Problem { code: "unknown_column", at: "--interaction", message: "`$text` is not two of the --x columns, which are ${listed(a.x)}", suggest: example }
 }
@@ -48,7 +48,7 @@ priv fn around(p: Predictor, columns: [Vec<f64>]) -> (Vec<Vec<f64>>, f64) fails 
 priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predictor], mut columns: Vec<Vec<f64>>) -> Interaction fails { Problem } {
     let (at_a, at_b) = pair_of(text, a)?
     let (p, q) = (predictors[at_a].clone(), predictors[at_b].clone())
-    for x in [p.clone(), q.clone()] { if x.curve is .Some(_) { fail Problem { code: "conflicting_options", at: "--curve", message: "`${x.name}` is in --interaction, which is only for straight relations", suggest: "leave out --curve ${x.name}, or --interaction" } } }
+    for x in [p.clone(), q.clone()] { if x.curve is .Some(_) { fail Problem { code: "conflicting_options", at: "--curve", message: "`${x.name}` is in --interaction, which is only for straight relations", suggest: "leave out --curve ${word(x.name)}, or --interaction" } } }
     if p.category && q.category { check_combinations(mut r, p, q, columns)? }
     try {
         let ((left, middle_a), (right, middle_b)) = (around(p, columns)?, around(q, columns)?)
@@ -57,7 +57,7 @@ priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predi
             for x in typical(bstats.Sorted.from_slice(columns[q.first])?) { i.places.push(("${q.name}=${given(x)}", [x - middle_b])) }
         }
         for c in bstats.products(left, right)? { columns.push(c.clone()) }
-        r.note("one_view", "the answers are about `${p.name}` for ${if q.category { "each `${q.name}`" } else { "some values of `${q.name}`" }}", "--interaction \"${q.name},${p.name}\" for the other way around")
+        r.note("one_view", "the answers are about `${p.name}` for ${if q.category { "each `${q.name}`" } else { "some values of `${q.name}`" }}", "--interaction ${quoted("${q.name},${p.name}")} for the other way around")
         i
     } catch { e => fail explained(e, "--interaction") }
 }

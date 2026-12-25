@@ -74,16 +74,16 @@ priv fn power(a: PowerArgs) -> Report fails { Problem } {
 priv fn PowerArgs.answer(a: PowerArgs, mut r: Report, asked: Asked, n: u64, power: f64, groups: u64, what: str, detectable: Vec<f64>, show: f64 -> str) {
     let size = if groups == 1 { counted(n, if a.command is .Paired { "pair" } else { "row" }) } else { "$n per group, ${n * groups} in all" }
     let says = match asked {
-        .HowMany { power: wanted } => "To find $what with a power of ${percent(wanted)}: $size"
+        .HowMany { power: wanted } => "To find $what with a power of ${percent_given(wanted)}: $size"
         .HowLikely => "With $size, the chance to find $what is ${percent(power)}"
         .HowSmall { power: wanted, .. } => {
             let ends: Vec<str> = [show(d) for d in detectable]
             let least = if a.command is .Survival { "$what closest to 1 that is" } else { "smallest $what" }
-            "With $size, the $least found with a power of ${percent(wanted)} is ${std.text.join(ends, " or ")}"
+            "With $size, the $least found with a power of ${percent_given(wanted)} is ${std.text.join(ends, " or ")}"
         }
     }
     let one_sided = if a.tail is .TwoSided { "" } else { ", one-sided" }
-    r.plan = .Some(Plan { says: "$says (level ${percent(a.level)}$one_sided)", command: a.command, n, total: n * groups, power, detectable: detectable.clone(), level: a.level, tail: a.tail })
+    r.plan = .Some(Plan { says: "$says (level ${percent_given(a.level)}$one_sided)", command: a.command, n, total: n * groups, power, detectable: detectable.clone(), level: a.level, tail: a.tail })
 }
 
 /// The power for a difference in averages, of two groups or of one.
@@ -145,7 +145,7 @@ priv fn PowerArgs.two_proportions(a: PowerArgs, mut r: Report, o: bstats.TestOpt
                 let second = a.proportion[1]
                 least = least.min(second).min(1.0 - second)
                 n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.proportions_power(first, second, n, n, o)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
-                a.answer(mut r, asked, n, bstats.proportions_power(first, second, n, n, o)?, 2, "a difference between ${percent(first)} and ${percent(second)}", []) { x => percent(x) }
+                a.answer(mut r, asked, n, bstats.proportions_power(first, second, n, n, o)?, 2, "a difference between ${percent_given(first)} and ${percent_given(second)}", []) { x => percent(x) }
             }
             .HowSmall { n: given, power } => {
                 n = given
@@ -163,7 +163,7 @@ priv fn PowerArgs.two_proportions(a: PowerArgs, mut r: Report, o: bstats.TestOpt
                 }
                 if found.len() == 0 { fail bstats.Error.Unreachable { power } }
                 for e in found { least = least.min(first - e).min(1.0 - first + e) }
-                a.answer(mut r, asked, n, power, 2, "difference from ${percent(first)}", found) { x => "${percent(x)} (${percent(first - x)} in the second)" }
+                a.answer(mut r, asked, n, power, 2, "difference from ${percent_given(first)}", found) { x => "${percent(x)} (${percent(first - x)} in the second)" }
             }
         }
     } catch { e => fail unplanned(e, "--proportion") }

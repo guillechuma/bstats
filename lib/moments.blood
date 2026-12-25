@@ -80,6 +80,8 @@ pub fn Moments.max(m: Moments) -> f64 { m.most }
 pub fn Moments.variance(m: Moments) -> f64 fails { Error } {
     if m.n < 2 { fail .TooFew { need: 2, got: m.n } }
     check_range(m.least, m.most)?
+    // Values that were added one by one, and never checked.
+    if !m.m2.is_finite() { fail .Extreme { low: m.least, high: m.most } }
     m.m2 / (m.n - 1).to_f64()
 }
 
@@ -124,6 +126,9 @@ pub struct Comoments {
     pub xx: f64
     pub xy: f64
     pub yy: f64
+    /// What rounding took off each mean. A steep line makes much of it.
+    priv rest_x: f64 = 0.0
+    priv rest_y: f64 = 0.0
 }
 
 pub fn Comoments.from_slices(xs: [f64], ys: [f64]) -> Comoments fails { Error } {
@@ -133,7 +138,7 @@ pub fn Comoments.from_slices(xs: [f64], ys: [f64]) -> Comoments fails { Error } 
     let (x, y) = (Moments.from_slice(xs)?, Moments.from_slice(ys)?)
     let s = Sum.new()
     for i in 0..xs.len() { s.push(((xs[i] - x.center) - x.fine) * ((ys[i] - y.center) - y.fine)) }
-    Comoments { n: x.n, mean_x: x.mean(), mean_y: y.mean(), xx: x.m2, xy: s.total(), yy: y.m2 }
+    Comoments { n: x.n, mean_x: x.mean(), mean_y: y.mean(), xx: x.m2, xy: s.total(), yy: y.m2, rest_x: (x.center - x.mean()) + x.fine, rest_y: (y.center - y.mean()) + y.fine }
 }
 
 pub fn Comoments.covariance(c: Comoments) -> f64 fails { Error } {

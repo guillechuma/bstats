@@ -142,6 +142,10 @@ pub struct InteractionAnswer {
 @derive(Copy, std.Json)
 pub struct LogisticModel { yes: u64, n: u64, intercept: f64, r_squared: f64, concordance: f64 }
 
+/// A line through points, as the program shows it.
+@derive(Copy, Eq, Show, std.Json)
+struct LineModel { slope: f64, intercept: f64, residual_sd: f64, r_squared: f64, n: u64, mean_x: f64, mean_y: f64, sum_of_squares_x: f64 }
+
 /// How well several predictors together give a count. `intercept` is the log of the rate where they are 0.
 /// `dispersion` is how many times as much counts vary around it as independent events would.
 @derive(std.Json)
@@ -224,7 +228,7 @@ pub struct Report {
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
     @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) answers: Vec<Answer>
-    @std.Json(omit_empty) line: Option<bstats.Line>
+    @std.Json(omit_empty) line: Option<LineModel>
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
@@ -280,13 +284,25 @@ priv fn p_text(p: f64) -> str {
     out
 }
 
-priv fn percent(x: f64) -> str { percent_within(x, 1.0) }
+/// With one decimal, or more when that would make it none or all.
+priv fn percent(x: f64) -> str {
+    let plain = percent_within(x, 1.0)
+    if (plain == "0%" && x != 0.0) || (plain == "100%" && x != 1.0) { percent_within(x, x.abs().min((1.0 - x).abs())) } else { plain }
+}
+
+/// A share as it was given. Times 100 it is off in the last digit.
+priv fn percent_given(x: f64) -> str {
+    let out = ""
+    std.text.push_f64_trimmed(mut out, 100.0 * x, 12)
+    if out.len() > 10 { return percent(x) }
+    if (out == "0" && x != 0.0) || (out == "100" && x != 1.0) { percent(x) } else { "$out%" }
+}
 
 priv fn percent_within(x: f64, width: f64) -> str { let out = ""; std.text.push_f64_trimmed(mut out, 100.0 * x, decimals_for(100.0 * width).max(1.0).to_u8()); "$out%" }
 
 /// `(95% interval 1.2 to 3.4)`, or `at least 1.2` when one side is open.
 priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
-    let level = percent(i.level)
+    let level = percent_given(i.level)
     if i.low == std.f64.NEG_INFINITY { "($level interval: at most ${show(i.high)})" } else if i.high == std.f64.INFINITY { "($level interval: at least ${show(i.low)})" } else { "($level interval ${show(i.low)} to ${show(i.high)})" }
 }
 

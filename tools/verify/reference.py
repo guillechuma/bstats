@@ -44,7 +44,7 @@ def run(c):
             r=stats.ttest_rel(b,a,alternative=t); ci=r.confidence_interval(lv); put("scipy",paired__p=r.pvalue,paired__stat=r.statistic,paired__df=r.df,paired__low=ci.low,paired__high=ci.high)
         go(paired)
         def signed():
-            d=np.round(b-a,9); z=d[d!=0]; ex=len(z)==len(d)<50 and len(set(abs(z)))==len(z)
+            d=np.round(b-a,14-math.ceil(math.log10(max(1,*abs(a),*abs(b))))); z=d[d!=0]; ex=len(z)==len(d)<50 and len(set(abs(z)))==len(z)
             r=stats.wilcoxon(z,alternative=t,method="exact" if ex else "approx",correction=not ex); g=stats.wilcoxon(z,alternative="greater",method="approx"); put("scipy",signed__p=r.pvalue,signed__stat=g.statistic)
         go(signed)
         def corr():

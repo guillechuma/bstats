@@ -14,6 +14,8 @@ pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) ->
     let all = Vec.with_capacity<f64>(na + nb)
     for v in a { all.push(v - o.against) }
     for v in b { all.push(v) }
+    // Taking off a decimal such as 0.1 is not exact, and would hide ties.
+    if o.against != 0.0 { all = snapped(all, [if i < na { 2.0 * std.f64.EPSILON * (a[i].abs() + o.against.abs()) } else { 0.0 } for i in 0..na + nb]) }
     let ranks = Ranks.from_slice(all)?
     let (n1, n2, n) = (na.to_f64(), nb.to_f64(), (na + nb).to_f64())
     let u = sum(ranks.values.view_of()[0..na]) - n1 * (n1 + 1.0) / 2.0
@@ -21,13 +23,13 @@ pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) ->
     let superiority: Option<Effect> = .Some(.Superiority(u / (n1 * n2)))
     if ranks.ties == 0.0 && na < EXACT_LIMIT && nb < EXACT_LIMIT {
         let ways = Ways.subsets(na, na + nb)
-        let j = Judgement { estimate: differences.estimate(pairs, o) { q => ways.below(q) }, p: ways.p_value(u.to_u64(), o.tail), statistic: u }
+        let j = Judgement { estimate: differences.estimate(pairs, o, ways.at_most(0)) { q => ways.below(q) }, p: ways.p_value(u.to_u64(), o.tail), statistic: u }
         return j.finding(.MannWhitneyExact, .MedianDifference, o, .None, superiority, na + nb)
     }
     let spread = (n1 * n2 / 12.0 * (n + 1.0 - ranks.ties / (n * (n - 1.0)))).sqrt()
     if !(spread > 0.0) { fail .NoSpread }
     let middle = n1 * n2 / 2.0
-    let estimate = differences.estimate(pairs, o) { q => normal_below(q, middle, spread) }
+    let estimate = differences.estimate(pairs, o, normal_least(middle, spread)) { q => normal_below(q, middle, spread) }
     Judgement { estimate, p: p_with_step(u - middle, spread, o.tail), statistic: u }.finding(.MannWhitneyNormal, .MedianDifference, o, .None, superiority, na + nb)
 }
 
@@ -47,12 +49,12 @@ pub fn signed_rank_test(before: [f64], after: [f64], o: TestOptions = TestOption
     let pairs = count * (count + 1) / 2
     if ranks.ties == 0.0 && count == before.len() && count < EXACT_LIMIT {
         let ways = Ways.sums(count)
-        let j = Judgement { estimate: averages.estimate(pairs, o) { q => ways.below(q) }, p: ways.p_value(w.to_u64(), o.tail), statistic: w }
+        let j = Judgement { estimate: averages.estimate(pairs, o, ways.at_most(0)) { q => ways.below(q) }, p: ways.p_value(w.to_u64(), o.tail), statistic: w }
         return j.finding(.WilcoxonExact, .MedianDifference, o, .None, .None, count)
     }
     let spread = (n * (n + 1.0) * (2.0 * n + 1.0) / 24.0 - ranks.ties / 48.0).sqrt()
     let middle = n * (n + 1.0) / 4.0
-    let estimate = averages.estimate(pairs, o) { q => normal_below(q, middle, spread) }
+    let estimate = averages.estimate(pairs, o, normal_least(middle, spread)) { q => normal_below(q, middle, spread) }
     Judgement { estimate, p: p_with_step(w - middle, spread, o.tail), statistic: w }.finding(.WilcoxonNormal, .MedianDifference, o, .None, .None, count)
 }
 
@@ -70,6 +72,9 @@ priv fn p_with_step(off: f64, spread: f64, tail: dist.Tail) -> f64 {
 priv fn normal_below(q: f64, middle: f64, spread: f64) -> u64 {
     (middle + spread * dist.Normal {}.quantile(q)).round().max(0.0).to_u64()
 }
+
+/// The probability of the lowest count there is, 0, in whole steps.
+priv fn normal_least(middle: f64, spread: f64) -> f64 { dist.Normal {}.cdf((0.5 - middle) / spread) }
 
 /// In how many ways a rank statistic can have each value when the groups don't differ.
 priv struct Ways { counts: Vec<f64>, total: f64 }
@@ -119,12 +124,13 @@ priv fn Ways.p_value(w: Ways, u: u64, tail: dist.Tail) -> f64 {
     }
 }
 
-/// The lowest count with a probability of at least `q` at or below it.
+/// How many counts, from 0 up, have a probability of at most `q` together. When that is exactly `q`, rounding in `1 - level` must not
+/// make it one less.
 priv fn Ways.below(w: Ways, q: f64) -> u64 {
     let so_far: f64 = 0.0
     for u in 0..w.counts.len() {
         so_far += w.counts[u]
-        if so_far / w.total >= q { return u }
+        if so_far / w.total > q * (1.0 + 1.0e-12) { return u }
     }
     w.counts.len() - 1
 }
@@ -184,12 +190,16 @@ priv fn place(x: f64) -> u64 {
 
 priv fn at_place(p: u64) -> f64 { std.f64.from_bits(if p >> 63 == 1 { p - (1 << 63) } else { ~p }) }
 
-/// The median pair, with an interval that leaves out `below(q)` pairs on each side.
-priv fn Pairs.estimate(p: Pairs, pairs: u64, o: TestOptions, below: f64 -> u64) -> Estimate {
+/// The median pair, with an interval that leaves out `below(q)` pairs on each side. With few values even the widest interval
+/// there is, from the lowest to the highest pair, can hold less than the level asked for. Its `level` is then the lower one that it
+/// does have: `least` is how often the true value is outside on one side.
+priv fn Pairs.estimate(p: Pairs, pairs: u64, o: TestOptions, least: f64, below: f64 -> u64) -> Estimate {
     let value = 0.5 * p.kth((pairs - 1) / 2) + 0.5 * p.kth(pairs / 2)
     let (left, right) = o.outside()
     // The normal distribution can ask for more pairs than there are. Leaving out no pairs at all still gives a finite end, the most extreme pair.
     let low = if left > 0.0 { p.kth(std.num.clamp(below(left), 1, pairs) - 1) } else { std.f64.NEG_INFINITY }
     let high = if right > 0.0 { p.kth(pairs - std.num.clamp(below(right), 1, pairs)) } else { std.f64.INFINITY }
-    Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
+    let level = o.level
+    for q in [left, right] { if q > 0.0 && below(q) == 0 { level -= (least - q).max(0.0) } }
+    Estimate { value, error: .None, interval: Interval { low, high, level } }
 }

@@ -1,4 +1,4 @@
-# What R and its packages answer. Only their own functions, no formulas of ours.
+# What R and its packages answer. Only their own functions, no formulas of ours, apart from two places that say why.
 .libPaths(c("/v/rlib", .libPaths())); suppressMessages({library(jsonlite); library(parallel)}); options(warn=-1)
 C <- fromJSON("/v/cases.json", simplifyVector=FALSE); mine <- fromJSON("/v/bstats.json", simplifyVector=FALSE); X <- setNames(lapply(mine, function(m) setNames(m$values, unlist(m$keys))), sapply(mine, `[[`, "id"))
 n1 <- function(x) as.numeric(unlist(x)); alt <- c(two_sided="two.sided", less="less", greater="greater")
@@ -9,6 +9,8 @@ run <- function(c) { o <- list(); lib <- "R"
   k <- c$kind; t <- alt[[c$tail]]; lv <- c$level; a <- n1(c$a); b <- n1(c$b); q <- n1(c$q)
   tt <- function(p, r, value) { put_(p, value=value, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2], se=r$stderr) }
   put_ <- function(.pre, ...) { v <- list(...); for (k in names(v)) o[[paste0(lib, "|", .pre, ".", k)]] <<- as.numeric(v[[k]])[1] }
+  # When leaving out one more pair gives exactly the level asked for, R's quantile stops a pair early, which is also valid but wider.
+  ends <- function(pairs, below, ci) { q <- (1-lv)/(if (t=="two.sided") 2 else 1); k <- which(abs(below(0:(length(pairs)-1)) - q) < 1e-12); if (length(k)) ifelse(is.finite(ci), c(pairs[k[1]], rev(pairs)[k[1]]), ci) else ci }
   dec <- if (length(a)) max(abs(a - round(a, 6))) == 0 else FALSE
   if (k=="describe") { put(mean=mean(a), var=var(a), sd=sd(a), se=sd(a)/sqrt(length(a)), mad=mad(a, constant=1), iqr=IQR(a))
     for (i in seq_along(q)) o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
@@ -17,10 +19,11 @@ run <- function(c) { o <- list(); lib <- "R"
   if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate); lib <- "effectsize"; go("g", put_("t", effect=hedges(a, mu=c$against))) }
   if (k=="two") { r <- t.test(a, b, alternative=t, conf.level=lv); tt("welch", r, r$estimate[1]-r$estimate[2]); r <- t.test(a, b, var.equal=TRUE, alternative=t, conf.level=lv); tt("pooled", r, r$estimate[1]-r$estimate[2])
     lib <- "effectsize"; go("g", { g <- hedges(a, b); put_("welch", effect=g); put_("pooled", effect=g) }); lib <- "R"
-    r <- wilcox.test(a, b, alternative=t, conf.int=TRUE, conf.level=lv); ex <- length(a) < 50 && length(b) < 50 && !anyDuplicated(c(a, b)); lib <- "R"; put_("mw", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("mw", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2])
+    r <- wilcox.test(a, b, alternative=t, conf.int=TRUE, conf.level=lv); ex <- length(a) < 50 && length(b) < 50 && !anyDuplicated(c(a, b)); lib <- "R"; put_("mw", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; e <- if (ex) ends(sort(outer(a, b, "-")), function(k) pwilcox(k, length(a), length(b)), r$conf.int) else r$conf.int; put_("mw", value=r$estimate, low=e[1], high=e[2])
     lib <- "effectsize"; go("cles", put_("mw", effect=(effectsize::rank_biserial(a, b, ci=NULL, verbose=FALSE)[[1]]+1)/2)) }
   if (k=="pairs") { r <- t.test(b, a, paired=TRUE, alternative=t, conf.level=lv); tt("paired", r, r$estimate); lib <- "effectsize"; go("g", put_("paired", effect=hedges(b - a))); lib <- "R"
-    d <- round(b - a, 9); ex <- length(d) < 50 && !any(d==0) && !anyDuplicated(abs(d)); if (ex) d <- b - a; r <- wilcox.test(d, alternative=t, conf.int=TRUE, conf.level=lv); put_("signed", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; put_("signed", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]); lib <- "R"
+    # As many decimals as the largest value still has. Then equal changes of decimals tie, and tiny ones still count.
+    d <- round(b - a, 14 - ceiling(log10(max(abs(c(a, b)), 1)))); ex <- length(d) < 50 && !any(d==0) && !anyDuplicated(abs(d)); if (ex) d <- b - a; r <- wilcox.test(d, alternative=t, conf.int=TRUE, conf.level=lv); put_("signed", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; e <- if (ex) ends(sort(outer(d, d, "+")[lower.tri(diag(length(d)), TRUE)]/2), function(k) psignrank(k, length(d)), r$conf.int) else r$conf.int; put_("signed", value=r$estimate, low=e[1], high=e[2]); lib <- "R"
     go("pearson", { r <- cor.test(a, b, alternative=t, conf.level=lv); put_("pearson", value=r$estimate, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2]) })
     # R counts every order up to 9 pairs without ties. bstats does up to 12, also with ties, and exact.py checks those.
     n <- length(a); ties <- anyDuplicated(a) || anyDuplicated(b); r <- cor.test(a, b, method="spearman", exact=n < 10 && !ties, alternative=t); put_("spearman", value=r$estimate)
@@ -113,7 +116,10 @@ run <- function(c) { o <- list(); lib <- "R"
     go("gamma", { g <- glm(a ~ 1, Gamma("log")); h <- MASS::gamma.shape(g, it.lim=200, eps.max=1e-13)$alpha; fit("gamma", sum(dgamma(a, h, h/mean(a), log=TRUE)), ks.test(a, "pgamma", h, h/mean(a)), shape=h, scale=mean(a)/h) })
     go("weibull", { w <- survival::survreg(survival::Surv(a) ~ 1, dist="weibull", control=survival::survreg.control(maxiter=300, rel.tolerance=1e-15)); h <- 1/w$scale; u <- exp(coef(w)); fit("weibull", w$loglik[1], ks.test(a, "pweibull", h, u), shape=h, scale=u) }) }
   if (k=="tally") { y <- n1(c$counts[[1]]); m <- mean(y); n <- length(y); ks <- 0:max(y); F <- ecdf(y)(ks); put_("poisson", mean=m, likely=sum(dpois(y, m, log=TRUE)), gap=max(abs(F-ppois(ks, m)))); p <- MASS::fitdistr(y, "geometric"); e <- p$estimate; put_("geom", p=e, likely=p$loglik, gap=max(abs(F-pgeom(ks, e))))
-    if (var(y)*(n-1)/n > m) go("nbinom", { h <- as.numeric(MASS::theta.ml(y, rep(m, n), n, limit=500, eps=1e-13)); if (is.null(attr(h, "warn"))) put_("nbinom", successes=h, likely=sum(dnbinom(y, h, mu=m, log=TRUE)), gap=max(abs(F-pnbinom(ks, h, mu=m)))) }) }
+    if (var(y)*(n-1)/n > m) go("nbinom", { h <- as.numeric(MASS::theta.ml(y, rep(m, n), n, limit=500, eps=1e-13)); up <- function(l) sum(dnbinom(y, exp(l), mu=m, log=TRUE)); l <- optimize(up, c(-15, 15), maximum=TRUE, tol=1e-6)
+      # Its steps can run off to a far less likely size. Then this looks for the root of the slope around the best of all sizes.
+      if (up(log(h)) < l$objective - 1e-6) h <- exp(uniroot(function(l) { h <- exp(l); sum(digamma(h+y) - digamma(h) + log(h/(h+m)) + 1 - (h+y)/(h+m)) }, l$maximum + c(-.01, .01), extendInt="yes", tol=1e-15)$root)
+      if (is.null(attr(h, "warn"))) put_("nbinom", successes=h, likely=sum(dnbinom(y, h, mu=m, log=TRUE)), gap=max(abs(F-pnbinom(ks, h, mu=m)))) }) }
   if (k=="dist") { n <- c$name; p <- a[1]; x <- X[[c$id]]; at <- as.numeric(if (is.null(x$quantile)) x$k else x$quantile)
     f <- switch(n, normal="norm", t="t", chi2="chisq", f="f", beta="beta", gamma="gamma", nct="t", ncf="f", binom="binom", poisson="pois", hyper="hyper", unif="unif", exp="exp", weibull="weibull", lnorm="lnorm", geom="geom", nbinom="nbinom"); ar <- as.list(if (n=="gamma") c(q[1], 1/q[2]) else if (n=="exp") 1/q else q)
     cl <- function(l, x, ...) do.call(paste0(l, f), c(list(x), ar, list(...))); put(pdf=cl("d", at), cdf=cl("p", at), sf=cl("p", at, lower.tail=FALSE)); put(quantile=cl("q", p)) }

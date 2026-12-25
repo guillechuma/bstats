@@ -309,7 +309,7 @@ test "regressions of hazards match a solver with more digits" {
         assert matches("${c.name} sum", r.weighted_test(c.weights, o)?, c.sum)
         let steady = r.steady_test([i for i in 0..k])?
         assert near("${c.name} steady", steady.statistic, c.steady[k][0]) && near("${c.name} steady p", steady.p, c.steady[k][1])
-        let (all, some, at) = (r.overall_test(), r.together_test([k - 2, k - 1])?, r.waiting_at(c.time, c.q, c.level)?)
+        let (all, some, at) = (r.overall_test(), r.together_test([k - 2, k - 1])?, r.waiting_at(c.time, c.q, c.level, if c.within.len() > 0 { .Some(0) } else { .None })?)
         let got = [r.r_squared, r.log_likelihood, r.concordance, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
     }

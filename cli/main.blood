@@ -194,7 +194,7 @@ pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
-    @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with exactly this") pub r#is: str
+    @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: str
     @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
     @cli.Command(value_name: "NUMBER", help: "Test whether the true proportion is this, from 0 to 1. Not with --by") pub against: Option<f64>
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
@@ -404,25 +404,50 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
 }
 
 priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
-    let report = match args {
-        .Describe(a) => { let t = load(a.file, a.r#where)?; describe(t, a)?.checked(t).chosen(t) }
-        .Compare(a) => { let t = load(a.file, a.r#where)?; compare(t, a)?.checked(t).chosen(t) }
-        .Paired(a) => { let t = load(a.file, a.r#where)?; paired(t, a)?.chosen(t) }
-        .Repeated(a) => { let t = load(a.file, a.r#where)?; repeated(t, a)?.chosen(t) }
-        .Check(a) => { let t = load(a.file, a.r#where)?; check(t, a)?.checked(t).chosen(t) }
-        .Mean(a) => { let t = load(a.file, a.r#where)?; mean(t, a)?.checked(t).chosen(t) }
-        .Proportion(a) => { let t = load(a.file, a.r#where)?; proportion(t, a)?.checked(t).chosen(t) }
-        .Crosstab(a) => { let t = load(a.file, a.r#where)?; crosstab(t, a)?.checked(t).chosen(t) }
-        .Relate(a) => { let t = load(a.file, a.r#where)?; relate(t, a)?.checked(t).chosen(t) }
-        .Fit(a) => { let t = load(a.file, a.r#where)?; fit(t, a)?.checked(t).chosen(t) }
-        .Survival(a) => { let t = load(a.file, a.r#where)?; survival(t, a)?.checked(t).chosen(t) }
-        .Power(a) => power(a)?
-        .Resemble(a) => { let t = load(a.file, a.r#where)?; resemble(t, a)?.chosen(t) }
+    let (file, conditions): (str, Vec<str>) = match args {
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)
+        .Power(a) => { let r = power(a)?; return if json { std.json.encode(r) } else { r.to_text() } }
+        .Describe(a) => (a.file.clone(), a.r#where.clone())
+        .Compare(a) => (a.file.clone(), a.r#where.clone())
+        .Check(a) => (a.file.clone(), a.r#where.clone())
+        .Mean(a) => (a.file.clone(), a.r#where.clone())
+        .Proportion(a) => (a.file.clone(), a.r#where.clone())
+        .Crosstab(a) => (a.file.clone(), a.r#where.clone())
+        .Relate(a) => (a.file.clone(), a.r#where.clone())
+        .Fit(a) => (a.file.clone(), a.r#where.clone())
+        .Survival(a) => (a.file.clone(), a.r#where.clone())
+        .Paired(a) => (a.file.clone(), a.r#where.clone())
+        .Repeated(a) => (a.file.clone(), a.r#where.clone())
+        .Resemble(a) => (a.file.clone(), a.r#where.clone())
     }
+    let t = load(file, conditions)?
+    let report = try { from_file(args, t)?.missing_words(t).chosen(t) } catch { p => {
+        // There is only one problem, so what would be a note is part of it.
+        let more = if p.code == "unknown_column" { "" } else if t.words_for_missing(p.message) is .Some(m) { ". ${m.message}: ${m.suggest}" } else { "" }
+        fail t.again(Problem { message: "${p.message}$more", ..p })
+    } }
     if json { std.json.encode(report) } else { report.to_text() }
+}
+
+/// What a command that reads a file says about it.
+priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
+    match args {
+        .Describe(a) => describe(t, a)?.checked(t)
+        .Compare(a) => compare(t, a)?.checked(t)
+        .Paired(a) => paired(t, a)?
+        .Repeated(a) => repeated(t, a)?
+        .Check(a) => check(t, a)?.checked(t)
+        .Mean(a) => mean(t, a)?.checked(t)
+        .Proportion(a) => proportion(t, a)?.checked(t)
+        .Crosstab(a) => crosstab(t, a)?.checked(t)
+        .Relate(a) => relate(t, a)?.checked(t)
+        .Fit(a) => fit(t, a)?.checked(t)
+        .Survival(a) => survival(t, a)?.checked(t)
+        .Resemble(a) => resemble(t, a)?
+        .Power(_) | .Adjust(_) | .Dist(_) | .Guide { .. } => Report.new()
+    }
 }
 
 priv fn load(path: str, conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {

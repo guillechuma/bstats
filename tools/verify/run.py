@@ -5,10 +5,11 @@
 """Compares the library and the program in this folder with R, Python and NIST's certified data.
 
     uv run tools/verify/run.py
+    uv run tools/verify/run.py --fresh 3     # and with 3 more sets of random data, new each time
 
 Needs Docker for R. The first run downloads R packages and NIST's data into target/verify.
 """
-import os, pathlib, subprocess, sys, time
+import argparse, os, pathlib, random, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -58,8 +59,8 @@ def run(*command, cwd=WORK, out=None):
     return done.stdout
 
 
-def r(*args):
-    return run("docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-v", f"{WORK}:/v", "-v", f"{HERE}:/s:ro", IMAGE, "Rscript", *args)
+def r(*args, folder=WORK):
+    return run("docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-v", f"{folder}:/v", "-v", f"{WORK / 'rlib'}:/v/rlib", "-v", f"{HERE}:/s:ro", IMAGE, "Rscript", *args)
 
 
 def fetch():
@@ -67,6 +68,26 @@ def fetch():
     if missing: run("curl", "-sSf", "--remote-name-all", *[f"{NIST}{n}.dat" for n in missing], cwd=WORK / "nist")
 
 
+def fresh(seed):
+    """Compares random data that nobody has looked at before."""
+    folder = WORK / "fresh" / str(seed)
+    folder.mkdir(parents=True)
+    # The real data and that of NIST are the same each time, and take the longest.
+    (folder / "real.json").write_text("[]")
+    (folder / "rlib").mkdir()
+    run(sys.executable, HERE / "cases.py", seed, cwd=folder)
+    (folder / "bstats.json").write_text(run(WORK / "runner", cwd=folder))
+    run(sys.executable, HERE / "reference.py", cwd=folder)
+    run(sys.executable, HERE / "exact.py", cwd=folder)
+    r("/s/reference.R", folder=folder)
+    done = subprocess.run([sys.executable, HERE / "compare.py"], cwd=folder, capture_output=True, text=True)
+    return seed, done.returncode, done.stdout + done.stderr
+
+
+options = argparse.ArgumentParser()
+options.add_argument("--fresh", type=int, default=0, metavar="N", help="also compare N sets of new random data")
+options.add_argument("--seed", type=int, action="append", default=[], help="also compare the random data of this seed, to see a failure of --fresh again")
+options = options.parse_args()
 start = time.time()
 for folder in ("nist", "rlib", "csv"): (WORK / folder).mkdir(parents=True, exist_ok=True)
 with ThreadPoolExecutor(8) as pool:
@@ -78,12 +99,21 @@ with ThreadPoolExecutor(8) as pool:
     run("blood", "build", "--release", "runner.main", "-o", WORK / "runner", cwd=ROOT)
     run("blood", "build", "--release", "bstats_cli.main", "-o", WORK / "bstats", cwd=ROOT)
     data.result()
-    run(sys.executable, HERE / "cases.py")
+    run(sys.executable, HERE / "cases.py", 0)
     run(WORK / "runner", out="bstats.json")
     for i, line in enumerate(PROGRAM, 1): run(WORK / "bstats", *line.split(), cwd=WORK / "csv", out=f"csv/c{i}.json")
     jobs = [pool.submit(run, sys.executable, HERE / "reference.py"), pool.submit(run, sys.executable, HERE / "exact.py"), pool.submit(r, "/s/reference.R"), pool.submit(r, "/s/program.R")]
     print(jobs[3].result())
     for j in jobs[:3]: j.result()
 done = subprocess.run([sys.executable, HERE / "compare.py"], cwd=WORK)
+failed = done.returncode
+seeds = options.seed + [random.randrange(1, 10**9) for _ in range(options.fresh)]
+if seeds:
+    shutil.rmtree(WORK / "fresh", ignore_errors=True)
+    with ThreadPoolExecutor(3) as pool:
+        for seed, code, text in pool.map(fresh, seeds):
+            print(f"--seed {seed}: {text.splitlines()[0] if text else ''}. {'ok' if code == 0 else 'FAILED'}")
+            if code: print(text)
+            failed = failed or code
 print(f"{time.time() - start:.0f} seconds")
-sys.exit(done.returncode)
+sys.exit(failed)

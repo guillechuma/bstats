@@ -4,8 +4,9 @@ namespace bstats
 /// How close the pairs are to a straight line, from -1 to 1 (Pearson's correlation).
 pub fn pearson_test(xs: [f64], ys: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_pairs(xs, ys, 4)?
-    let r = Comoments.from_slices(xs, ys)?.correlation()?
-    correlated(r, xs.len(), 1.0, .Pearson, .Correlation, o)?
+    let c = Comoments.from_slices(xs, ys)?
+    let r = c.correlation()?
+    correlated(r, c.left_over(xs, ys) / c.yy, xs.len(), 1.0, .Pearson, .Correlation, o)?
 }
 
 /// Up to this many pairs, the p-value of a rank correlation counts every possible order.
@@ -21,7 +22,7 @@ pub fn spearman_test(xs: [f64], ys: [f64], o: TestOptions = TestOptions {}) -> F
     let sure = 1.0 - 6.0 / (size * size * size - size)
     let near = r.max(-sure).min(sure)
     // Ranks vary a bit more than normal values do (Bonett and Wright).
-    let f = correlated(near, xs.len(), 1.0 + near * near / 2.0, .Spearman, .RankCorrelation, o)?
+    let f = correlated(near, (1.0 - near) * (1.0 + near), xs.len(), 1.0 + near * near / 2.0, .Spearman, .RankCorrelation, o)?
     f.estimate.value = r
     f.estimate.interval.low = f.estimate.interval.low.min(r)
     f.estimate.interval.high = f.estimate.interval.high.max(r)
@@ -84,19 +85,27 @@ priv fn in_steps(ranks: [f64]) -> Vec<u64> {
     [x / std.num.max(shared, 1) for x in out]
 }
 
-/// The interval comes from Fisher's transform, where a correlation has nearly normal errors.
-priv fn correlated(r: f64, n: u64, widen: f64, method: Method, measure: Measure, o: TestOptions) -> Finding fails { Error } {
+/// The sum of squared distances from the best line.
+priv fn Comoments.left_over(c: Comoments, xs: [f64], ys: [f64]) -> f64 {
+    let (slope, left) = (c.xy / c.xx, Sum.new())
+    for i in 0..xs.len() { let e = ((ys[i] - c.mean_y) - c.rest_y) - slope * ((xs[i] - c.mean_x) - c.rest_x); left.push(e * e) }
+    left.total()
+}
+
+/// The interval comes from Fisher's transform, where a correlation has nearly normal errors. `left` is 1 - r², which has no digits
+/// left when it is worked out from an `r` close to 1.
+priv fn correlated(r: f64, left: f64, n: u64, widen: f64, method: Method, measure: Measure, o: TestOptions) -> Finding fails { Error } {
     check_share("level", o.level)?
     if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
     let df = (n - 2).to_f64()
-    let statistic = r * (df / ((1.0 - r) * (1.0 + r))).sqrt()
+    let statistic = r * (df / left).sqrt()
     let error = (widen / (n - 3).to_f64()).sqrt()
-    let (left, right) = o.outside()
-    let z = 0.5 * (std.f64.log1p(r) - std.f64.log1p(-r))
+    let z = if r.abs() < 0.5 { 0.5 * (std.f64.log1p(r) - std.f64.log1p(-r)) } else { (std.f64.log1p(r.abs()) - 0.5 * left.ln()).copysign(r) }
+    let (below, above) = o.outside()
     let normal = dist.Normal {}
     let interval = Interval {
-        low: if left > 0.0 { (z + error * normal.quantile(left)).tanh() } else { -1.0 }
-        high: if right > 0.0 { (z + error * normal.upper_quantile(right)).tanh() } else { 1.0 }
+        low: if below > 0.0 { (z + error * normal.quantile(below)).tanh() } else { -1.0 }
+        high: if above > 0.0 { (z + error * normal.upper_quantile(above)).tanh() } else { 1.0 }
         level: o.level
     }
     let j = Judgement { estimate: Estimate { value: r, error: .None, interval }, p: dist.p_value(dist.StudentT { df }, statistic, o.tail), statistic }
@@ -108,7 +117,7 @@ priv fn correlated(r: f64, n: u64, widen: f64, method: Method, measure: Measure,
 ///     let line = bstats.Line.fit(xs, ys)?
 ///     line.slope_test()?.estimate.interval
 ///     line.mean_at(3.5)?
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub struct Line {
     pub slope: f64
     pub intercept: f64
@@ -122,6 +131,9 @@ pub struct Line {
     pub mean_y: f64
     /// The sum of squared distances of the xs from their mean.
     pub sum_of_squares_x: f64
+    /// What rounding took off each mean.
+    priv rest_x: f64 = 0.0
+    priv rest_y: f64 = 0.0
 }
 
 /// Needs at least 3 points, and at least two different xs.
@@ -130,20 +142,18 @@ pub fn Line.fit(xs: [f64], ys: [f64]) -> Line fails { Error } {
     let c = Comoments.from_slices(xs, ys)?
     if c.xx <= 0.0 { fail .NoSpread }
     let slope = c.xy / c.xx
-    let left = Sum.new()
-    for i in 0..xs.len() {
-        let e = (ys[i] - c.mean_y) - slope * (xs[i] - c.mean_x)
-        left.push(e * e)
-    }
+    let left = c.left_over(xs, ys)
     Line {
-        slope, intercept: c.mean_y - slope * c.mean_x, residual_sd: (left.total() / (c.n - 2).to_f64()).sqrt()
-        r_squared: if c.yy > 0.0 { (1.0 - left.total() / c.yy).max(0.0) } else { 0.0 }
-        n: c.n, mean_x: c.mean_x, mean_y: c.mean_y, sum_of_squares_x: c.xx
+        slope, intercept: (c.mean_y - slope * c.mean_x) + (c.rest_y - slope * c.rest_x), residual_sd: (left / (c.n - 2).to_f64()).sqrt()
+        r_squared: if c.yy > 0.0 { (1.0 - left / c.yy).max(0.0) } else { 0.0 }
+        n: c.n, mean_x: c.mean_x, mean_y: c.mean_y, sum_of_squares_x: c.xx, rest_x: c.rest_x, rest_y: c.rest_y
     }
 }
 
 /// The height of the line at `x`.
-pub fn Line.at(l: Line, x: f64) -> f64 { l.mean_y + l.slope * (x - l.mean_x) }
+pub fn Line.at(l: Line, x: f64) -> f64 { l.mean_y + (l.slope * l.from_middle(x) + l.rest_y) }
+
+priv fn Line.from_middle(l: Line, x: f64) -> f64 { (x - l.mean_x) - l.rest_x }
 
 priv fn Line.errors(l: Line) -> dist.StudentT { dist.StudentT { df: (l.n - 2).to_f64() } }
 
@@ -156,13 +166,13 @@ pub fn Line.slope_test(l: Line, o: TestOptions = TestOptions {}) -> Finding fail
 /// The average y at `x`, with its interval.
 pub fn Line.mean_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
     check_to_square([x], 1)?
-    let error = l.residual_sd * (1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
+    let error = l.residual_sd * (1.0 / l.n.to_f64() + l.from_middle(x) * l.from_middle(x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }
 
 /// A single new y at `x`, with the interval for it. That is wider than the one for the average.
 pub fn Line.next_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
     check_to_square([x], 1)?
-    let error = l.residual_sd * (1.0 + 1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
+    let error = l.residual_sd * (1.0 + 1.0 / l.n.to_f64() + l.from_middle(x) * l.from_middle(x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }

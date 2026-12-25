@@ -14,7 +14,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     if a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "a margin is for one --by, where each pair of groups is one difference", suggest: "leave out --margin, or the second --by" } }
     if a.method is .MannWhitney { fail Problem { code: "conflicting_options", at: "--method", message: "ranks can't tell whether one difference depends on another", suggest: "--method welch, or a single --by" } }
     let values = t.numbers(t.find(a.value, "--value")?, "--value")?
-    for g in a.group { let (name, _) = in_category(g)?; if !a.by.contains(name) { fail Problem { code: "unknown_column", at: "--group", message: "`$name` is not one of the --by columns", suggest: "--group ${a.by[0]}=GROUP" } } }
+    for g in a.group { let (name, _) = in_category(g, a.by)?; if !a.by.contains(name) { fail Problem { code: "unknown_column", at: "--group", message: "`$name` is not one of the --by columns", suggest: "--group ${word("${a.by[0]}=GROUP")}" } } }
     let (first, second) = (sides(t, a, a.by[0], values)?, sides(t, a, a.by[1], values)?)
     let cells: Vec<Vec<Group>> = [[Group { name: "${first.says(i)}, ${second.says(j)}", values: [], missing: 0 } for j in 0..second.groups.len()] for i in 0..first.groups.len()]
     for row in 0..t.rows {
@@ -22,12 +22,12 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     }
     let r = Report.new()
     note_wait(mut r, t, a.value, .Some(""))
-    if cells.all({ row => row.all({ g => only_yes_or_no(g.values) }) }) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so these averages are proportions, and this test is made for numbers", "bstats fit FILE --y ${a.value} --is 1 --x ${first.name} --x ${second.name} --interaction ${first.name},${second.name}") }
+    if cells.all({ row => row.all({ g => only_yes_or_no(g.values) }) }) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so these averages are proportions, and this test is made for numbers", "bstats fit FILE --y ${word(a.value)} --is 1 --x ${word(first.name)} --x ${word(second.name)} --interaction ${word("${first.name},${second.name}")}") }
     let used: u64 = 0
     let (least, most) = (t.rows, 0u64)
     for row in cells { for g in row {
         let n = g.values.len()
-        if n < 2 { fail Problem { code: "too_few", at: "--by", message: "${g.name} has ${counted(n, "value")}, and every combination needs at least 2", suggest: "leave out a group by naming the others, such as --group \"${first.says(0)}\"" } }
+        if n < 2 { fail Problem { code: "too_few", at: "--by", message: "${g.name} has ${counted(n, "value")}, and every combination needs at least 2", suggest: "leave out a group by naming the others, such as --group ${quoted("${first.says(0)}")}" } }
         used += n
         least = std.num.min(least, n)
         most = std.num.max(most, n)
@@ -88,16 +88,14 @@ priv fn on_average(value: str, s: Sides, other: Sides, move found: bstats.Overal
 priv fn sides(t: Table, a: CompareArgs, name: str, values: Vec<Option<f64>>) -> Sides fails { Problem } {
     let by = t.find(name, "--by")?
     let wanted: Vec<str> = []
-    for g in a.group { let (column, group) = in_category(g)?; if column == name { wanted.push(group) } }
+    for g in a.group { let (column, group) = in_category(g, a.by)?; if column == name { wanted.push(group) } }
     let groups: Vec<str> = [g.name.clone() for g in chosen_groups(groups_of(t, values, by), wanted, name, "$name=")?]
-    if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`$name` has ${groups.len()} groups, and with two categories each can have up to $MOST_GROUPS", suggest: "choose some with --group \"$name=GROUP\"" } }
+    if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`$name` has ${groups.len()} groups, and with two categories each can have up to $MOST_GROUPS", suggest: "choose some with --group ${quoted("$name=GROUP")}" } }
     let of_row: Vec<Option<u64>> = [groups.find_index({ g => g == t.cell(row, by) }) for row in 0..t.rows]
     Sides { name: name.clone(), groups: move groups, of_row: move of_row }
 }
 
 /// Splits `column=group`.
-priv fn in_category(text: str) -> (str, str) fails { Problem } {
-    let parts = std.text.splitn(text, "=", 2)
-    if parts.len() < 2 { fail Problem { code: "unreadable_option", at: "--group", message: "`$text` has no `=`. With two categories, say which one the group is of", suggest: "--group column=group" } }
-    (parts[0].trim(), parts[1].trim())
+priv fn in_category(text: str, names: [str]) -> (str, str) fails { Problem } {
+    split_name(text, names) ?? fail Problem { code: "unreadable_option", at: "--group", message: "`$text` has no `=`. With two categories, say which one the group is of", suggest: "--group column=group" }
 }

@@ -25,6 +25,9 @@ pub enum Error {
     /// The predictors tell yes from no, where there are no events at all, or who has them first, without a mistake in at
     /// least some of the rows, and the one at this position does most of it. The ratio that fits best is then infinite or 0.
     Separated { at: u64 }
+    /// The outcomes are about as likely over a very wide range of coefficients, so numbers of 16 digits can't tell which ones fit
+    /// best. Mostly a few values are thousands of times further out than the others. The predictor at this position has most of it.
+    TooFlat { at: u64 }
     /// The best estimate is about 10 to this power, which no number here can hold. A predictor varies far less than the
     /// 1 more that its ratio is for, so another unit helps, or the place asked about is far outside the data.
     Beyond { power: f64 }
@@ -45,6 +48,7 @@ pub fn Error.code(e: Error) -> str {
         .OutOfRange => "out_of_range"
         .Redundant => "redundant"
         .Separated => "separated"
+        .TooFlat => "too_flat"
         .Beyond => "beyond"
         .NoExtraSpread => "no_extra_spread"
         .Unreachable => "unreachable"
@@ -62,6 +66,7 @@ pub fn Error.message(e: Error) -> str {
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
         .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
         .Separated { at } => "the predictors tell yes from no, where nothing happens at all, or for whom it happens first, without a mistake in at least some rows. Predictor ${at + 1} does most of it, so its ratio has no end"
+        .TooFlat { at } => "the outcomes are about as likely over such a wide range of coefficients that there is no telling which ones fit best, mostly for predictor ${at + 1}"
         .Beyond { power } => "the best estimate is about 10 to the power of ${power.round()}, which is too far to work with"
         .NoExtraSpread { mean, variance } => "counts with a mean of $mean and a variance of $variance vary no more than independent events do, which Poisson describes"
         .Unreachable { power } => "nothing in range gives a power of $power"

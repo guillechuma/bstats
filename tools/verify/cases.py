@@ -1,7 +1,9 @@
 """Every case: real data, NIST's certified data sets, and random data with ties, tiny groups and large values."""
-import json, random, math, re, pathlib
+import json, random, math, re, pathlib, sys
+# Far apart, so that no two seeds share cases. 0 gives the ones that every run compares.
+SEED = 1_000_000 * int(sys.argv[1])
 from fractions import Fraction
-r=random.Random(20261224); C=json.load(open("real.json")); T=["two_sided","less","greater"]; L=[.95,.9,.99,.8]
+r=random.Random(20261224+SEED); C=json.load(open("real.json")); T=["two_sided","less","greater"]; L=[.95,.9,.99,.8]
 def add(id,kind,**k): C.append(dict(id=id,kind=kind,**k))
 def draw(n,shape,at=0,s=1):
     g={"normal":lambda:r.gauss(0,1),"skewed":lambda:r.expovariate(1),"heavy":lambda:r.gauss(0,1)/max(.05,abs(r.gauss(0,1))),"whole":lambda:float(r.randint(0,6)),"far":lambda:1e5+r.gauss(0,1)}[shape]
@@ -15,7 +17,7 @@ for i in range(120):
     add(f"rand describe {i} {sh}","describe",a=a,q=[r.random() for _ in range(4)])
     add(f"rand one {i} {sh}","one",a=a,against=r.choice([0,.5,1.0])+(1e5 if sh=="far" else 0),tail=T[i%3],level=L[i%4])
     k=r.randint(2,7); add(f"rand several {i} {sh}","several",groups=[draw(r.choice([3,5,9,20,60]),sh,at=r.choice([0,0,1])) for _ in range(k)])
-    before=r.getstate(); q=random.Random(7000+i); r.seed(9000+i); x,y=q.randint(2,4),q.randint(2,5); w=[q.choice([-2,-1,0,1,1.5]) for _ in range(x*y-1)]; w=[1,-1]+[0]*(x*y-2) if not any(w) else w+[-sum(w)]
+    before=r.getstate(); q=random.Random(7000+i+SEED); r.seed(9000+i+SEED); x,y=q.randint(2,4),q.randint(2,5); w=[q.choice([-2,-1,0,1,1.5]) for _ in range(x*y-1)]; w=[1,-1]+[0]*(x*y-2) if not any(w) else w+[-sum(w)]
     even=q.random()<.3; add(f"rand crossed {i} {sh}","crossed",groups=[draw(9 if even else q.choice([4,6,9,20,60]),sh,at=q.choice([0,0,1])) for _ in range(x*y)],b=w,q=[x,y],tail=T[i%3],level=L[i%4]); r.setstate(before)
     n=r.choice([4,8,15,40]); k=r.randint(3,7); own=[r.gauss(0,2) for _ in range(n)]
     add(f"rand times {i} {sh}","times",groups=[[o+x if sh!="whole" else x for o,x in zip(own,draw(n,sh,at=j*r.choice([0,.3])if sh!="whole" else 0))] for j in range(k)])
@@ -46,7 +48,7 @@ for i in range(100):
     y=[1+r.gauss(0,1)+sum(x*(-1)**j*.4 for j,x in enumerate(row)) for row in zip(*X)]
     if len({tuple(x) for x in X})<len(X) or any(len(set(x))<2 for x in X): continue
     add(f"rand regress {i} {sh}","regress",groups=X,a=y,b=some,tail=T[i%3],level=L[i%4],q=[x[0]+.5 for x in X])
-q=random.Random(78); state=r.getstate(); r.seed(79)
+q=random.Random(78+SEED); state=r.getstate(); r.seed(79+SEED)
 for i in range(110):
     sh=SH[i%5]; k=q.choice([1,2,3,5]); n=q.choice([8,12,30,60,200,800]) if k<3 else q.choice([20,40,90,200,800]); X=[draw(n,sh) for _ in range(k)]
     if k>2: X[1]=[a+q.choice([.1,.5])*q.gauss(0,1) for a in X[0]]; X[2]=[float(q.random()<.3) for _ in range(n)]
@@ -54,7 +56,7 @@ for i in range(110):
     if any(len(set(x))<2 for x in X+[y]): continue
     add(f"rand logit {i} {sh}","logit",groups=X,a=y,b=[0,1] if k>1 else [],tail=T[i%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
-q=random.Random(82); state=r.getstate(); r.seed(83)
+q=random.Random(82+SEED); state=r.getstate(); r.seed(83+SEED)
 def poisson(mean):
     if mean>500: return max(0,round(q.gauss(mean,mean**.5)))
     n,left=0,math.exp(-mean); at=q.random()
@@ -68,20 +70,20 @@ for i in range(140):
     if any(len(set(x))<2 for x in X) or not sum(y): continue
     add(f"rand counts {i} {sh}","counts",name="poisson" if i%3==0 else "measured",groups=X,counts=[y],a=per,b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
-q=random.Random(84)
+q=random.Random(84+SEED)
 for i in range(60):
     n=q.choice([4,9,20,60,300]); size=q.choice([.01,1,500]); v=q.choice([.4,1,2.5,20])
     xs=[[lambda:q.gammavariate(v,size),lambda:q.lognormvariate(0,min(v,2))*size,lambda:q.weibullvariate(size,v),lambda:size*(5+q.gauss(0,1)),lambda:float(1+int(q.expovariate(.2)))][i%5]() for _ in range(n)]
     if min(xs)>0 and len(set(xs))>1: add(f"rand fitted {i}","fitted",a=xs)
     m,clumps=q.choice([.4,3,40]),q.choice([.3,1,3]); ks=[poisson(m*q.gammavariate(1/clumps,clumps)) for _ in range(n)]
     if sum(ks): add(f"rand tally {i}","tally",counts=[ks])
-q=random.Random(80); state=r.getstate(); r.seed(81)
+q=random.Random(80+SEED); state=r.getstate(); r.seed(81+SEED)
 for i in range(130):
     n=3+i%10 if i%2 else q.choice([20,50,120,600,2000,5000]); a=draw(n,SH[i//2%5])
     if len(set(a))>1: add(f"rand shape {i} {SH[i//2%5]}","shape",a=a)
     n=q.choice([1,6,20,80,1000,200000]); x=min(q.choice([0,1,5,n//3,n]),n); y=min(q.choice([0,2,9,n//4,n]),n-x); add(f"rand change {i}","change",counts=[[x,y,n]],tail=T[i%3],level=L[i%4])
 r.setstate(state)
-q=random.Random(86); state=r.getstate(); r.seed(87)
+q=random.Random(86+SEED); state=r.getstate(); r.seed(87+SEED)
 def waits(n,mean,open_,whole):
     # Until the event or until last seen, whichever is first.
     xs=[]
@@ -98,13 +100,16 @@ for i in range(90):
         (t,),(d,)=waits(1,10*math.exp(max(-3,min(3,sum((v-u)*(-1)**m*.5 for m,(v,u) in enumerate(zip(row,mid)))))),open_,whole); a.append(t); e.append(d)
     if any(len(set(x))<2 for x in X) or sum(e)<2: continue
     add(f"rand hazards {i} {sh}","hazards",groups=X,a=a,counts=[e],b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],q=[u+.5 for u in mid],against=sorted(t for t,d in zip(a,e) if d)[sum(e)//2],tail=T[i%3],level=L[i%4])
-z=random.Random(88); r.seed(89)
+z=random.Random(88+SEED); r.seed(89+SEED)
 for i in range(60):
     # Groups inside two to four places, where everything takes longer in one than in the next.
     k,s=z.choice([2,2,3]),z.choice([2,3,4]); whole=i%2; W,E,P=[[[] for _ in range(k)] for _ in range(3)]; q=z
     for _ in range(z.choice([12,30,80,150])):
         g,p=z.randrange(k),z.randrange(s); (t,),(e,)=waits(1,10*3**p*(1+.4*g),z.choice([0,2,5]),whole); W[g].append(t); E[g].append(e); P[g].append(p)
     if all(W): add(f"rand strata {i}","strata",groups=W,counts=E+P)
+# Groups that were never waiting next to another one, and two pairs that never meet.
+few=[[1.0,3.0,5.0,8.0],[2.0,6.0,7.0,9.0],[2.0,4.0,5.0],[1.5,4.0,6.0]]; had=[[1,1,0,1],[1,1,1,0],[1,1,0],[1,1,1]]
+add("strata one group alone","strata",groups=few[:3],counts=had[:3]+[[0]*4,[0]*4,[1]*3]); add("strata two pairs","strata",groups=few,counts=had+[[0]*4,[0]*4,[1]*3,[1]*3])
 for i in range(60):
     sh=SH[i%5]; k=z.choice([1,2,3]); n=z.choice([15,30,60,150]); X=[draw(n,sh) for _ in range(k)]; P=[z.randrange(3) for _ in range(n)]; mid=[sum(x)/n for x in X]; whole=z.random()<.5; a,e=[],[]
     if k>1: X[1]=[float(z.random()<.4) for _ in range(n)]; mid[1]=.4
@@ -139,7 +144,7 @@ for f in sorted(pathlib.Path("nist").glob("*.dat")):
         add("NIST "+n,"several",groups=list(g.values()))
     else:
         i=max(i for i,l in enumerate(t) if set(l.strip())=={"-"}); add("NIST "+n,"describe",a=[float(l) for l in t[i+1:] if l.strip()],q=[.5])
-q=random.Random(77)
+q=random.Random(77+SEED)
 for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]
     y=[x**3+x for x in a] if i%7==0 else [x+q.gauss(0,q.choice([.3,2])) if i%4 else float(round(x+q.gauss(0,1))) for x in a]

@@ -280,7 +280,7 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             }
             if (try r.steady_test([i for i in 0..k])) is .Ok(s) { o.put("cox.steadyall.stat", s.statistic); o.put("cox.steadyall.p", s.p) }
             o.finding("cox.sum", try r.weighted_test(c.b, t))
-            let e = r.waiting_at(c.against, c.q, c.level)?
+            let e = r.waiting_at(c.against, c.q, c.level, if c.counts.len() > 1 { .Some(0) } else { .None })?
             o.put("cox.at.value", e.value)
             o.put("cox.at.low", e.interval.low)
             o.put("cox.at.high", e.interval.high)

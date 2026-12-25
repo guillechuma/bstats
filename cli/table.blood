@@ -2,23 +2,39 @@
 namespace bstats_cli
 
 /// `chosen` has the conditions that its rows were chosen by, out of `file_rows`.
-pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [] }
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], priv places: Vec<u64> = [] }
+
+/// The number of a row in the file, from 1, to find it there. `places` has them when only some rows were chosen.
+fn Table.file_row(t: Table, row: u64) -> u64 { if t.places.len() > 0 { t.places[row] } else { row + 1 } }
 
 /// Reads fields split by commas, tabs or semicolons, whichever the first line has most of.
 pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
+    try { std.bytes.validate_utf8(data)? } catch { std.Malformed { at, .. } => {
+        // Names that differ only in letters that can't be read would become the same group.
+        let line: u64 = 1
+        for b in data[..at] { if b == '\n' { line += 1 } }
+        let wide = data.len() > 1 && ((data[0] == 0xff && data[1] == 0xfe) || (data[0] == 0xfe && data[1] == 0xff))
+        fail Problem { code: "not_utf8", message: if wide { "the file is UTF-16, and this reads UTF-8" } else { "line $line has letters that are not UTF-8" }, suggest: "save it as UTF-8, or: iconv -f ${if wide { "UTF-16" } else { "WINDOWS-1252" }} -t UTF-8 FILE | bstats COMMAND -" }
+    } }
     let options = csv.Options { delimiter: delimiter_of(data) }
     let cursor = csv.Cursor.new(csv.bom_len(data), 1)
     let spans: Vec<csv.FieldSpan> = []
     let table = Table { names: [], rows: 0, cells: [] }
+    let blank: u64 = 0
     while next_row(mut cursor, data, options, mut spans)? is .Some(row) {
+        // An empty line has no cells. Between the values of a single column it is one without a value.
+        if spans.len() == 0 { blank += 1; continue }
         if table.names.len() == 0 {
+            blank = 0
             table.names = [text_of(data, s) for s in spans]
             for i in 0..table.names.len() { for j in 0..i { if table.names[i] == table.names[j] {
                 fail Problem { code: "duplicate_column", message: "two columns are called `${table.names[i]}`", suggest: "rename one of them" }
             } } }
             continue
         }
-        // An empty line at the end is not a row.
+        if table.names.len() == 1 { for _ in 0..blank { table.cells.push(""); table.rows += 1 } }
+        blank = 0
+        // Neither is a line with nothing but spaces a row.
         if spans.len() == 1 && spans[0].start == spans[0].end && table.names.len() > 1 { continue }
         if spans.len() != table.names.len() {
             fail Problem { code: "uneven_row", message: "row ${table.rows + 1} has ${spans.len()} cells, but the header has ${table.names.len()}", suggest: "quote cells that contain the separator" }
@@ -68,7 +84,7 @@ fn Table.find_each(t: Table, names: [str], at: str) -> Vec<u64> fails { Problem 
     for name in names {
         let parts: Vec<str> = [part.trim() for part in name.split(",")]
         if parts.len() > 1 && !t.names.contains(name) && parts.all({ part => t.names.contains(part) }) {
-            let each: Vec<str> = ["$at $part" for part in parts]
+            let each: Vec<str> = ["$at ${word(part)}" for part in parts]
             fail Problem { code: "unknown_column", at: at.clone(), message: "`$name` is ${parts.len()} columns, and $at takes one each time", suggest: std.text.join(each, " ") }
         }
     }
@@ -79,13 +95,46 @@ fn Table.find_each(t: Table, names: [str], at: str) -> Vec<u64> fails { Problem 
 pub fn Table.find(t: Table, name: str, at: str) -> u64 fails { Problem } {
     for i in 0..t.names.len() { if t.names[i] == name { return i } }
     let near = closest(name, t.names)
-    fail Problem { code: "unknown_column", at: at.clone(), message: "there is no column `$name`. The columns are ${listed(t.names)}", suggest: if near != "" { "$at $near" } else { "" } }
+    fail Problem { code: "unknown_column", at: at.clone(), message: "there is no column `$name`. The columns are ${listed(t.names)}", suggest: if near != "" { "$at ${word(near)}" } else { "" } }
 }
 
 /// Whether a cell is empty or a word for a missing value.
 priv fn is_missing(cell: str) -> bool {
-    for word in ["", "NA", "N/A", "n/a", "NaN", "nan", "null", "NULL", "None"] { if cell == word { return true } }
-    false
+    for w in ["", "NA", "na", "N/A", "n/a", "#N/A", "<NA>", "NaN", "nan"] { if cell == w { return true } }
+    maybe_a_group(cell)
+}
+
+/// Words for a missing value that are also a good name for a group, such as those who got no treatment.
+priv fn maybe_a_group(cell: str) -> bool { cell == "None" || cell == "null" || cell == "NULL" }
+
+/// What to know about a text that says rows of a column were left out, when that column has such words.
+fn Table.words_for_missing(t: Table, text: str) -> Option<Problem> {
+    for c in 0..t.names.len() {
+        if !text.contains("`${t.names[c]}`") { continue }
+        let (n, found): (u64, str) = (0, "")
+        for row in 0..t.rows { if maybe_a_group(t.cell(row, c)) { n += 1; found = t.cell(row, c).to_owned() } }
+        if n > 0 { return .Some(Problem { code: "word_for_missing", message: "`$found` in `${t.names[c]}` is taken as a missing value, in ${counted(n, "row")}", suggest: "if it is a group, give it another name, such as `no treatment`" }) }
+    }
+    .None
+}
+
+/// Splits `column=value`. Names can have a `=` in them too, so the longest name that is there counts.
+fn split_name(text: str, names: [str]) -> Option<(str, str)> {
+    let (longest, best): (u64, Option<(str, str)>) = (0, .None)
+    for n in names {
+        if n == "" || n.len() < longest || !text.trim_start().starts_with(n) { continue }
+        let rest = text.trim_start()[n.len()..].trim()
+        if rest.starts_with("=") { longest = n.len(); best = .Some((n.clone(), rest[1..].trim())) }
+    }
+    if best is .Some(_) { return best }
+    let parts = std.text.splitn(text, "=", 2)
+    if parts.len() < 2 { .None } else { .Some((parts[0].trim(), parts[1].trim())) }
+}
+
+/// Whether each cell has this text, or is the same number: 1 is also 1.0.
+fn Table.same_as(t: Table, column: u64, text: str) -> Vec<bool> {
+    let number = number_in(text)
+    [t.cell(row, column) == text || (number is .Some(_) && number_in(t.cell(row, column)) == number) for row in 0..t.rows]
 }
 
 /// The number in a cell, or `.None` when it is something else.
@@ -110,7 +159,7 @@ pub fn Table.numbers(t: Table, column: u64, at: str) -> Vec<Option<f64>> fails {
         let all = bad == t.rows
         fail Problem {
             code: "not_numbers", at: at.clone()
-            message: "`${t.names[column]}` has ${counted(bad, "cell")} that ${if bad == 1 { "isn't a number" } else { "aren't numbers" }}, first `${t.cell(first, column)}` in row ${first + 1}"
+            message: "`${t.names[column]}` has ${counted(bad, "cell")} that ${if bad == 1 { "isn't a number" } else { "aren't numbers" }}, first `${t.cell(first, column)}` in row ${t.file_row(first)}"
             suggest: if all { "choose a column with numbers. `bstats describe FILE` lists them" } else { "correct those cells, or empty them to leave the rows out" }
         }
     }

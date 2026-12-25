@@ -1,15 +1,17 @@
 """The exact answer for the cases where libraries lose digits: fractions, and integrals with 30 digits or more."""
-import json, collections
+import json, collections, math
 from fractions import Fraction as F
 from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import logistic, poisson
 import survival
+from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
+from scipy import stats
 m.mp.dps=50
-B={r["id"]:dict(zip(r["keys"],r["values"])) for r in json.load(open("bstats.json"))}; C={c["id"]:c for c in json.load(open("cases.json"))}
+answers=json.load(open("bstats.json")); B={r["id"]:dict(zip(r["keys"],r["values"])) for r in answers}; flat={r["id"] for r in answers if not r["keys"] and any(e.endswith(" too_flat") for e in r["errors"])}; C={c["id"]:c for c in json.load(open("cases.json"))}
 out={i:{} for i in C}
 def logit(c):
     # Whether some direction tells yes from no without a mistake is a question for linear programming.
@@ -44,6 +46,10 @@ def waited(c):
 def ordered(c):
     # Without an end when some direction puts everyone who has the event at least as high as all who were waiting then.
     w,e=np.array(c["a"]),np.array(c["counts"][0],bool); X=np.array(c["groups"]).T; X=(X-X.mean(0))/X.std(0); P=c["counts"][1] if len(c["counts"])>1 else None; D=[X[i]-X[j] for i in np.where(e)[0] for j in np.where(w>=w[i])[0] if (P is None or P[i]==P[j]) and (X[i]!=X[j]).any()]
+    # Whoever was only seen before the first event was compared with nobody. bstats asks for 2 more rows than columns of the others.
+    if sum(any(e[i] and w[j]>=w[i] and (P is None or P[i]==P[j]) for i in range(len(w))) for j in range(len(w)))<X.shape[1]+2: return True,{}
+    # A column that is the same for everyone who is compared, or follows from the others there.
+    if not D or np.linalg.matrix_rank(np.array(D))<X.shape[1]: return True,{}
     split=linprog(-np.sum(D,0),A_ub=np.vstack([-np.array(D),D]),b_ub=np.r_[np.zeros(len(D)),np.ones(len(D))],bounds=(None,None)).fun<-1e-6; k=X.shape[1]
     return split,{} if split else survival.cox(c["groups"],c["a"],c["counts"][0],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"],c["against"],**({} if P is None else {"within":P}))
 def stratified(c):
@@ -62,6 +68,13 @@ def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.deno
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
 over_root=lambda v,f: float(m.mpf(v.numerator)/v.denominator/root(f))
 def mom(x): n=len(x); a=sum(x)/n; return a,sum((v-a)**2 for v in x)
+def ends(i,name,value,square,df,c):
+    # Student's t around a value whose error has this square. Values around 100,000 leave the other libraries about 9 digits of an end.
+    real=lambda f:m.mpf(f.numerator)/f.denominator; df,at,se,way=real(F(df)),real(value),root(square),c["tail"]; both=lambda t:m.betainc(df/2,.5,0,df/(df+t*t),regularized=True)
+    lost=(1-m.mpf(c["level"]))*(1 if way=="two_sided" else 2); T=m.findroot(lambda t:both(t)-lost,abs(float(stats.t.ppf(float(lost)/2,float(df))))); half=both(at/se)
+    judge(i,name+".p",half if way=="two_sided" else half/2 if (at<0)==(way=="less") else 1-half/2)
+    if way!="less": judge(i,name+".low",at-T*se)
+    if way!="greater": judge(i,name+".high",at+T*se)
 # noncentral t and F by integration / series
 def ncts(df,d,x):
     dens=lambda s: 2*m.exp(df/m.mpf(2)*m.log(df/m.mpf(2))-m.loggamma(df/m.mpf(2))+(df-1)*m.log(s)-df*s*s/2)
@@ -91,9 +104,15 @@ for i,c in C.items():
         judge(i,"weibull.gap",max(max(below(v)-m.mpf(sum(w<v for w in x))/n,m.mpf(sum(w<=v for w in x))/n-below(v)) for v in x))
     if c["kind"]=="pairs":
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; n=len(x); (mx,sx),(my,sy)=mom(x),mom(y); sxy=sum((p-mx)*(q-my) for p,q in zip(x,y)); s=sxy/sx; rss=sy-s*sxy
-        judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx); se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)
-        q=F(c["q"][0]); at=my+s*(q-mx); av=m.mpf(at.numerator)/at.denominator; T=m.findroot(lambda t:m.betainc((n-2)/m.mpf(2),.5,0,(n-2)/(n-2+t*t),regularized=True)-(1-m.mpf(c["level"])),B[i]["at.high"] and abs((B[i]["at.high"]-B[i]["at.value"]))/float(root(rss/(n-2)*(F(1,n)+(q-mx)**2/sx))))
-        for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
+        judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx)
+        # Points on one line leave nothing to judge it by.
+        judge(i,"line.sd",root(rss/(n-2)))
+        # Exactly on a line there is no end to how surprising that is, and others divide by what rounding leaves.
+        if not rss: judge(i,"line.r2",F(1)); judge(i,"pearson.stat",math.inf if sxy>0 else -math.inf)
+        else:
+            se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)
+            q=F(c["q"][0]); at=my+s*(q-mx); av=m.mpf(at.numerator)/at.denominator; T=m.findroot(lambda t:m.betainc((n-2)/m.mpf(2),.5,0,(n-2)/(n-2+t*t),regularized=True)-(1-m.mpf(c["level"])),B[i]["at.high"] and abs((B[i]["at.high"]-B[i]["at.value"]))/float(root(rss/(n-2)*(F(1,n)+(q-mx)**2/sx))))
+            for nm,e in (("at",F(1,n)+(q-mx)**2/sx),("next",1+F(1,n)+(q-mx)**2/sx)): h=T*root(rss/(n-2)*e); judge(i,nm+".low",av-h); judge(i,nm+".high",av+h)
     if c["kind"]=="describe":
         e=[B[i][k] for k in B[i] if k.startswith("edge")]
         for j in range(len(e)-1): judge(i,f"bin{j}",sum(e[j]<=v<e[j+1] for v in c["a"]))
@@ -116,6 +135,8 @@ for i,c in C.items():
         rows,wide=int(c["q"][0]),int(c["q"][1]); k=rows*wide; N=sum(n); pooled=sum(v*(x-1) for v,x in zip(V,n))/(N-k); w=[F(x) for x in c["b"]]; value=sum(x*y for x,y in zip(w,mu))
         for name,e in (("contrast",[v/x for v,x in zip(V,n)]),("pooledcontrast",[pooled/x for x in n])):
             if any(e): judge(i,name+".value",float(value)); judge(i,name+".stat",over_root(value,sum(x*x*y for x,y in zip(w,e))))
+            if any(e) and i.endswith(" far"):
+                u=[x*x*y for x,y in zip(w,e)]; ends(i,name,value,sum(u),N-k if name[0]=="p" else sum(u)**2/sum(x*x/(y-1) for x,y in zip(u,n)),c)
         side=lambda at,j:(at==j)-(at==0)
         A=[[side(x//wide,j) for x in range(k)] for j in range(1,rows)]; D=[[side(x%wide,j) for x in range(k)] for j in range(1,wide)]
         for name,M in (("first",A),("second",D),("both",[[x*y for x,y in zip(p,q)] for p in A for q in D])):
@@ -129,6 +150,17 @@ for i,c in C.items():
                         if b!=a and T[b][a]: T[b]=[x-T[b][a]*y for x,y in zip(T[b],T[a])]
                 f=sum(cm[j]*T[j][q] for j in range(q)); u=sum((e[x]*sum(M[j][x]*T[j][q+1+x] for j in range(q)))**2/(n[x]-1) for x in range(k)) if way=="welch" else 0
                 f/=q+2*u-6*u/(q+2); more=q*(f-1); judge(i,f"{way}.{name}.stat",float(f)); judge(i,f"{way}.{name}.effect",max(float(more/(more+N)),0.0))
+    if c["kind"]=="tally" and "nbinom.successes" in B[c["id"]]:
+        # Where the slope is 0, next to what bstats says. There is one such size.
+        y=collections.Counter(int(v) for v in c["counts"][0]); n=sum(y.values()); u=m.mpf(sum(v*w for v,w in y.items()))/n
+        judge(c["id"],"nbinom.successes",m.findroot(lambda h:sum(w*(m.digamma(h+v)-m.digamma(h)) for v,w in y.items())+n*m.log(h/(h+u)),m.mpf(B[c["id"]]["nbinom.successes"])))
+    if i.endswith(" far") and c["kind"] in ("two","pairs"):
+        x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (xm,xs),(ym,ys)=mom(x),mom(y); n,k=len(x),len(y)
+        if c["kind"]=="two" and xs and ys:
+            u,v=xs/(n*(n-1)),ys/(k*(k-1)); ends(i,"welch",xm-ym,u+v,(u+v)**2/(u*u/(n-1)+v*v/(k-1)),c); ends(i,"pooled",xm-ym,(xs+ys)/(n+k-2)*(F(1,n)+F(1,k)),n+k-2,c)
+        if c["kind"]=="pairs" and n>2 and xs:
+            slope=sum((p-xm)*(q-ym) for p,q in zip(x,y))/xs; left=ys-slope*slope*xs
+            if left>0: ends(i,"slope",slope,left/(n-2)/xs,n-2,c)
     if c["kind"]=="regress":
         X=[[F(v) for v in x] for x in c["groups"]]; y=[F(v) for v in c["a"]]; n,p=len(y),len(X); g=[F(v) for v in c["q"]]
         mx=[sum(x)/n for x in X]; my=sum(y)/n; Z=[[v-u for v in x] for x,u in zip(X,mx)]; w=[v-my for v in y]; dot=lambda a,b:sum(s*t for s,t in zip(a,b))
@@ -138,19 +170,24 @@ for i,c in C.items():
             for j in range(p):
                 if j!=i and A[j][i]: e=A[j][i]; A[j]=[u-e*v for u,v in zip(A[j],A[i])]
         co=[A[i][p] for i in range(p)]; V=[A[i][p+1:] for i in range(p)]; left=[v-dot(co,row) for v,row in zip(w,zip(*Z))]; rss=dot(left,left); yy=dot(w,w); df=n-p-1; s2=rss/df
-        judge(i:=c["id"],"reg.intercept",my-dot(co,mx)); judge(i,"reg.r2",1-rss/yy); judge(i,"reg.adjusted",1-s2/(yy/(n-1))); judge(i,"reg.sd",root(s2) if rss>F(1,10**20)*yy else F(0))
+        judge(i:=c["id"],"reg.intercept",my-dot(co,mx)); judge(i,"reg.r2",1-rss/yy); judge(i,"reg.all.effect",1-rss/yy); judge(i,"reg.adjusted",1-s2/(yy/(n-1))); judge(i,"reg.sd",root(s2) if rss>F(1,10**20)*yy else F(0))
         for j in range(p): judge(i,f"reg.value{j}",co[j])
         if rss:
             judge(i,"reg.all.stat",(yy-rss)/p/s2); at=my+dot(co,[a-b for a,b in zip(g,mx)]); judge(i,"reg.at.value",at)
             for j in range(p): se=root(s2*V[j][j]); judge(i,f"reg.x{j}.value",co[j]); judge(i,f"reg.x{j}.se",se); q2=co[j]**2/(s2*V[j][j]); judge(i,f"reg.x{j}.effect",q2/(q2+df)); judge(i,f"reg.x{j}.stat",m.mpf(co[j].numerator)/co[j].denominator/se); judge(i,f"reg.wider{j}",root(V[j][j]*dot(Z[j],Z[j])))
-            if "NIST" in i:
-                both=lambda t:m.betainc(m.mpf(df)/2,.5,0,df/(df+t*t),regularized=True); T=m.findroot(lambda t:both(t)-(1-m.mpf(c["level"])),2.2); d=[a-b for a,b in zip(g,mx)]; e=F(1,n)+sum(d[j]*V[j][k]*d[k] for j in range(p) for k in range(p)); av=m.mpf(at.numerator)/at.denominator
-                for nm,u in (("at",e),("next",1+e)): h=T*root(s2*u); judge(i,f"reg.{nm}.low",av-h); judge(i,f"reg.{nm}.high",av+h)
+            if "NIST" in i or i.endswith(" far"):
+                real=lambda f:m.mpf(f.numerator)/f.denominator; both=lambda t:m.betainc(m.mpf(df)/2,.5,0,df/(df+t*t),regularized=True); reach=lambda q:m.findroot(lambda t:both(t)-q,abs(float(stats.t.ppf(float(q)/2,df)))); lost=1-m.mpf(c["level"]); way=c["tail"]
+                d=[a-b for a,b in zip(g,mx)]; e=F(1,n)+sum(d[j]*V[j][k]*d[k] for j in range(p) for k in range(p)); T=reach(lost)
+                for nm,u in (("at",e),("next",1+e)): h=T*root(s2*u); judge(i,f"reg.{nm}.low",real(at)-h); judge(i,f"reg.{nm}.high",real(at)+h)
+                T=T if way=="two_sided" else reach(2*lost); a=real((yy-rss)/p/s2); judge(i,"reg.all.p",m.betainc(m.mpf(df)/2,m.mpf(p)/2,0,df/(df+p*a),regularized=True))
                 for j in range(p):
-                    b=m.mpf(co[j].numerator)/co[j].denominator; se=root(s2*V[j][j]); u=b/se; judge(i,f"reg.x{j}.p",both(u)); judge(i,f"reg.x{j}.low",b-T*se); judge(i,f"reg.x{j}.high",b+T*se)
-                # The two coefficients tested together.
-                (a,b_),(_,d_)=[[V[x][z] for z in (0,1)] for x in (0,1)]; det=a*d_-b_*b_; f=(co[0]**2*d_-2*co[0]*co[1]*b_+co[1]**2*a)/det/2/s2; x=dot(Z[0],Z[0])*dot(Z[1],Z[1])-dot(Z[0],Z[1])**2
-                judge(i,"reg.some.stat",f); judge(i,"reg.some.effect",2*f/(2*f+df)); judge(i,"reg.some.p",m.betainc(m.mpf(df)/2,1,0,m.mpf(df)/(df+2*m.mpf(f.numerator)/f.denominator),regularized=True)); judge(i,"reg.somewider",m.sqrt(root(det*x)))
+                    b=real(co[j]); se=root(s2*V[j][j]); u=b/se; q2=both(u); judge(i,f"reg.x{j}.p",q2 if way=="two_sided" else q2/2 if (u<0)==(way=="less") else 1-q2/2)
+                    if way!="less": judge(i,f"reg.x{j}.low",b-T*se)
+                    if way!="greater": judge(i,f"reg.x{j}.high",b+T*se)
+                # Two coefficients tested together.
+                if p>1:
+                    y0,y1=[int(v) for v in c["b"]] or (0,1); (a,b_),(_,d_)=[[V[x][z] for z in (y0,y1)] for x in (y0,y1)]; det=a*d_-b_*b_; f=(co[y0]**2*d_-2*co[y0]*co[y1]*b_+co[y1]**2*a)/det/2/s2; x=dot(Z[y0],Z[y0])*dot(Z[y1],Z[y1])-dot(Z[y0],Z[y1])**2
+                    judge(i,"reg.some.stat",f); judge(i,"reg.some.effect",2*f/(2*f+df)); judge(i,"reg.some.p",m.betainc(m.mpf(df)/2,1,0,df/(df+2*real(f)),regularized=True)); judge(i,"reg.somewider",m.sqrt(root(det*x)))
     if c["kind"]=="two":
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (a,p),(b,q)=mom(x),mom(y); n,k=len(x),len(y); d=a-b; dv=m.mpf(d.numerator)/d.denominator
         judge(i,"welch.value",d); judge(i,"pooled.value",d); judge(i,"pooled.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.effect",dv/root((p+q)/(n+k-2))*m.gamma(m.mpf(n+k-2)/2)/m.gamma(m.mpf(n+k-3)/2)/m.sqrt(m.mpf(n+k-2)/2)); judge(i,"welch.stat",dv/root(p/(n-1)/n+q/(k-1)/k)); judge(i,"pooled.stat",dv/root((p+q)/(n+k-2)*(F(1,n)+F(1,k))))
@@ -161,12 +198,24 @@ for i,c in C.items():
             w=[len(z)*(len(z)-1)/s for z,(_,s) in zip(g,ms)]; W=sum(w); mm=sum(a*u for a,(u,_) in zip(w,ms))/W; L=sum((1-a/W)**2/(len(z)-1) for a,z in zip(w,g)); judge(i,"welch.stat",sum(a*(u-mm)**2 for a,(u,_) in zip(w,ms))/(k-1)/(1+F(2*(k-2),k*k-1)*L))
         F1=m.mpf(f.numerator)/f.denominator; d1,d2=k-1,N-k; judge(i,"pooled.p",m.betainc(m.mpf(d2)/2,m.mpf(d1)/2,0,d2/(d2+d1*F1),regularized=True))
     if c["kind"]=="times" and len(c["groups"])>2:
-        g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep)
+        g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep); judge(i,"rm.df2",(k-1)*(n-1)*ep)
         if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
 for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]:
-    i=c["id"]; assert split==(not B[i]),f"{i}: bstats {'has an answer' if B[i] else 'says separated'}, and linear programming disagrees"
-    for k,x in v.items(): judge(i,name+k,x)
+    i=c["id"]
+    # Refused because rounding hides the answer, which is no claim about a split.
+    if i in flat: assert not split,f"{i}: bstats says too_flat, and it is split"; continue
+    assert split==(not B[i]),f"{i}: bstats {'has an answer' if B[i] else 'has none'}, and linear programming disagrees"
+    for k,x in v.items():
+        if name=="cnt." and k.endswith((".low",".high")) and k[0] in "xs":
+            # An end that bstats sees elsewhere is worked out a third way, which decides.
+            # One that bstats refuses is for compare.py to report.
+            if name+k not in B[i]: continue
+            mine=B[i][name+k]; upper=k.endswith("high"); far=lambda u:u is None or not math.isfinite(u)
+            if far(mine)!=far(x) or not far(x) and abs(mine-x)>1e-9*max(mine,x):
+                w=c["b"] if k[0]=="s" else [float(j==int(k[1:k.index(".")])) for j in range(len(c["groups"]))]
+                if is_end(c["groups"],c["counts"][0],c["a"],c["name"]!="poisson",w,(1-m.mpf(c["level"]))/(2 if c["tail"]=="two_sided" else 1),upper,None if far(mine) else mine): x=mine
+        judge(i,name+k,x if x is not None else math.inf)
 for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*zip(shapes,smoothed)]:
     for k,x in v.items(): judge(c["id"],k,x)
 json.dump(out,open("exact.json","w"))

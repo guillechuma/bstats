@@ -90,8 +90,12 @@ priv fn polynomial(cs: [f64], x: f64) -> f64 {
 
 /// How far each value is from the median. Distances that differ only by rounding come out the same, as in [[changes]].
 pub fn distances_from_median(xs: [f64]) -> Vec<f64> fails { Error } {
-    let middle = Sorted.from_slice(xs)?.median()
-    [d.abs() for d in changes(Vec.filled<f64>(xs.len(), middle), xs)?]
+    let sorted = Sorted.from_slice(xs)?
+    let all = sorted.as_slice()
+    // From both middle values, because a median between them is rounded.
+    let (a, b) = (all[(all.len() - 1) / 2], all[all.len() / 2])
+    let far: Vec<f64> = [(0.5 * (x - a) + 0.5 * (x - b)).abs() for x in xs]
+    snapped(far, [2.0 * std.f64.EPSILON * (x.abs() + a.abs().max(b.abs())) for x in xs])
 }
 
 /// Whether any groups have a different spread: an analysis of variance of [[distances_from_median]] (Levene's test, in

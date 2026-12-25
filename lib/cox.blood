@@ -137,23 +137,43 @@ impl Outcomes for RiskSets {
     /// These leave out that the hazard over time follows from the coefficients, which only makes them larger.
     fn safe_bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_rows(across, [x.bend.max(1.0e-6) for x in rows]) }
     /// At every event, whoever has it goes up as much as anyone who is waiting.
-    fn endless(r: RiskSets, turn: [f64]) -> bool {
-        let (worst, best): (f64, f64) = (0.0, 0.0)
-        let (low, high, i) = (std.f64.INFINITY, std.f64.NEG_INFINITY, turn.len())
+    fn turned(r: RiskSets, turn: [f64]) -> Turned {
+        let out = Turned { best: 0.0, worst: 0.0, up: .None, down: .None }
+        // Which of those waiting goes up least and most.
+        let (low, high, i): (u64, u64, u64) = (0, 0, turn.len())
         for back in 0..r.times.len() {
             let k = r.times.len() - 1 - back
             let t = r.times[k]
-            if r.starts_group(k) { low = std.f64.INFINITY; high = std.f64.NEG_INFINITY; i = t.end }
-            while i > t.first { i -= 1; low = low.min(turn[i]); high = high.max(turn[i]) }
-            for j in t.first..t.first + t.events { worst = worst.min(turn[j] - high); best = best.max(turn[j] - low) }
+            if r.starts_group(k) { i = t.end; low = i - 1; high = i - 1 }
+            while i > t.first { i -= 1; if turn[i] < turn[low] { low = i }; if turn[i] > turn[high] { high = i } }
+            for j in t.first..t.first + t.events {
+                out.best = out.best.max(turn[j] - turn[low])
+                if turn[j] - turn[high] < out.worst { out.worst = turn[j] - turn[high]; out.up = .Some(j); out.down = .Some(high) }
+            }
         }
-        goes_on(worst, best)
+        out
+    }
+    /// Each event compared with the average of all who were waiting.
+    fn wishes(r: RiskSets) -> Vec<f64> {
+        let out = Vec.filled<f64>(r.happened.len(), 0.0)
+        // What everyone who is still waiting loses to the events so far.
+        let lost: f64 = 0.0
+        for k in 0..r.times.len() {
+            let t = r.times[k]
+            let next = if r.starts_group(k) { t.end } else { r.times[k + 1].first }
+            lost += t.events.to_f64() / (t.end - t.first).to_f64()
+            for i in t.first..next { out[i] -= lost }
+            for i in t.first..t.first + t.events { out[i] += 1.0 }
+            if r.starts_group(k) { lost = 0.0 }
+        }
+        out
     }
 }
 
 /// `columns` has a list for each predictor. `happened` says for each wait whether it ended with the event, or is open, as
 /// for [[Waits]]. Needs at least 2 more rows than predictors. Fails with `.Separated` when a group has no events, or a
 /// predictor tells who has them first without a mistake, since hazard ratios then have no end.
+/// Fails with `.TooFlat` when rounding hides which coefficients fit best, mostly because of a value extremely far from all others.
 pub fn CoxRegression.fit(columns: [Vec<f64>], waits: [f64], happened: [bool]) -> CoxRegression fails { Error } { CoxRegression.fit_within(columns, waits, happened, [])? }
 
 /// The same when rows are only compared with others of the same group. `within` has the number of that group for each row, from
@@ -193,12 +213,41 @@ pub fn CoxRegression.fit_within(columns: [Vec<f64>], waits: [f64], happened: [bo
     let sets = RiskSets { times, happened: [happened[i] for i in used] }
     let alone = sum([x.surprise for x in sets.rows(Vec.filled<f64>(used.len(), 0.0))])
     if !(alone > 0.0) { fail .NoSpread }
-    let model = Likelihood.fit([[c[i] for i in used] for c in columns], sets, 0.0, alone)?
+    let own: Vec<Vec<f64>> = [[c[i] for i in used] for c in columns]
+    if groups > 1 { check_within(own, [within[i] for i in used], groups)? }
+    let model = Likelihood.fit(own, sets, 0.0, alone)?
     let best = model.best.surprise()
     CoxRegression {
         coefficients: model.coefficients.clone(), r_squared: -std.f64.expm1(-2.0 * (alone - best).max(0.0) / events.to_f64()), concordance: model.outcomes.concordance(model.best.logs)
         n, events, log_likelihood: -best, ends, model
     }
+}
+
+/// Fails for a predictor that is the same for everyone in each group, or can be worked out from the ones before it there. Rows are
+/// only compared inside a group, so nothing says what it does.
+priv fn check_within(columns: [Vec<f64>], within: [u64], groups: u64) fails { Error } {
+    let rows = Vec.filled<Vec<u64>>(groups, [])
+    for i in 0..within.len() { rows[within[i]].push(i) }
+    let centered: Vec<Vec<f64>> = []
+    let noise: f64 = 1.0
+    for at in 0..columns.len() {
+        let c = columns[at].view_of()
+        let (around, most) = (Vec.filled<f64>(c.len(), 0.0), Sum.new())
+        let left = Sum.new()
+        for own in rows {
+            if own.len() == 0 { continue }
+            let xs = [c[i] for i in own]
+            let m = Moments.from_slice(xs)?
+            if m.least == m.most { continue }
+            let off = m.distances(xs)
+            for k in 0..own.len() { around[own[k]] = off[k]; left.push(off[k] * off[k]) }
+        }
+        for x in c { most.push(x * x) }
+        if !(left.total() > 0.0) { fail .Redundant { at } }
+        noise = noise.max((most.total() / left.total()).sqrt())
+        centered.push(move around)
+    }
+    let _ = Orthogonal.from_columns(centered, 8.0 * std.f64.EPSILON * noise)?
 }
 
 /// How often the higher log had the event first, out of all pairs of rows where that can be told. Equal logs count half.
@@ -269,16 +318,17 @@ pub fn CoxRegression.widening(r: CoxRegression, at: [u64]) -> f64 fails { Error 
 
 /// The chance of still waiting after `time` where the predictors have these values, with its interval. Fails before the
 /// first event, where the model has nothing to go by, and after the longest wait when that is open. When rows were compared
-/// within groups, `group` says for which one this is.
-pub fn CoxRegression.waiting_at(r: CoxRegression, time: f64, xs: [f64], level: f64 = 0.95, group: u64 = 0) -> Estimate fails { Error } {
+/// within groups, `group` has to say for which one this is.
+pub fn CoxRegression.waiting_at(r: CoxRegression, time: f64, xs: [f64], level: f64 = 0.95, group: Option<u64> = .None) -> Estimate fails { Error } {
     if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
     check_to_square(xs, 1)?
     check_share("level", level)?
     let sets = r.model.outcomes
-    if group >= r.ends.len() { fail .OutOfRange { name: "group", value: group.to_f64(), low: 0.0, high: r.ends.len().to_f64() - 1.0 } }
+    let at = group ?? { if r.ends.len() > 1 { fail .OutOfRange { name: "group", value: -1.0, low: 0.0, high: r.ends.len().to_f64() - 1.0 } }; 0 }
+    if at >= r.ends.len() { fail .OutOfRange { name: "group", value: at.to_f64(), low: 0.0, high: r.ends.len().to_f64() - 1.0 } }
     // The events of the group.
-    let start = sets.times.find_index({ t => t.within == group }) ?? fail .NoSpread
-    let (longest, open) = r.ends[group]
+    let start = sets.times.find_index({ t => t.within == at }) ?? fail .NoSpread
+    let (longest, open) = r.ends[at]
     if !(time >= sets.times[start].at) || (time > longest && open) { fail .OutOfRange { name: "time", value: time, low: sets.times[start].at, high: longest } }
     let logs = r.model.best.logs.view_of()
     let place = r.model.place_of(0.0, [xs[j] - r.model.means[j] for j in 0..xs.len()])
@@ -288,7 +338,7 @@ pub fn CoxRegression.waiting_at(r: CoxRegression, time: f64, xs: [f64], level: f
     let skipped: u64 = 0
     for k in 0..start { skipped += sets.times[k].events }
     for k in start..sets.times.len() {
-        if sets.times[k].at > time || sets.times[k].within != group { break }
+        if sets.times[k].at > time || sets.times[k].within != at { break }
         for l in 0..sets.times[k].events { steps.push(-sums[k].top - sums[k].left(l.to_f64() / sets.times[k].events.to_f64()).ln()) }
     }
     // Each step as a share of the hazard up to then, whose log is `hazard`. Far from the data it is too large to square.
@@ -346,7 +396,10 @@ pub fn CoxRegression.steady_test(r: CoxRegression, at: [u64]) -> Steadiness fail
     // What the ratios themselves already account for is taken off.
     let known: Vec<Vec<f64>> = [r.model.best.bends.solve_down([mixed[many + i][j] for j in 0..many]) for i in 0..at.len()]
     let own: Vec<Vec<f64>> = [[squared[many + i][many + j] - dot(known[i], known[j]) for j in 0..=i] for i in 0..at.len()]
-    for i in 0..at.len() { if !(own[i][i] > 1.0e-10 * squared[many + i][many + i]) { fail .NoSpread } }
+    // A predictor that only differs among those waiting at one time says nothing about later. What is left is rounding, also
+    // where that time counts as 0, so it is compared with what the predictor says without time too.
+    let plain = sets.spreads(columns, logs, [1.0 for _ in late])
+    for i in 0..at.len() { if !(own[i][i] > (1.0e-10 * squared[many + i][many + i]).max(1.0e-13 * plain[many + i][many + i])) { fail .NoSpread } }
     let bends = Bends.from_matrix([[own[i][j] / (own[i][i] * own[j][j]).sqrt() for j in 0..=i] for i in 0..at.len()])
     for i in 0..at.len() { if bends.down[i][i] < 1.0e-6 { fail .Redundant { at: at[i] } } }
     let statistic = squares(bends.solve_down([up[i] / own[i][i].sqrt() for i in 0..at.len()]))

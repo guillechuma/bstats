@@ -29,7 +29,7 @@ Say how large the difference is and how sure that is, not only whether p is low.
 "Males are 683 g heavier on average (95% interval 526 to 841)".
 
 Data needs one row per observation and a header. Only `paired` and `repeated` take several rows for one subject, so choose one of them when
-there are more, for example with `--where event=death`. Every command takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells and `NA` are missing, and rows without a
+there are more, for example with `--where event=death`. Every command takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
 needed value are left out and counted. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
 

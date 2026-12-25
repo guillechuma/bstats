@@ -63,6 +63,7 @@ impl Outcome for Count {
 /// `columns` has a list for each predictor. `exposure` is how long, or how much, each count is about, and without it
 /// all are the same. Needs at least 2 more rows than predictors, and some event. Fails with `.Separated` when a group,
 /// or one side of a predictor, has no events at all, since a rate ratio of 0 has no interval here.
+/// Fails with `.TooFlat` when rounding hides which coefficients fit best, mostly because of a value extremely far from all others.
 pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f64> = [], spread: CountSpread = .Measured) -> PoissonRegression fails { Error } {
     let n = counts.len()
     if exposure.len() != 0 && exposure.len() != n { fail .UnequalLengths { left: exposure.len(), right: n } }

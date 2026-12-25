@@ -196,7 +196,7 @@ test "waits within strata" {
         t.show("at", at)
         t.show("time and group", (time, group))
         r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && agreeing(try r.hazard_ratio_test(0, o))
-            && match (try r.waiting_at(time, at, o.level, group)) { .Ok(e) => sane(e) && e.interval.low >= 0.0 && e.interval.high <= 1.0, .Err(_) => true }
+            && match (try r.waiting_at(time, at, o.level, .Some(group))) { .Ok(e) => sane(e) && e.interval.low >= 0.0 && e.interval.high <= 1.0, .Err(_) => true }
             && match (try r.steady_test([0])) { .Ok(s) => s.p >= 0.0 && s.p <= 1.0 && s.statistic >= 0.0, .Err(_) => true }
     }
 }

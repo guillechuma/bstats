@@ -91,6 +91,10 @@ _Avoid_: Risk, odds
 Predictors tell yes from no without a mistake, or who has an event first, or set apart rows where nothing ever happens. The ratio that fits best is then 0 or infinite.
 _Avoid_: Perfect prediction, which sounds like good news
 
+**Too flat**:
+The outcomes are about as likely over a very wide range of coefficients, so rounding hides which ones fit best. There is an answer, unlike with separated predictors, but not one that can be trusted.
+_Avoid_: Not converged, singular
+
 **Concordance**:
 How often a random yes gets a higher chance than a random no, or the one of two subjects who has the event first a higher hazard. 0.5 is guessing and 1 is always.
 _Avoid_: AUC, c-statistic

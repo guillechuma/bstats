@@ -165,16 +165,27 @@ pub fn changes(before: [f64], after: [f64], against: f64 = 0.0) -> Vec<f64> fail
     let out: Vec<f64> = [after[i] - before[i] - against for i in 0..before.len()]
     // How far off rounding can make each one.
     let slack: Vec<f64> = [2.0 * std.f64.EPSILON * (before[i].abs().max(after[i].abs()) + against.abs()) for i in 0..before.len()]
-    let order: Vec<u64> = [i for i in 0..out.len()]
-    order.sort_by({ (a: u64, b: u64) -> std.Ordering => out[a].abs().cmp(out[b].abs()) })
-    // The size that the ones before it had, and how far off the last of them could be.
-    let (size, last, loose): (f64, f64, f64) = (0.0, 0.0, 0.0)
-    for i in order {
-        let own = out[i].abs()
-        if own - last > slack[i] + loose { size = own }
-        last = own
-        loose = slack[i]
-        out[i] = if size == 0.0 { 0.0 } else if out[i] < 0.0 { -size } else { size }
+    let sizes = snapped([if out[i].abs() <= slack[i] { 0.0 } else { out[i].abs() } for i in 0..out.len()], [if out[i].abs() <= slack[i] { 0.0 } else { slack[i] } for i in 0..out.len()])
+    [if out[i] < 0.0 && sizes[i] > 0.0 { -sizes[i] } else { sizes[i] } for i in 0..out.len()]
+}
+
+/// The same values, but equal where they only differ by rounding: each can be off by its `slack`. A value that can be far off
+/// takes over one that is known better, and not the other way around.
+priv fn snapped(values: [f64], slack: [f64]) -> Vec<f64> {
+    let out = values.to_vec()
+    let order: Vec<u64> = [i for i in 0..values.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => values[a].cmp(values[b]) })
+    // Where the values that are now equal start, and the one of them that is known best.
+    let (start, best): (u64, u64) = (0, 0)
+    for k in 0..order.len() {
+        let i = order[k]
+        let known = order[best]
+        if k == 0 || values[i] - out[known] > slack[i] + slack[known] { start = k; best = k; continue }
+        // Only for one that is known much better, so that this doesn't happen again and again.
+        if slack[i] < 0.5 * slack[known] {
+            best = k
+            for l in start..k { let j = order[l]; if values[i] - values[j] <= slack[i] + slack[j] { out[j] = values[i] } }
+        } else { out[i] = out[known] }
     }
     out
 }

@@ -648,10 +648,10 @@ test "comparing within strata" {
     let half: Vec<u64> = [i % 2 for i in 0..n]
     let (r, s) = (CoxRegression.fit_within([first.clone()], waits, happened, half)?, CoxRegression.fit_within([first.clone()], waits, happened, [1 - h for h in half])?)
     assert close(r.hazard_ratio_test(0)?.p, s.hazard_ratio_test(0)?.p) && close(r.concordance, s.concordance) && close(r.steady_test([0])?.p, s.steady_test([0])?.p)
-    assert close(r.waiting_at(9.0, [1.0], 0.95, 1)?.value, s.waiting_at(9.0, [1.0], 0.95, 0)?.value)
+    assert close(r.waiting_at(9.0, [1.0], 0.95, .Some(1))?.value, s.waiting_at(9.0, [1.0], 0.95, .Some(0))?.value)
     // Waits in another unit in one stratum are never compared with the others, so nothing changes but whether ratios are steady.
     let t = CoxRegression.fit_within([first.clone()], [if half[i] == 1 { 1024.0 * waits[i] } else { waits[i] } for i in 0..n], happened, half)?
-    assert close(t.hazard_ratio_test(0)?.p, r.hazard_ratio_test(0)?.p) && close(t.waiting_at(9.0 * 1024.0, [0.0], 0.95, 1)?.interval.low, r.waiting_at(9.0, [0.0], 0.95, 1)?.interval.low)
+    assert close(t.hazard_ratio_test(0)?.p, r.hazard_ratio_test(0)?.p) && close(t.waiting_at(9.0 * 1024.0, [0.0], 0.95, .Some(1))?.interval.low, r.waiting_at(9.0, [0.0], 0.95, .Some(1))?.interval.low)
     // A stratum with a single subject adds nothing.
     let alone = [if i == 0 { 2 } else { half[i] } for i in 0..n]
     let rest: Vec<u64> = [i for i in 1..n]
@@ -659,7 +659,7 @@ test "comparing within strata" {
     assert close(u.coefficients[0], v.coefficients[0])
     assert (try CoxRegression.fit_within([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths) && (try CoxRegression.fit_within([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange)
     // Nobody is ever compared with anyone.
-    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, 2)) is .Err(.OutOfRange)
+    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, .Some(2))) is .Err(.OutOfRange)
     assert code_of_overall(try log_rank_within_test([])) == "too_few" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None, .Some(two.clone())]])) == "no_spread" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None]])) == "unequal_lengths"
 }
 
@@ -696,4 +696,193 @@ test "the width of the middle half keeps its digits far from 0" {
     let s = Sorted.from_slice(xs)?
     let (q1, q3) = s.quartiles()
     assert close(s.iqr(), q3 - q1) && Sorted.from_slice([7.0])?.iqr() == 0.0
+}
+
+test "an interval holds every value that the same test would not reject" {
+    // Also when errors are mostly in one direction, unlike those of the tests here.
+    let d = dist.Exponential {}
+    for tail in [dist.Tail.TwoSided, .Less, .Greater] {
+        let o = TestOptions { tail, level: 0.9 }
+        let i = judge(1.0, 1.0, d, o)?.estimate.interval
+        for against in [-3.0f64, -1.9, -1.4, -1.2, 0.0, 0.8, 0.88, 0.93, 0.97, 1.0] {
+            let p = judge(1.0, 1.0, d, TestOptions { against, ..o })?.p
+            assert (p > 0.1) == (against > i.low && against < i.high)
+        }
+    }
+    let i = judge(1.0, 1.0, d)?.estimate.interval
+    assert close(i.low, 1.0 + 0.025f64.ln()) && close(i.high, 1.0 + 0.975f64.ln())
+}
+
+test "an interval of a few ranks says how sure it is" {
+    // R warns that it can't reach the level asked for, and reports about these.
+    let few = mann_whitney_test([10.0, 11.0], [1.0, 2.0])?.estimate.interval
+    assert few.low == 8.0 && few.high == 10.0 && close(few.level, 2.0 / 3.0)
+    let three = mann_whitney_test([10.0, 11.5, 12.0], [1.0, 2.0, 3.0])?
+    assert close(three.estimate.interval.level, 0.9) && close(three.p, 0.1)
+    let four = TestOptions { level: 0.99 }
+    assert close(mann_whitney_test([10.0, 11.5, 12.1, 13.0], [1.0, 2.0, 3.3, 4.0], four)?.estimate.interval.level, 1.0 - 2.0 / 70.0)
+    assert close(signed_rank_test([0.0, 0.0, 0.0, 0.0], [1.0, 2.0, 3.0, 4.0])?.estimate.interval.level, 0.875)
+    assert close(signed_rank_test([0.0, 0.0, 0.0, 0.0], [1.0, 2.0, 3.0, 4.0], tail: .Greater)?.estimate.interval.level, 0.9375)
+    // One of the 20 orders is exactly 5%, and 4 of them 20%, so these leave out as many pairs as that allows.
+    let (a, b) = ([1.0f64, 4.0, 9.0], [2.0f64, 3.5, 7.25])
+    for (level, tail, out) in [(0.9f64, dist.Tail.TwoSided, 1u64), (0.95, .Less, 1), (0.8, .Less, 3), (0.6, .TwoSided, 3), (0.9, .Less, 2)] {
+        let pairs = Sorted.from_slice([a[k / 3] - b[k % 3] for k in 0..9u64])?
+        let i = mann_whitney_test(a, b, TestOptions { tail, level })?.estimate.interval
+        assert i.high == pairs.as_slice()[9 - out] && i.level == level
+    }
+    // Enough of them reach it.
+    assert mann_whitney_test([10.0, 11.5, 12.1, 13.0], [1.0, 2.0, 3.3, 4.0])?.estimate.interval.level == 0.95
+    for n in 2..12u64 {
+        let (a, b) = ([(i * 7 % 11).to_f64() + 0.25 for i in 0..n], [(i * 5 % 13).to_f64() + 2.0 for i in 0..n])
+        let f = mann_whitney_test(a, b)?
+        let i = f.estimate.interval
+        assert i.level <= 0.95 && (f.p > 1.0 - i.level + 1.0e-9) == (i.low <= 0.0 && i.high >= 0.0) || i.low == 0.0 || i.high == 0.0
+    }
+}
+
+test "ties of decimals count wherever the test is" {
+    let (a, b) = ([0.3f64, 0.5, 0.7, 0.9, 1.2, 1.4], [0.2f64, 0.4, 0.6, 0.8, 1.0, 0.1])
+    let (f, whole) = (mann_whitney_test(a, b, against: 0.1)?, mann_whitney_test([10.0 * x for x in a], [(10.0 * x).round() for x in b], against: 1.0)?)
+    assert f.statistic == 24.0 && whole.statistic == 24.0 && close(f.p, whole.p)
+    // One huge pair says nothing about how exact the small ones are.
+    let (before, after) = ([1.0e12f64, 0.001, 0.002, 0.003, 0.004], [1.0e12f64, 0.0012, 0.0024, 0.0037, 0.0049])
+    let c = changes(before, after)?
+    assert c[0] == 0.0 && close(c[1], 0.0002) && close(c[2], 0.0004) && signed_rank_test(before, after)?.n == 4
+    assert changes([0.1, 0.2, 1.0], [0.8, 0.9, 1.0])?[0] == changes([0.1, 0.2, 1.0], [0.8, 0.9, 1.0])?[1]
+}
+
+test "resampling sees ties through rounding" {
+    // Exactly one of the 20 ways to split them is as large as this.
+    let p = permutation_test([10000.4, 10000.5, 10000.7], [10000.1, 10000.2, 10000.3], .Greater) { x, y => plain_mean(x) - plain_mean(y) }?
+    assert p > 0.04 && p < 0.06
+    let far = bootstrap([1000.1, 1000.2, 1000.3, 1000.4]) { s => plain_mean(s) }?.interval
+    let near = bootstrap([0.1, 0.2, 0.3, 0.4]) { s => mean_of(s) }?.interval
+    assert (far.low - 1000.0 - near.low).abs() < 1.0e-9 && (far.high - 1000.0 - near.high).abs() < 1.0e-9
+}
+
+/// The mean as most people would write it, whose last digits depend on the order.
+priv fn plain_mean(xs: [f64]) -> f64 { let s: f64 = 0.0; for x in xs { s += x }; s / xs.len().to_f64() }
+priv fn mean_of(xs: [f64]) -> f64 { sum(xs) / xs.len().to_f64() }
+
+test "what never differs inside a stratum has no hazard ratio" {
+    let n: u64 = 40
+    let within: Vec<u64> = [i % 4 for i in 0..n]
+    let waits = [(1 + (i * 17) % 41).to_f64() for i in 0..n]
+    let happened = [i % 5 != 0 for i in 0..n]
+    let x = [((i * 7) % 11).to_f64() for i in 0..n]
+    let beds = [[120.0f64, 300.0, 80.0, 410.0][i % 4] for i in 0..n]
+    let mixed = [x[i] + 3.0 * within[i].to_f64() for i in 0..n]
+    let alone = CoxRegression.fit_within([x.clone()], waits, happened, within)?
+    assert alone.overall_test().df == 1.0
+    for (columns, want) in [([x.clone(), beds.clone()], 1u64), ([beds.clone(), x.clone()], 0), ([x.clone(), mixed.clone()], 1)] {
+        assert match (try CoxRegression.fit_within(columns, waits, happened, within)) { .Err(.Redundant { at }) => at == want, _ => false }
+        // Compared with everyone, they do differ.
+        assert (try CoxRegression.fit(columns, waits, happened)) is .Ok(_)
+    }
+    // It has to say for which stratum.
+    assert (try alone.waiting_at(20.0, [3.0])) is .Err(.OutOfRange) && (try alone.waiting_at(20.0, [3.0], 0.95, .Some(1))) is .Ok(_)
+}
+
+test "a group that is alone in its stratum is left out of the log-rank test" {
+    let (a, b, c) = (Waits.from_lists([1.0, 3.0, 5.0, 8.0], [true, true, false, true])?, Waits.from_lists([2.0, 6.0, 7.0, 9.0], [true, true, true, false])?, Waits.from_lists([2.0, 4.0], [true, true])?)
+    let two = log_rank_test([a.clone(), b.clone()])?
+    let apart = log_rank_within_test([[.Some(a.clone()), .Some(b.clone()), .None], [.None, .None, .Some(c.clone())]])?
+    assert close(apart.statistic, two.statistic) && apart.df == 1.0 && close(apart.p, two.p)
+    // Two pairs that never meet are two comparisons.
+    let pairs = log_rank_within_test([[.Some(a.clone()), .Some(b.clone()), .None, .None], [.None, .None, .Some(a.clone()), .Some(b.clone())]])?
+    assert close(pairs.statistic, 2.0 * two.statistic) && pairs.df == 2.0
+}
+
+test "one value far out is not a perfect split" {
+    let waits = [9.0f64, 3.0, 8.0, 4.0, 7.0, 6.0, 2.0, 10.0, 5.0, 11.0, 1.0]
+    // From coxph in R 4.5. Its own rounding grows with the distance.
+    let want: Vec<(f64, f64, f64)> = [(3.0e5, 4.22737421052e-05, 1.0e-11), (1.0e6, 1.38862279777e-05, 1.0e-11), (1.0e7, 1.61888687590e-06, 1.0e-9), (3.0e7, 5.76249520953e-07, 1.0e-8)]
+    for (far, coefficient, off) in want {
+        let r = CoxRegression.fit([[if i < 10 { (i + 1).to_f64() } else { far } for i in 0..11u64]], waits, [true for _ in waits])?
+        assert (r.coefficients[0] / coefficient - 1.0).abs() < off
+        let yes = [i % 3 != 0 || i == 10 for i in 0..11u64]
+        assert (try LogisticRegression.fit([[if i < 10 { (i * 3 % 10).to_f64() } else { far } for i in 0..11u64]], yes)) is .Ok(_)
+    }
+    // Wherever it is, unless the other ones are in order or all the same.
+    for k in 0..400u64 {
+        let (far, times) = (std.f64.pow(10.0, 1.0 + 8.0 * (k % 40).to_f64() / 40.0), (3 + k / 11) % 13)
+        let x = [if i == k % 11 { far } else { ((i * times) % 13).to_f64() } for i in 0..11u64]
+        let fitted = try CoxRegression.fit([x], [i.to_f64() + 1.0 for i in 0..11u64], [true for _ in 0..11u64])
+        assert (fitted is .Ok(_)) || times < 2 || times == 12
+    }
+}
+
+test "a perfect split is found where the search is lost in rounding, and only there" {
+    // Both found by tools/verify on random data. Linear programming says that the first one is split, and the second one isn't.
+    let far: Vec<Vec<f64>> = [[99999.3011168576f64, 99997.54196322628, 99999.23720867188, 100001.35312943641, 99999.84389953117, 99999.70123398156, 99998.98871465615, 99998.81881689413, 100000.07938975382], [100000.1035964785f64, 100000.90292175846, 99999.42277535645, 99999.8156715038, 99999.54448185411, 99999.39805777666, 100000.33248071486, 100001.04157355559, 99999.31495137108]]
+    assert (try PoissonRegression.fit(far, [0, 0, 1, 0, 0, 0, 0, 0, 0], [])) is .Err(.Separated { .. })
+    let skewed: Vec<Vec<f64>> = [[0.04331162857597145f64, 1.3171226880534563, 2.3053725290793694, 1.725485004850176, 0.6416274521932942, 0.34107907769853446, 0.7150948850135468, 1.3208107201870185, 2.6814408654508983, 0.9883732783816144, 2.749782512569942, 0.4926325753162046, 0.9339422701846373, 1.7583630228149116, 2.997824079599568, 0.30423955559112553, 4.3225590990498635, 0.6490289906486543, 0.7040663537172249, 0.9413446635422682], [-0.033529262846063244f64, 1.3281077052220345, 2.3522987253783216, 1.6291846062169106, 0.7566143790265236, 0.2957711265856642, 0.6704364091862354, 1.396290764071108, 2.740511963383348, 1.0318446424405436, 2.0887740681932545, 0.7723049332817533, 0.906166698428973, 0.9504393588680379, 2.9289294424677603, 0.16488537739341957, 4.260726414671928, 0.6092105492335023, -0.8736756036531101, 1.0138987636495882], [1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]]
+    assert (try LogisticRegression.fit(skewed, [true, false, false, false, false, false, true, false, false, false, true, false, false, true, false, true, false, false, true, false])) is .Ok(_)
+}
+
+test "an interval is found where the way to it starts at an absurd rate" {
+    // Found by tools/verify on random data.
+    let xs: Vec<Vec<f64>> = [[-8.109441117492922, 0.29966350806720254, 0.8795485342489933, -26.119345578697132, 1.6587113593724947, 1.6325159647530185, 0.5762639439997235, 3.6699465387753425, 0.19339718146209817, 0.862148984797522, 0.3150884277294249, 1.8930920397678466], [-7.485006097609131, 0.45903455631678647, 1.2951543338945162, -26.102346820129178, 1.6181605634582816, 1.616926954350822, 0.11470697333869273, 3.6481653780853383, 0.36534237954816073, -0.2912451996072053, 0.47531367509344735, 1.8746509303307088], [1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0], [-1.4391255976444703, -0.5690157516014928, 0.3256571682120005, 0.8533544212658835, -0.98058837039676, 15.212394174762096, 0.8947036056687876, -1.8463590796870355, 0.32001758475200565, -1.7711756725777699, 5.048412191507843, -6.318901632989507], [-0.9406692098035568, -0.5035466764047576, -2.3681576146977497, -0.19331322264250142, 35.577225273258904, 1.6907103074517018, 6.840536693081704, 2.2302045989005825, -0.7562972632044722, 4.246130900614696, -0.02750926120368918, -2.4450103728741044]]
+    let r = PoissonRegression.fit(xs, [0, 4, 0, 0, 170, 0, 0, 3, 0, 14, 0, 1], [])?
+    for j in 0..5u64 { assert (try r.rate_ratio_test(j)) is .Ok(_) }
+}
+
+test "an answer that is lost in rounding is refused, and never called a split or open" {
+    // By exact fractions these outcomes are not split. One value is 13,000 times further out than the others.
+    let far: Vec<Vec<f64>> = [[1.0, 3.0, 3.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0, 1.0, 2.0, 0.0, 1.0, 2.0], [-1.026750942402151, 0.06548436441194003, -0.6041821015861724, -1.6444906807559863, 0.7234800833243028, 0.7249347898243907, 0.3532260583245563, -8842.757942341805, 0.8248878205934945, 0.5551741698651852, 0.8706918650206497, -2.018144129938385, 0.17321927983093716, -0.42092237026332846]]
+    assert (try LogisticRegression.fit(far, [true, true, true, false, true, true, true, false, false, false, true, false, true, true])) is .Err(.TooFlat { at: 1 })
+    // The search for this end gets lost at first, and it was then taken to be open. The end is from 80 digits.
+    let xs: Vec<Vec<f64>> = [[-0.4704891452173658, 0.24325354787744546, -1.5082541253142214, -1.1723496760046337, 2.008453217041882, -1.8014386197833907, 1.4447230898221866, -0.8049242449080148, -1.2633344980177523], [99999.83589487668, 99999.75642983394, 100000.76646059753, 100000.8302063495, 99997.93667174855, 99999.15283894539, 105472.96969485287, 100000.375281438, 99998.71474285758], [3.0, 0.0, 3.0, 0.0, 1.0, 1.0, 2.0, 1.0, 1.0]]
+    let low = CoxRegression.fit(xs, [1.6478656291479845, 3.1574258224190195, 2.9797468557863978, 4.0, 8.0, 11.020901756609588, 12.015289551773309, 7.0, 3.9362621976314993], [false, false, true, false, true, true, false, true, true])?.hazard_ratio_test(0)?.estimate.interval.low
+    assert (low / 0.4488156924232329 - 1.0).abs() < 1.0e-9
+}
+
+test "a predictor that only differs at the first event says nothing about change over time" {
+    // Found by tools/verify on random data. Everyone who is still waiting after 1 day has a 0 for the second one.
+    let r = CoxRegression.fit([[1.0, 6.0, 0.0, 5.0, 1.0, 0.0, 4.0], [0.0, 0.0, 1.0, 0.0, 0.0, 5.0, 0.0]], [3.0, 72.0, 1.0, 1.0, 9.0, 1.0, 18.0], [true for _ in 0..7u64])?
+    assert (try r.steady_test([1])) is .Err(.NoSpread) && (try r.steady_test([0, 1])) is .Err(.NoSpread) && r.steady_test([0])?.p > 0.1
+}
+
+test "two proportions that are both none or all don't differ" {
+    let f = proportion_difference_test(0, 50, 0, 60)?
+    // Newcombe's formula for the ends.
+    let (za, zb) = (wilson_interval(0, 50)?, wilson_interval(0, 60)?)
+    assert f.p == 1.0 && f.estimate.value == 0.0 && close(f.estimate.interval.low, -zb.high) && close(f.estimate.interval.high, za.high)
+    assert proportion_difference_test(50, 50, 60, 60)?.p == 1.0
+}
+
+test "a correlation close to 1 keeps its digits" {
+    for size in [1.0e-3f64, 1.0e-5, 1.0e-6, 1.0e-7] {
+        let xs = [i.to_f64() for i in 0..20u64]
+        let ys = [i.to_f64() + size * ([1.0f64, -2.0, 1.5, 0.5, -1.0][i % 5]) for i in 0..20u64]
+        // The slope of the line has the same t.
+        assert (pearson_test(xs, ys)?.statistic / Line.fit(xs, ys)?.slope_test()?.statistic - 1.0).abs() < 1.0e-9
+        assert close(pearson_test(xs, [-y for y in ys])?.statistic, -pearson_test(xs, ys)?.statistic)
+    }
+}
+
+test "a value that was never checked gives no NaN" {
+    let m = Moments.from_slice([1.0, 2.0])?
+    m.push(std.f64.NAN)
+    assert (try m.variance()) is .Err(_) && (try m.sd()) is .Err(_)
+}
+
+test "distances from a median far from 0 keep their digits" {
+    // The middle of these two is not a number that fits, and rounding it would make all distances wrong in the same direction.
+    let (a, b) = (100000.0f64 + 0.123456789012, 100000.0f64 + 0.987654321098)
+    let far = distances_from_median([a, b, 99999.0, 100002.0])?
+    assert far[0] == 0.5 * (b - a) && far[1] == far[0]
+    let near = distances_from_median([a - 100000.0, b - 100000.0, -1.0, 2.0])?
+    for i in 0..4u64 { assert (far[i] - near[i]).abs() < 1.0e-15 }
+    // Equal as written.
+    let even = distances_from_median([0.1, 0.2, 0.3, 0.4])?
+    assert even[0] == even[3] && even[1] == even[2]
+}
+
+test "a steep line far from 0 keeps its digits" {
+    let xs: Vec<f64> = [99998.59694949718, 100001.87994952433, 100000.3667494447, 100000.94923102144, 100000.87125158303]
+    let ys: Vec<f64> = [49999.71988366605, 100002.10671420253, 100001.04651386301, 50000.21319107256, 99998.34144084825]
+    let e = Line.fit(xs, ys)?.mean_at(99999.09694949718)?
+    // From fractions, and Student's t with 50 digits.
+    assert (e.interval.low - 184.98200268125078).abs() < 1.0e-9 && (e.interval.high - 122695.77680440612).abs() < 1.0e-9
 }

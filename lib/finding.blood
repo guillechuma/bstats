@@ -147,7 +147,8 @@ pub fn judge<D: dist.Continuous>(value: f64, error: f64, d: D, o: TestOptions = 
     if !(error > 0.0) { fail .NoSpread }
     let statistic = (value - o.against) / error
     let (below, above) = o.outside()
-    let interval = Interval { low: value + error * d.quantile(below), high: value + error * d.upper_quantile(above), level: o.level }
+    // Every value that the same test would not reject. An error that is mostly too high means a true value that is mostly lower.
+    let interval = Interval { low: if below > 0.0 { value - error * d.upper_quantile(below) } else { std.f64.NEG_INFINITY }, high: if above > 0.0 { value - error * d.quantile(above) } else { std.f64.INFINITY }, level: o.level }
     Judgement { estimate: Estimate { value, error: .Some(error), interval }, p: dist.p_value(d, statistic, o.tail), statistic }
 }
 

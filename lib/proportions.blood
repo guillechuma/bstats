@@ -72,15 +72,15 @@ pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, 
     let value = pa - pb
     let whole = (hits_a + hits_b).to_f64() / (na + nb)
     let error = (whole * (1.0 - whole) * (1.0 / na + 1.0 / nb)).sqrt()
-    if !(error > 0.0) { fail .NoSpread }
     let (left, right) = o.outside()
     // The low end is a's low minus b's high, so b's interval has to be open on the other side.
     let b = wilson_interval(hits_b, n_b, TestOptions { tail: match o.tail { .Less => .Greater, .Greater => .Less, .TwoSided => .TwoSided }, ..o })?
     let low = if left > 0.0 { value - std.f64.hypot(pa - a.low, b.high - pb) } else { -1.0 }
     let high = if right > 0.0 { value + std.f64.hypot(a.high - pa, pb - b.low) } else { 1.0 }
-    let statistic = value / error
+    // None at all or all of them in both groups: no data could show less of a difference.
+    let (statistic, p) = if error > 0.0 { (value / error, dist.p_value(dist.Normal {}, value / error, o.tail)) } else { (0.0f64, 1.0f64) }
     let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
-    Judgement { estimate, p: dist.p_value(dist.Normal {}, statistic, o.tail), statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
+    Judgement { estimate, p, statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
 }
 
 /// How much a proportion changed when the same `n` subjects answered twice: `gained` went from no to yes, and `lost`

@@ -15,6 +15,7 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .OutOfRange { name, .. } => if name == "level" { "--level 0.95" } else { "" }
         .Unreachable => "a larger effect, or a lower --power"
         .Separated => "leave it out, or join groups"
+        .TooFlat => "check for mistakes among values that are far from all others, or leave the column out"
         .NoExtraSpread => "use poisson"
         .NotFinite | .UnequalLengths => ""
     }
@@ -63,8 +64,12 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
     let level = a.level ?? 0.95
     if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
     let r = Report.new()
-    r.rows = .Some(Rows { read: t.rows, used: t.rows })
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
+    let nowhere: u64 = 0
+    if by is .Some(b) { for row in 0..t.rows { if is_missing(t.cell(row, b)) { nowhere += 1 } } }
+    r.rows = .Some(Rows { read: t.rows, used: t.rows - nowhere })
+    note_missing(mut r, nowhere, "had no `${a.by ?? ""}`, and are not in any group")
+    let not_split: Vec<str> = []
     let chosen: Vec<u64> = if a.column.len() > 0 { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len() if Option.Some(i) != by] }
     for c in chosen {
         let name = t.names[c].clone()
@@ -79,6 +84,7 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             for row in 0..t.rows { if number_in(t.cell(row, c)) is .Some(_) { numbers += 1 } }
             if numbers * 2 > w.n { r.note("mostly_numbers", "`$name` has numbers in $numbers of ${counted(w.n, "cell")}, and other text in the rest", "correct or empty the cells that aren't numbers") }
             r.words.push(move w)
+            not_split.push(name)
             continue
         }
         let groups: Vec<Group> = if by is .Some(b) { groups_of(t, values, b) } else {
@@ -125,6 +131,10 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             r.numbers[i].density = .Some(Shape { width: d.width, at: [x for (x, _) in points], height: [y for (_, y) in points] })
         }
     }
+    // Asked for a column of words, or for groups, these would be ignored without a word.
+    if not_split.len() > 0 && (a.by is .Some(_) || (a.column.len() > 0 && (a.histogram || a.density || a.geometric || a.level is .Some(_) || a.quantile.len() > 0))) {
+        r.note("only_counts", "${listed(not_split)} ${if not_split.len() == 1 { "is" } else { "are" }} not numbers, so only the counts of all rows are given, whatever else was asked", if a.by is .Some(b) { "bstats crosstab FILE --rows ${word(b)} --columns ${word(not_split[0])}" } else { "" })
+    }
     r
 }
 
@@ -152,7 +162,7 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     let r = Report.new()
     let used: u64 = 0
     for g in groups {
-        if g.values.len() < 2 && groups.len() > MOST_GROUPS && t.any_number(by) { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by[0]}` has ${groups.len()} different numbers, and some of them only once, so they are not groups", suggest: "bstats relate FILE --x ${a.by[0]} --y ${a.value}" } }
+        if g.values.len() < 2 && groups.len() > MOST_GROUPS && t.any_number(by) { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by[0]}` has ${groups.len()} different numbers, and some of them only once, so they are not groups", suggest: "bstats relate FILE --x ${word(a.by[0])} --y ${word(a.value)}" } }
         if g.values.len() < 2 { fail Problem { code: "too_few", at: "--by", message: "`${g.name}` has ${counted(g.values.len(), "value")}, and a comparison needs at least 2", suggest: "choose groups with --group" } }
         used += g.values.len()
         r.numbers.push(try { summary(a.value, g)? } catch { e => fail explained(e, "--value") })
@@ -162,9 +172,9 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     check_margin(a.margin, a.tail, a.level)?
     if groups.len() > 2 { overall(mut r, a, [g.values.clone() for g in groups]) }
     let paired_up = groups.len() <= MOST_GROUPS
-    if !paired_up { r.note("too_many_pairs", "with ${groups.len()} groups there are ${groups.len() * (groups.len() - 1) / 2} pairs, so they were not compared one by one", if t.any_number(by) { "bstats relate FILE --x ${a.by[0]} --y ${a.value}, if `${a.by[0]}` is a number and not a group" } else { "choose up to $MOST_GROUPS groups with --group" }) }
-    note_wait(mut r, t, a.value, .Some("--by ${a.by[0]}"))
-    if groups.all({ g => only_yes_or_no(g.values) }) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so these averages are proportions, and this test is made for numbers", "bstats proportion FILE --value ${a.value} --is 1 --by ${a.by[0]}") }
+    if !paired_up { r.note("too_many_pairs", "with ${groups.len()} groups there are ${groups.len() * (groups.len() - 1) / 2} pairs, so they were not compared one by one", if t.any_number(by) { "bstats relate FILE --x ${word(a.by[0])} --y ${word(a.value)}, if `${a.by[0]}` is a number and not a group" } else { "choose up to $MOST_GROUPS groups with --group" }) }
+    note_wait(mut r, t, a.value, .Some("--by ${word(a.by[0])}"))
+    if groups.all({ g => only_yes_or_no(g.values) }) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so these averages are proportions, and this test is made for numbers", "bstats proportion FILE --value ${word(a.value)} --is 1 --by ${word(a.by[0])}") }
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         if !paired_up { break }
         let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
@@ -172,6 +182,7 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
         r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None, equivalence: same })
     } }
     finish_pairs(mut r, if a.method is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.by[0], a.adjust)?
+    note_low_level(mut r, a.level)
     finish_margins(mut r, a.adjust, a.level)?
     note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     if !(a.method is .MannWhitney) { note_shape(mut r, "--method mann-whitney") }
@@ -216,7 +227,7 @@ priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str, prefix: s
     for w in wanted {
         let i = names.find_index({ n => n == w }) ?? fail Problem {
             code: "unknown_group", at: "--group", message: "`$by` has no group `$w`. It has ${listed(names)}"
-            suggest: { let near = closest(w, names); if near != "" { "--group $prefix$near" } else { "" } }
+            suggest: { let near = closest(w, names); if near != "" { "--group ${word("$prefix$near")}" } else { "" } }
         }
         for g in out { if g.name == w { fail Problem { code: "repeated_group", at: "--group", message: "`$w` is there twice" } } }
         out.push(Group { name: w.clone(), values: all[i].values.clone(), missing: all[i].missing })
@@ -266,6 +277,13 @@ priv fn finish_pairs(mut r: Report, what: str, by: str, method: bstats.Adjustmen
         r.answers[i].says = says
     }
     note_corrected(mut r, several)
+}
+
+/// Ranks of a few values can't give an interval as sure as was asked for.
+priv fn note_low_level(mut r: Report, level: f64) {
+    let least = level
+    for a in r.answers { least = least.min(a.finding.estimate.interval.level) }
+    if least < level - 1.0e-9 { r.note("lower_level", "with so few values the widest interval there is holds the true value in ${percent_given(least)} of cases, and not in the ${percent_given(level)} asked for", "collect more values, or use a method for means when those describe the values well") }
 }
 
 /// The same for whether they are within the margin.
@@ -347,6 +365,7 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     let (f, same) = try { (a.method.ask(before, after, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(before, after, o)? }?) } catch { e => fail explained(e, m.at) }
     if f.n < m.subjects() { r.note("no_change", "${counted(m.subjects() - f.n, m.each)} without any change say nothing about its direction and were not ranked", "") }
     r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None, equivalence: same })
+    note_low_level(mut r, a.level)
     finish_margins(mut r, .None, a.level)?
     if !ranked && m.subjects() < 50 && skewed([after[s] - before[s] for s in 0..before.len()]) {
         r.note("skewed", "there are few changes and they have a long tail, so their mean may not describe them well", "--method signed-rank, and see if the conclusion holds")
@@ -429,6 +448,7 @@ priv fn repeated(t: Table, a: RepeatedArgs) -> Report fails { Problem } {
         r.answers.push(Answer { says: "", a: m.names[j].clone(), b: m.names[i].clone(), finding: move f, p_adjusted: .None })
     } }
     finish_pairs(mut r, m.change(ranked), a.time ?? "", a.adjust)?
+    note_low_level(mut r, a.level)
     if tailed.len() > 0 { r.note("skewed", "there are few changes and some have a long tail (${listed(tailed)}), so their mean may not describe them well", "--method friedman, and see if the conclusion holds") }
     r
 }
@@ -469,7 +489,8 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
     let what = "${a.rows} and ${a.columns}"
     let two_by_two = down.len() == 2 && across.len() == 2
     if exact {
-        if !two_by_two { fail Problem { code: "not_two_by_two", at: "--method", message: "Fisher's test here needs 2 rows and 2 columns, and there are ${down.len()} and ${across.len()}", suggest: "--method chi-squared" } }
+        let instead = if a.tail is .None && a.level is .None { "--method chi-squared" } else { "--method chi-squared, without --tail and --level" }
+        if !two_by_two { fail Problem { code: "not_two_by_two", at: "--method", message: "Fisher's test here needs 2 rows and 2 columns, and there are ${down.len()} and ${across.len()}", suggest: instead } }
         let o = bstats.TestOptions { tail: a.tail ?? .TwoSided, level: a.level ?? 0.95 }
         let f = try { bstats.fisher_test(bstats.TwoByTwo { a: counts[0][0], b: counts[0][1], c: counts[1][0], d: counts[1][1] }, o)? } catch { e => fail explained(e, "--method") }
         let says = sentence("Odds ratio of ${across[0]} rather than ${across[1]}, ${down[0]} against ${down[1]}", f, .None, true)
@@ -511,15 +532,22 @@ priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: y.clone(), at: "--y" })?
     let r = b.report(t, x, y)?
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    let (straight, ranked) = try { (bstats.pearson_test(b.x, b.y, o)?, bstats.spearman_test(b.x, b.y, o)?) } catch { e => fail explained(e, "--x") }
-    let (p, s) = (straight.estimate.value, ranked.estimate.value)
-    let f = match a.method { .Pearson => move straight, .Spearman => move ranked }
+    let f = try { a.method.ask(b.x, b.y, o)? } catch { e => fail explained(e, if !all_same(b.x) && all_same(b.y) { "--y" } else { "--x" }) }
+    let p = f.estimate.value
+    // Only for the note below. The ranks have an answer whenever the numbers do.
+    let s = if (try bstats.spearman_test(b.x, b.y)) is .Ok(ranked) { ranked.estimate.value } else { p }
     let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of $x and $y"
     r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None })
     if a.method is .Pearson && (p - s).abs() > 0.15 { r.note("not_straight", "the rank correlation is ${short(s)}, quite different from ${short(p)}, so the relation is bent or a few points decide it", "--method spearman, and plot the points") }
     if a.method is .Pearson && p.abs() > EXACT_LINE { r.note("exact_line", "every point is on one line, so one column is probably worked out from the other. The p-value and interval mean nothing then", "") }
     r
 }
+
+priv fn RelateMethod.ask(m: RelateMethod, x: [f64], y: [f64], o: bstats.TestOptions) -> bstats.Finding fails { bstats.Error } {
+    match m { .Pearson => bstats.pearson_test(x, y, o)?, .Spearman => bstats.spearman_test(x, y, o)? }
+}
+
+priv fn all_same(xs: [f64]) -> bool { for x in xs { if x != xs[0] { break false } } else { true } }
 
 /// A correlation beyond this is a line, apart from rounding.
 priv const EXACT_LINE: f64 = 0.999999999999
@@ -559,7 +587,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     for i in 0..names.len() { for j in i + 1..names.len() {
         let (x, y): (Vec<f64>, Vec<f64>) = ([], [])
         for k in 0..t.rows { if columns[i][k] is .Some(p) && columns[j][k] is .Some(q) { x.push(p); y.push(q); rows[k] = true } }
-        let found = try { (bstats.pearson_test(x, y, o)?, bstats.spearman_test(x, y, o)?) } catch {
+        let f = try { a.method.ask(x, y, o)? } catch {
             e => {
                 if e is .OutOfRange { fail explained(e, "--level") }
                 r.note("no_answer", "`${names[i]}` and `${names[j]}`: ${e.message()}", "")
@@ -568,10 +596,9 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
         }
         fewest = std.num.min(fewest, x.len())
         most = std.num.max(most, x.len())
-        let (straight, ranked) = found
-        if a.method is .Pearson && (straight.estimate.value - ranked.estimate.value).abs() > 0.15 { bent.push("${names[i]} and ${names[j]}") }
-        if a.method is .Pearson && straight.estimate.value.abs() > EXACT_LINE { lines.push("${names[i]} and ${names[j]}") }
-        let f = match a.method { .Pearson => straight.clone(), .Spearman => ranked.clone() }
+        let ranked = if (try bstats.spearman_test(x, y)) is .Ok(s) { s.estimate.value } else { f.estimate.value }
+        if a.method is .Pearson && (f.estimate.value - ranked).abs() > 0.15 { bent.push("${names[i]} and ${names[j]}") }
+        if a.method is .Pearson && f.estimate.value.abs() > EXACT_LINE { lines.push("${names[i]} and ${names[j]}") }
         table[i][j] = .Some(f.estimate.value)
         table[j][i] = .Some(f.estimate.value)
         r.answers.push(Answer { says: "", a: names[i].clone(), b: names[j].clone(), finding: move f, p_adjusted: .None })
@@ -604,7 +631,7 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     r.rows = .Some(Rows { read: t.rows, used: values.len() })
     note_missing(mut r, t.rows - values.len(), "had no `${a.value}`")
     note_wait(mut r, t, a.value, .Some(""))
-    if only_yes_or_no(values) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so its average is a proportion, and this test is made for numbers", "bstats proportion FILE --value ${a.value} --is 1") }
+    if only_yes_or_no(values) { r.note("yes_or_no", "`${a.value}` is only 0 and 1, so its average is a proportion, and this test is made for numbers", "bstats proportion FILE --value ${word(a.value)} --is 1") }
     if a.margin is .Some(_) && a.against is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the mean should be the same as", suggest: "--against 100" } }
     check_margin(a.margin, a.tail, a.level)?
     let (f, same) = try {
@@ -626,6 +653,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     let marks = hits(t, column, a.r#is)
     let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, marks, b), [], a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in marks if h is .Some(_)], missing: 0 }] }
     if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by ?? ""}` has ${groups.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "use `bstats crosstab`" } }
+    for g in groups { if g.values.len() == 0 { fail Problem { code: "too_few", at: "--by", message: "`${g.name}` has no `${a.value}` in any of its rows", suggest: "--where ${quoted("${a.by ?? ""}!=${g.name}")}" } } }
     let r = Report.new()
     let (used, found): (u64, u64) = (0, 0)
     let counts: Vec<(u64, u64)> = [(bstats.sum(g.values).to_u64(), g.values.len()) for g in groups]
@@ -637,7 +665,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     // Each group's own proportion first. Without --against its p-value means nothing, and the sentence leaves it out.
     for i in 0..groups.len() {
         let f = try { bstats.proportion_test(counts[i].0, counts[i].1, a.against ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if a.against is .Some(_) { "--against" } else { "--value" }) }
-        let asked = if a.against is .Some(x) { ", tested against ${percent(x)}" } else { "" }
+        let asked = if a.against is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }
         let what = "Proportion of ${a.r#is}${if groups[i].name != "" { " in ${spoken(a.by ?? "", groups[i].name)}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
         r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: move f, p_adjusted: .None })
     }

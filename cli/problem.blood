@@ -45,6 +45,20 @@ priv fn distance(a: [u8], b: [u8]) -> u64 {
     above[b.len()]
 }
 
+/// A name as one word of a command that is suggested.
+priv fn word(text: str) -> str {
+    let bytes: [u8] = text
+    let signs: [u8] = "_-.,:/+=@%"
+    let plain = text != "" && !text.starts_with("-") && !(for b in bytes { if !(b >= 128 || (b >= '0' && b <= '9') || (std.text.ascii_lower(b) >= 'a' && std.text.ascii_lower(b) <= 'z') || signs.to_vec().contains(b)) { break true } } else { false })
+    if plain { text.clone() } else { quoted(text) }
+}
+
+/// The same with quotes in any case, for what can have signs that a shell reads itself.
+priv fn quoted(text: str) -> str {
+    for sign in ["\"", "$$", "`", "\\", "!"] { if text.contains(sign) { return "'${text.replace("'", "'\\''")}'" } }
+    "\"$text\""
+}
+
 /// `a, b, c` in backticks. Long lists are cut short.
 priv fn listed(options: [str]) -> str {
     let shown = std.num.min(options.len(), 12)

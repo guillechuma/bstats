@@ -39,6 +39,9 @@ writes that sentence, because it is what people copy into reports.
 | Welch and James for two categories | With uneven spreads and sizes, classic analysis of variance had p < 0.05 in 12% to 27% of simulations without a difference. This had 4% to 6% with 8 or more values in each combination |
 | Few rows in perfect order get an interval below 1 | From 1 to 1 it held the truth in 45% to 86% of simulations with 4 rows, for true rank correlations from 0.48 to 0.95. Half a step short of perfect, 99% or more |
 | `check` never chooses a test | With no real difference, 8 values with a spread of 1.7 and 24 with a spread of 1, choosing between Student's and Welch's test by Levene's had p < 0.05 in 10% of simulations. Always Welch's had 5.2% |
+| An interval from few ranks gives its own level | For 2 against 2 values even the widest one, from the lowest to the highest difference, holds the truth in 67% of cases. Calling that 95% would be false, and an endless one would say nothing, so it says 67% and a note tells |
+| A predictor that never differs inside a stratum is an error | Rows are only compared inside a stratum, so nothing says what it does. Rounding gave it a hazard ratio anyway, and changed those of others |
+| Words such as `None` count as missing, with a note | They are what programs write for no value, but can also be a group: "None" as a treatment. Whoever reads the note can tell |
 | McNemar's test is exact, with Tango's interval | The usual chi-squared version is rough for few changes. No exact interval for the difference is simple, so a note says when the two disagree |
 | Logistic regression compares likelihoods | A standard error can grow faster than a strong effect, which then looks like none |
 | Separated predictors are an error | The odds ratio is infinite, and stopping halfway gives a large number that means nothing |
@@ -91,6 +94,20 @@ interval leaves out 1 exactly when p is low enough, and the search halves its ra
 
 For Cox regression it found that the interval of a prediction far outside the data was not a number, and for smooth curves that a
 width near the largest number there is gave a range without end.
+
+`--fresh N` compares new random data, since the 4,000 cases stay the same and only show what was wrong once. In its first
+sets R's search for a negative binomial distribution ran off to sizes of a billion, `afex` left out its correction, and `lm` and
+statsmodels lost digits far from 0. bstats was wrong twice: an interval from ranks was wider than needed when
+`1 - level` rounds down, as at 80%, and Levene's test rounded a median between two values far from 0.
+Our own reference for Poisson regression also stopped short on counts that vary 250 times or more as much as independent
+events. `settle.py` decides there, with 120 digits.
+
+It also found a perfect split with an absurd answer instead of an error. How the search for coefficients goes can't tell a split
+from a likelihood that is only very flat, whatever the limit. So when it gets that flat, `way_out` in `lib/likelihood.blood` decides
+by itself, with least squares. What is not split, but still lost in rounding, is `too_flat`, and so is the end of an interval that
+was called open before without having been shown to be. On 39,777 random regressions this agrees with linear programming
+every time, and none is too flat. Of 545,000 made to be hard, with values
+thousands of times further out than the rest, 38 are too flat, and 4 that are split by exact fractions still get an answer.
 
 Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
 fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.

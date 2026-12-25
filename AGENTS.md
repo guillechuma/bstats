@@ -7,7 +7,8 @@ To answer a question about data, follow `skills/bstats/SKILL.md`. To change the 
 blood test                                               # all tests, a few seconds. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
-uv run tools/verify/run.py                               # against R, Python and NIST, half a minute. Needs Docker
+uv run tools/verify/run.py                               # against R, Python and NIST, a minute. Needs Docker
+uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 2 minutes
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -38,7 +39,7 @@ Each file uses only those above it.
 2. Add cases to `tools/update_test_answers.py` (or `update_dist_answers.py`), run it with `uv run`, and compare in `lib/reference_tests.blood`. The `*answers_tests.blood` files are generated.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
 4. Add it to a property in `tools/properties/properties_tests.blood`. When one fails, it prints a small example: make that a test in `lib/rules_tests.blood`.
-5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Run it before a release.
+5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Before a release, run it with `--fresh 3`. When a new set disagrees, `--seed N` repeats it: find out who is right, and give that case an exact answer in `exact.py` instead of a wider limit.
 6. Offer it in `cli/commands.blood`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.

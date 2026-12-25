@@ -1,30 +1,31 @@
 /// Columns that are read as yes or no: one text is a yes, and everything else a no.
 namespace bstats_cli
 
-/// 1 where the cell has exactly this text, 0 where it has another, and `.None` where it is missing.
+/// 1 where the cell has this text or number, 0 where it has another, and `.None` where it is missing.
 priv fn hits(t: Table, column: u64, yes: str) -> Vec<Option<f64>> {
-    [if is_missing(t.cell(row, column)) { .None } else { .Some(if t.cell(row, column) == yes { 1.0 } else { 0.0 }) } for row in 0..t.rows]
+    let same = t.same_as(column, yes)
+    [if is_missing(t.cell(row, column)) { .None } else { .Some(if same[row] { 1.0 } else { 0.0 }) } for row in 0..t.rows]
 }
 
 /// The problem that no cell has the text for a yes.
 priv fn not_there(t: Table, column: u64, yes: str) -> Problem {
     let seen: Vec<str> = [c.value.clone() for c in words(t, column).common]
     let near = closest(yes, seen)
-    Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `${t.names[column]}`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is $near" } else { "" } }
+    Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `${t.names[column]}`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is ${word(near)}" } else { "" } }
 }
 
 /// The numbers of a column. When it has two words instead, the problem suggests `--is`, which is `to` do what.
 priv fn numbers_or_words(t: Table, column: u64, at: str, to: str) -> Vec<Option<f64>> fails { Problem } {
     try { t.numbers(column, at)? } catch { e => {
         let w = words(t, column)
-        fail if !t.any_number(column) && w.distinct == 2 { Problem { suggest: "--is ${w.common[1].value} to $to", ..e } } else { e }
+        fail if !t.any_number(column) && w.distinct == 2 { Problem { suggest: "--is ${word(w.common[1].value)} to $to", ..e } } else { e }
     } }
 }
 
 priv fn only_yes_or_no(xs: [f64]) -> bool { for x in xs { if x != 0.0 && x != 1.0 { break false } } else { true } }
 
 priv fn note_other_outcomes(mut r: Report, t: Table, column: u64, yes: str) {
-    let others: Vec<str> = [c.value.clone() for c in words(t, column).common if c.value != yes]
+    let others: Vec<str> = [c.value.clone() for c in words(t, column).common if c.value != yes && (number_in(yes) is .None || number_in(c.value) != number_in(yes))]
     if others.len() > 1 { r.note("several_outcomes", "`${t.names[column]}` has more than two values. ${listed(others)} ${if others.len() > 3 { "and any others " } else { "" }}all count as not `$yes`", "empty those cells to leave the rows out instead") }
 }
 
@@ -49,8 +50,8 @@ priv fn note_wait(mut r: Report, t: Table, name: str, by: Option<str>) {
         let w = words(t, c)
         if w.distinct != 2 { continue }
         let plain = w.common.all({ v => v.value == "0" || v.value == "1" })
-        let which = "--event $event${if plain { "" } else { " --is VALUE" }}"
-        let instead = if by is .Some(groups) { "bstats survival FILE --wait $name $which${if groups == "" || groups == "--by $event" { "" } else { " $groups" }}" } else { "add $which" }
+        let which = "--event ${word("$event${if plain { "" } else { " --is VALUE" }}")}"
+        let instead = if by is .Some(groups) { "bstats survival FILE --wait ${word(name)} $which${if groups == "" || groups == "--by ${word(event)}" { "" } else { " $groups" }}" } else { "add $which" }
         r.note("maybe_waits", "if `$name` is how long until `$event`, or until a subject was last seen, then some were still waiting. This takes their waits to be over, which can turn the answer around", "$instead")
         return
     }
@@ -78,7 +79,7 @@ fn Report.checked(move r: Report, t: Table) -> Report {
         // Two or three different ones are more likely to be groups.
         if w.distinct < 4 || w.distinct == w.n { continue }
         let apart = apart_by(t, c)
-        let keep = if apart.0 != "" { "--where \"${apart.0}=${apart.1[0]}\" keeps one row for each `$name`, and `${apart.0}` can be ${listed(apart.1)}. Choose the one that is about the question, or compare them with" } else { "keep one row for each `$name` that is about the question, or use" }
+        let keep = if apart.0 != "" { "--where ${quoted("${apart.0}=${apart.1[0]}")} keeps one row for each `$name`, and `${apart.0}` can be ${listed(apart.1)}. Choose the one that is about the question, or compare them with" } else { "keep one row for each `$name` that is about the question, or use" }
         let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "$keep `bstats paired` or `bstats repeated`" }]
         for x in r.notes { notes.push(x.clone()) }
         r.notes = move notes

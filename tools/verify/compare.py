@@ -1,5 +1,6 @@
 """Fails when bstats has a number that no outside answer agrees with."""
 import collections, json, math, re
+from fractions import Fraction
 
 LIMIT = 1e-9
 # A polynomial of degree 10, whose columns are almost the same. No method in double precision keeps more digits.
@@ -9,6 +10,7 @@ LOOSER = {"regress: NIST Filip": 3e-7}
 ROUGH = {"scipy (search)", "R (search)", "PropCIs (search)", "scipy (single precision)", "pwr (other approximation)"}
 load = lambda name: json.load(open(name + ".json"))
 exact, python, r = load("exact"), load("python"), load("r")
+lists = {c["id"]: (c["a"], c["b"]) for c in load("cases")}
 kind = lambda i, k: (i.split(":")[0], re.sub(r"\d+(?=$|\.)", "", k))
 number = lambda v: v if isinstance(v, (int, float)) and math.isfinite(v) else None
 
@@ -27,6 +29,14 @@ for case in load("bstats"):
     for e in case["errors"]:
         # R is only asked for a negative binomial distribution when counts vary more than a Poisson one does.
         if e == "nbinom no_extra_spread" and not any("nbinom" in k for k in r[i]): continue
+        # Nobody has an answer when a group doesn't vary at all.
+        if e == "welch no_spread" and not any(k.endswith("|welch.stat") and number(v) is not None for k, v in (*python[i].items(), *(r[i] or {}).items())): continue
+        # Points on one line leave no spread to judge it by.
+        if e in ("slope no_spread", "no_spread") and exact.get(i, {}).get("exact|line.r2") == 1.0: continue
+        # Pairs that all differ by exactly as much.
+        if e == "paired no_spread" and len({Fraction(u) - Fraction(v) for u, v in zip(*lists[i])}) == 1: continue
+        # And that don't differ at all.
+        if e == "signed no_spread" and lists[i][0] == lists[i][1]: continue
         failed[e] += 1
     outside = collections.defaultdict(dict)
     for source in (exact.get(i, {}), python[i], r[i] or {}):
@@ -35,6 +45,8 @@ for case in load("bstats"):
             outside[key][library] = number(v)
     for key, mine in zip(case["keys"], case["values"]):
         others = {l: off(mine, v) for l, v in outside[key].items()}
+        # The root of a difference between two likelihoods. It counts standard errors, so close to 0 it is the distance that matters.
+        if re.match(r"(log|cnt|cox)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
         if not others:
             alone[" ".join(kind(i, key))] += 1
             continue
@@ -45,6 +57,10 @@ for case in load("bstats"):
                 if d > LIMIT:
                     a = apart[(*kind(i, key), l)]
                     a[0], a[1] = a[0] + 1, max(a[1], d)
+        # A difference close to 0 has its digits after the point, and so has a p-value that is not small. With values far from 0, or predictors
+        # that are almost the same, no method in double precision keeps more than this.
+        if re.match(r"reg\..*\.(value|low|high)$|rm\.effect$|cox\.at\.value$|cox\.steady.*\.p$", key):
+            others = {l: 0.0 if LIMIT < d < 1e-7 and abs(mine - outside[key][l]) < 1e-10 else d for l, d in others.items()}
         # The exact answer decides where there is one.
         best = others["exact"] if "exact" in others else min(others.values())
         if best > LOOSER.get(i, LIMIT):
@@ -60,6 +76,6 @@ print("No outside answer at all:", dict(alone))
 if failed: print("bstats gave no answer:", dict(failed))
 for d, i, key, mine, others in sorted(wrong, key=lambda w: -w[0])[:30]: print(f"WRONG {d:.0e} {i} {key}: bstats {mine}, others {others}")
 print(f"\n{'FAILED: ' + str(len(wrong)) + ' numbers' if wrong else 'OK: every number with a firm outside answer agrees'}")
-# exact.py has checked with linear programming that these really are separated.
-for name in ("logit", "counts", "hazards"): failed.pop(name + " separated", None)
+# exact.py has checked that these really are separated (or not, when they are too flat), have too few rows, or a column that says nothing, and stops when they aren't.
+for name in ("logit separated", "counts separated", "hazards separated", "logit too_flat", "counts too_flat", "hazards too_flat", "hazards too_few", "hazards redundant"): failed.pop(name, None)
 raise SystemExit(bool(wrong or failed))
