@@ -82,6 +82,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let _ = numbers_or_words(t, t.find(a.y, "--y")?, "--y", CHANCE)?
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, x, a.y)?
+    check_size(a.y, b.y)?
     note_kind(mut r, a.y, b.y)
     note_wait(mut r, t, a.y, .None)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
@@ -172,6 +173,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     }
     for w in a.reference { let (name, _) = reference_of(w, a.x)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x ${word(name)}, and --category ${word(name)} if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
+    check_size(a.y, ys)?
     let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
     if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
     if ends is .Some(e) { hazards(mut r, a, e, predictors, i, columns, ys, [e.happened[row] ?? false for row in used], a.strata(t, used, inside))?; return r }
@@ -292,6 +294,7 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
         if a.spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
         rates_from(mut r, a, m, ask)?
         r.poisson = .Some(PoissonModel { events: m.events, n: m.n, per: ask.unit.clone(), intercept: at_zero(m.intercept, m.coefficients, ask.predictors, ask.i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
+        if a.spread is .Measured && varies_less(m.dispersion, m.df) { r.note("less_spread", "counts vary only ${short(m.dispersion)} times as much as independent events would by chance alone, which makes these p-values low. That is rare in real data, unless counts were averaged, rounded or copied", "check where `${a.y}` comes from. --spread poisson is more careful here") }
         if a.spread is .Poisson && varies_more(m.dispersion, m.df) { r.note("more_spread", "counts vary ${short(m.dispersion)} times as much as --spread poisson takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
         if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
         note_curved(mut r, ask.predictors, ask.i, ask.columns) { all => (try bstats.PoissonRegression.fit(all, counts, per, spread)).ok() }
@@ -318,6 +321,7 @@ priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor],
         }
         e => fail not_fitted(e, predictors, i, columns.len())
     }
+    if spread is .Measured && (for row in 0..ys.len() { if ys[row] * all[0] != ys[0] * all[row] { break false } } else { true }) { fail Problem { code: "no_spread", at: "--y", message: "$what is ${percent(ys[0] / all[0])} in every row, so there is nothing to compare", suggest: "check that these are the right columns" } }
     if spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give the proportion exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
     let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "Any difference in the odds of $what", of: what.clone(), ratio: "odds ratio" }
     answer(mut r, a, m, says, predictors, i)?
@@ -325,6 +329,7 @@ priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor],
     r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}. ${effect_text(found.effect)}. Rows vary ${short(m.dispersion)} times as much as with independent trials", found: move found })
     r.binomial = .Some(BinomialModel { hits: m.hits, trials: m.trials, n: m.n, intercept: at_zero(m.intercept, m.coefficients, predictors, i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
     if trials.all({ x => x == 1 }) { r.note("single_trials", "every row is about 1 of `$of`, so there is nothing that trials in a row can have in common", "--is 1 instead of --of") }
+    if spread is .Measured && varies_less(m.dispersion, m.df) { r.note("less_spread", "rows vary only ${short(m.dispersion)} times as much as independent trials would by chance alone, which makes these p-values low. That is rare in real data, unless hits were averaged, rounded or copied", "check where `${a.y}` comes from. --spread binomial is more careful here") }
     if spread is .Binomial && varies_more(m.dispersion, m.df) { r.note("more_spread", "rows vary ${short(m.dispersion)} times as much as --spread binomial takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
     if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better, and more of `$of` in each row don't make up for that", "use fewer --x columns") }
     let fewer = std.num.min(m.hits, m.trials - m.hits)
@@ -370,6 +375,16 @@ priv fn amounts(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<In
 
 /// What rates are worked out from, whatever the model.
 priv struct Rates { unit: str, predictors: Vec<Predictor>, i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, file_rows: Vec<u64> }
+
+/// Fails about --y when it is what no method can work with, as the library doesn't say which column that is.
+priv fn check_size(name: str, ys: [f64]) fails { Problem } {
+    let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for y in ys { low = low.min(y); high = high.max(y) }
+    if low < -1.0e60 || high > 1.0e60 || (high > low && high - low < 1.0e-60) { fail explained(.Extreme { low, high }, "--y") }
+}
+
+/// Whether counts, or hits, vary so much less than independent ones that it is hardly chance.
+priv fn varies_less(dispersion: f64, df: f64) -> bool { dispersion < 1.0 && bstats.dist.p_value(bstats.dist.ChiSquared { df }, dispersion * df, .Less) < 0.01 }
 
 priv fn varies_more(dispersion: f64, df: f64) -> bool { dispersion > 1.0 && bstats.dist.p_value(bstats.dist.ChiSquared { df }, dispersion * df, .Greater) < 0.05 }
 

@@ -61,7 +61,7 @@ pub fn Simulation.quantile(s: Simulation, p: f64) -> Estimate fails { Error } {
     Estimate { value: s.values.quantile(p), error: .None, interval: Interval { low: values[first - 1], high: values[last - 1], level: s.level } }
 }
 
-/// About how many draws give the average a standard error of `error`.
+/// About how many draws give the average a standard error of `error`. It can be more than [[simulate]] takes, which is [[MOST_DRAWS]].
 pub fn Simulation.draws_for(s: Simulation, error: f64) -> u64 fails { Error } {
     if !(error > 0.0 && error.is_finite()) { fail .OutOfRange { name: "error", value: error, low: 0.0, high: std.f64.INFINITY } }
     let times = (s.mean()?.error ?? 0.0) / error

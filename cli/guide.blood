@@ -109,8 +109,8 @@ Watch out for:
 - **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
   simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
   another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
-- **`mixture` finds normal groups, also where there is one group that isn't normal.** With 500 skewed values it always found 2 to 4. The notes
-  `maybe_one` and `few_peaks` are about that. When a column does say the group, use `compare`.
+- **`mixture` finds normal groups, also where there is one group that isn't normal.** With 500 skewed values it always found 2 to 4. So does one
+  that is flat. Every answer with groups has a note about that. When a column does say the group, use `compare`.
 - **`resemble` always has a first place**, also when no distribution fits. Look at its `gap` and the notes. With few
   rows most of them fit, and with many none does exactly. What is known about where values come from counts for more.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
@@ -274,8 +274,8 @@ priv const METHODS: str = """
   Friedman's test and pairs get signed ranks.
 - **mixture** describes values as several normal distributions, each for a share of them (a Gaussian mixture), and takes the most likely one
   for each number of groups. The number of groups, and whether they are equally wide, is the one with the lowest BIC. In simulations with values
-  from a single normal distribution it found more than one group in about 4% with 30 or 100 values, and in none of 60 with 500. Two groups of the same size that
-  are 2.5 standard deviations apart were found in 25% with 30 values, 42% with 100, and nearly all with 500. Every group has at least 5 values.
+  from a single normal distribution it found more than one group in about 4% with 30 or 100 values, and in 1 of 60 with 500. Two groups of the same size that
+  are 2.5 standard deviations apart were found in 25% with 30 values, 44% with 100, and nearly all with 500. Every group has at least 5 values.
 - **resemble** takes the most likely parameters of each distribution (maximum likelihood), so a standard deviation
   divides by n here. The order is by Akaike's criterion, which counts 2 for each parameter. The gap is Kolmogorov and
   Smirnov's distance. It gets no p-value, because the usual one is wrong once the data chose the parameters.

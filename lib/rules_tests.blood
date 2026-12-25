@@ -1171,7 +1171,7 @@ test "simulations without an answer say so" {
     assert (try never.mean()) is .Err(.NoSpread) && chance.value == 0.0 && chance.error is .None && chance.interval.high > 0.0
     let few = simulate(ResampleOptions { draws: 1000 }) { r => r.unit() }?
     assert (try few.quantile(0.9999)) is .Err(.TooFew { need: 36887, got: 1000 }) && (try few.quantile(1.0)) is .Err(.OutOfRange) && (try few.quantile(1.0e-300)) is .Err(.TooFew)
-    assert (try few.draws_for(0.0)) is .Err(.OutOfRange) && (try simulate(ResampleOptions { draws: 5 }) { r => r.unit() }) is .Err(.OutOfRange)
+    assert (try few.draws_for(0.0)) is .Err(.OutOfRange) && (try simulate(ResampleOptions { draws: 5 }) { r => r.unit() }) is .Err(.OutOfRange) && (try simulate(ResampleOptions { draws: 1000000000000 }) { r => r.unit() }) is .Err(.OutOfRange)
     assert (try simulate { r => 1.0 / (r.unit() * 0.0) }) is .Err(.NotFinite)
     // An error of the closure comes out as it is.
     assert (try simulate { _ => mean_test([1.0])?.p }) is .Err(.TooFew { need: 2, got: 1 })

@@ -10,9 +10,12 @@ pub struct ResampleOptions {
     pub level: f64 = 0.95
 }
 
+/// All draws are kept, and more than this don't fit in the memory of most computers.
+pub const MOST_DRAWS: u64 = 100000000
+
 priv fn check_draws(o: ResampleOptions) fails { Error } {
     check_share("level", o.level)?
-    if o.draws < 100 { fail .OutOfRange { name: "draws", value: o.draws.to_f64(), low: 100.0, high: std.f64.INFINITY } }
+    if o.draws < 100 || o.draws > MOST_DRAWS { fail .OutOfRange { name: "draws", value: o.draws.to_f64(), low: 100.0, high: MOST_DRAWS.to_f64() } }
 }
 
 /// An interval for any number worked out from one list (bootstrap, corrected for bias and skew: BCa).

@@ -7,6 +7,9 @@ priv const FEW_TO_SPLIT: u64 = 50
 /// A group with fewer values than this can be a few odd ones.
 priv const SMALL_GROUP: f64 = 10.0
 
+/// A value this many interquartile ranges outside the middle half is not just the end of a tail.
+priv const FAR_OUT: f64 = 5.0
+
 /// One of the groups that were found, by their mean from low to high.
 @derive(Copy, std.Json)
 pub struct FoundGroup { share: f64, mean: f64, sd: f64 }
@@ -85,8 +88,8 @@ priv fn mixture(t: Table, a: MixtureArgs) -> Report fails { Problem } {
     let k = d.groups.len()
     let compared = [TriedMixture { groups: c.many(), spread: c.spread, bic_difference: c.bic - lowest } for c in found]
     compared.sort_by_key({ c => (c.groups, if c.spread is .Same { 0u64 } else { 1u64 }) })
-    let says = if k == 1 { "`$name` as a single normal distribution, with a mean of ${short(d.groups[0].mean)} and a standard deviation of ${short(d.groups[0].sd)}${if a.groups is .None { ". No number of groups describes it better" } else { "" }}" } else {
-        "`$name` as $k groups with ${if best.spread is .Same { "the same standard deviation" } else { "standard deviations of their own" }}. Putting every value in the most probable group would put ${percent(mixed_up)} in the wrong one"
+    let says = if k == 1 { "`$name` as a single normal distribution, with a mean of ${short(d.groups[0].mean)} and a standard deviation of ${short(d.groups[0].sd)}${if a.groups is .None { ". None of the numbers of groups that were tried describes it better" } else { "" }}" } else {
+        "`$name` as $k groups with ${if best.spread is .Same { "the same standard deviation" } else { "standard deviations of their own" }}. If they are real, putting every value in the most probable one is wrong for ${if mixed_up < 0.0001 { "less than 0.01%" } else { percent(mixed_up) }}"
     }
     r.mixture = .Some(FoundMixture {
         says, spread: best.spread, groups: [FoundGroup { share: g.share, mean: g.mean, sd: g.sd } for g in d.groups]
@@ -104,20 +107,49 @@ priv fn mixture(t: Table, a: MixtureArgs) -> Report fails { Problem } {
         if (try bstats.dist.LogNormal.fit(xs)) is .Ok(f) { single.push(("log-normal", f.bic())) }
         if (try bstats.dist.Gamma.fit(xs)) is .Ok(f) { single.push(("gamma", f.bic())) }
         if (try bstats.dist.Weibull.fit(xs)) is .Ok(f) { single.push(("weibull", f.bic())) }
+        // Equally likely everywhere between the lowest and the highest value.
+        let n = xs.len().to_f64()
+        single.push(("uniform", 2.0 * n.ln() + 2.0 * n * (high - low).ln()))
         single.sort_by_key({ s => s.1 })
         let peaks = d.peaks()
-        if single.len() > 0 && single[0].1 < best.bic + CLOSE { r.note("maybe_one", "a single ${single[0].0} distribution describes `$name` ${if single[0].1 < best.bic - CLOSE { "better" } else { "about as well" }}, without any groups: its BIC is ${short((best.bic - single[0].1).abs())} ${if single[0].1 < best.bic { "lower" } else { "higher" }}. A long tail looks like several normal groups", "`bstats resemble` with the same column") }
+        if single.len() > 0 && single[0].1 < best.bic + CLOSE { r.note("maybe_one", "a single ${single[0].0} distribution describes `$name` ${if single[0].1 < best.bic - CLOSE { "better" } else { "about as well" }}, without any groups: its BIC is ${short((best.bic - single[0].1).abs())} ${if single[0].1 < best.bic { "lower" } else { "higher" }}. ${if single[0].0 == "uniform" { "Flat values look like" } else { "A long tail looks like" }} several normal groups", if single[0].0 == "uniform" { "look at the shape with `bstats describe --histogram`" } else { "`bstats resemble` with the same column" }) }
         else if peaks < k { r.note("few_peaks", "$k groups, but only ${counted(peaks, "peak")}. One group that is not normal, such as one with a long tail, looks like this too", "look at the shape with `bstats describe --histogram`, and only take these for groups if something else says so") }
-        let n = xs.len().to_f64()
-        let small: Vec<str> = ["group ${j + 1}" for j in 0..k if d.groups[j].share * n < SMALL_GROUP]
-        if small.len() > 0 { r.note("small_groups", "${listed(small)} ${if small.len() == 1 { "has" } else { "have" }} fewer than ${given(SMALL_GROUP)} values, which can be a few odd ones and not a group", "") }
+        else { r.note("maybe_shape", "this describes the shape of `$name`, and doesn't show that the groups are real. One group that is flat, or cut off at the ends, looks like several normal ones too", "look for something else that sets the groups apart, such as another column") }
+        let small: Vec<str> = ["${j + 1}" for j in 0..k if d.groups[j].share * n < SMALL_GROUP]
+        if small.len() > 0 { r.note("small_groups", "${these_groups(small)} ${if small.len() == 1 { "has" } else { "have" }} fewer than ${given(SMALL_GROUP)} values, which can be a few odd ones and not a group", "") }
         let step = smallest_step(xs)
-        let thin: Vec<str> = ["group ${j + 1}" for j in 0..k if d.groups[j].sd < step]
-        if thin.len() > 0 { r.note("coarse", "${listed(thin)} ${if thin.len() == 1 { "is" } else { "are" }} narrower than the steps between the values of `$name`, so rounding can be all there is to it", "--spread same") }
+        let thin: Vec<str> = ["${j + 1}" for j in 0..k if d.groups[j].sd < step]
+        if thin.len() > 0 { r.note("coarse", "${these_groups(thin)} ${if thin.len() == 1 { "is" } else { "are" }} narrower than the steps between the values of `$name`, so rounding can be all there is to it", if best.spread is .Own { "--spread same" } else { "`bstats describe --histogram` for how often each value is there" }) }
     }
+    note_odd_values(mut r, name, xs)
     if xs.len() < FEW_TO_SPLIT { r.note("few_values", "with fewer than $FEW_TO_SPLIT values, only groups that are far apart can be found", "") }
     note_missing(mut r, t.rows - xs.len(), "had no `$name`")
     r
+}
+
+priv fn these_groups(places: Vec<str>) -> str { "${if places.len() == 1 { "group" } else { "groups" }} ${std.text.join(places, ", ")}" }
+
+/// Says when a few values are so far out that they hide groups, or when one value is there so often that it is a kind of its own.
+priv fn note_odd_values(mut r: Report, name: str, xs: [f64]) {
+    let sorted = xs.to_vec()
+    sorted.sort_by_key({ x => x })
+    let s = r.numbers[0]
+    let wide = FAR_OUT * (s.q3 - s.q1)
+    let out: Vec<f64> = [x for x in sorted if wide > 0.0 && (x < s.q1 - wide || x > s.q3 + wide)]
+    if out.len() > 0 && out.len().to_f64() < bstats.dist.LEAST_IN_GROUP {
+        let far = if out[0] < s.q1 { out[0] } else { out[out.len() - 1] }
+        r.note("far_out", "`$name` has ${counted(out.len(), "value")} far from all others, such as ${given(far)}. That is too few for a group, and stretches everything so much that real groups can go unseen", "check ${if out.len() == 1 { "it" } else { "them" }}, and leave out mistakes with --where ${quoted(if far < s.q1 { "$name>${given(far)}" } else { "$name<${given(far)}" })}")
+    }
+    // How often the most common value is there, and the one after it.
+    let (most, next, at, i): (u64, u64, f64, u64) = (0, 0, 0.0, 0)
+    while i < sorted.len() {
+        let first = i
+        while i < sorted.len() && sorted[i] == sorted[first] { i += 1 }
+        if i - first > most { next = most; most = i - first; at = sorted[first] } else { next = std.num.max(next, i - first) }
+    }
+    if most >= 5 && 10 * most >= sorted.len() && most >= 3 * next && most < sorted.len() {
+        r.note("same_value", "`$name` is exactly ${given(at)} in $most of ${counted(sorted.len(), "row")}. No normal group has so many equal values, and they change what is found for the others", "look at the others alone, with --where ${quoted("$name!=${given(at)}")}")
+    }
 }
 
 /// The smallest difference between two values that are not the same.
