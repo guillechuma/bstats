@@ -105,6 +105,17 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.fitted("geom", (try bstats.dist.Geometric.fit(c.counts[0]))) { d => [("p", d.p)] }
             o.fitted("nbinom", (try bstats.dist.NegativeBinomial.fit(c.counts[0]))) { d => [("successes", d.successes)] }
         }
+        "mixture" => {
+            let spread: bstats.dist.GroupSpread = if c.name == "same" { .Same } else { .Own }
+            for f in bstats.dist.mixtures(c.a, 4, spread)? {
+                let k = f.distribution.groups.len()
+                o.put("mix.$k.ln", f.log_likelihood)
+                o.put("mix.$k.bic", f.bic())
+                o.put("mix.$k.gap", f.gap)
+                let at = f.distribution.belongs(q[0])
+                for j in 0..k { let g = f.distribution.groups[j]; o.put("mix.$k.share$j", g.share); o.put("mix.$k.mean$j", g.mean); o.put("mix.$k.sd$j", g.sd); o.put("mix.$k.at$j", at[j]) }
+            }
+        }
         "describe" => {
             let (m, s) = (bstats.Moments.from_slice(c.a)?, bstats.Sorted.from_slice(c.a)?)
             o.put("mean", m.mean())

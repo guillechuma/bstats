@@ -590,7 +590,7 @@ fn Bends.solve_down(b: Bends, want: [f64]) -> Vec<f64> {
 }
 
 /// Undoes both.
-priv fn Bends.solve(b: Bends, want: [f64]) -> Vec<f64> {
+fn Bends.solve(b: Bends, want: [f64]) -> Vec<f64> {
     let out = b.solve_down(want)
     for back in 0..want.len() {
         let i = want.len() - 1 - back

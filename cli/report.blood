@@ -293,6 +293,7 @@ pub struct Report {
     @std.Json(omit_empty) plan: Option<Plan>
     /// Distributions fitted to a column, from the best to the worst.
     @std.Json(omit_empty) resembles: Vec<Resembles>
+    @std.Json(omit_empty) mixture: Option<FoundMixture> = .None
 }
 
 fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, correlations: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, resembles: [], notes: [] } }
@@ -521,6 +522,7 @@ fn Report.to_text(r: Report) -> str {
     }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
+    if r.mixture is .Some(m) { parts.push(m.to_text()) }
     for p in r.predicted {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
         if p.waiting is .Some(e) { let wide = width_of(e); parts.push("At ${p.at}: ${percent_within(e.value, wide)} still without ${p.of} after ${given(p.after ?? 0.0)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }

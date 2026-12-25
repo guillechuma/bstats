@@ -187,6 +187,18 @@ _Avoid_: Monte Carlo, iteration, replicate, and trial, which is a hit or a miss
 How far an answer can be from what endlessly many draws would give. It says nothing about whether the rules describe the real thing.
 _Avoid_: Using it for the uncertainty of data
 
+**Mixture**:
+A distribution made of several normal ones, each for a share of the whole.
+_Avoid_: Blend, Gaussian mixture model, GMM
+
+**Hidden group**:
+One of the normal distributions in a mixture: a group that no column says, and that may not be real.
+_Avoid_: Cluster, component, class
+
+**BIC**:
+How badly a model describes the data, with a penalty for every parameter that grows with the number of values. Only differences between models of the same data mean something, and the lowest is best.
+_Avoid_: Turning its sign around, as some programs do
+
 **Fitted**:
 Of a distribution: with the parameters that make the data as likely as possible. It says nothing about whether it describes them well.
 _Avoid_: Using it for a good fit

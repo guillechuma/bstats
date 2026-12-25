@@ -1179,3 +1179,49 @@ test "simulations without an answer say so" {
     let error = few.mean()?.error ?? 0.0
     assert few.draws_for(error / 2.0)? >= 3999 && few.draws_for(error / 2.0)? <= 4001
 }
+
+test "mixtures find groups that are there" {
+    let truth = dist.Mixture { groups: [dist.HiddenGroup { share: 0.3, mean: -2.0, sd: 0.5 }, dist.HiddenGroup { share: 0.7, mean: 3.0, sd: 1.5 }] }
+    let xs = dist.draws(truth, 3000)
+    let all = dist.mixtures(xs, 4)?
+    all.sort_by_key({ m => m.bic() })
+    let found = all[0].distribution
+    assert found.groups.len() == 2 && all[0].parameters == 5 && all[0].gap < 0.02
+    for j in 0..2 { let (a, b) = (found.groups[j], truth.groups[j]); assert (a.share - b.share).abs() < 0.03 && (a.mean - b.mean).abs() < 0.12 && (a.sd - b.sd).abs() < 0.1 }
+    assert found.peaks() == 2 && found.mixed_up(xs) < 0.02
+    // The likelihood is that of the density.
+    assert (sum([found.pdf(x).ln() for x in xs]) / all[0].log_likelihood - 1.0).abs() < 1.0e-12
+    // With one group it is the normal distribution.
+    let (one, normal) = (dist.Mixture.fit(xs, 1)?, dist.Normal.fit(xs)?)
+    assert (one.bic() / normal.bic() - 1.0).abs() < 1.0e-12 && one.distribution.peaks() == 1 && one.distribution.borders() == dist.Borders { at: [], of: [0] }
+}
+
+test "mixtures don't depend on the unit or the direction" {
+    let xs = dist.draws(dist.Mixture { groups: [dist.HiddenGroup { share: 0.4, mean: 0.0, sd: 1.0 }, dist.HiddenGroup { share: 0.6, mean: 5.0, sd: 1.5 }] }, 200)
+    for spread in [dist.GroupSpread.Same, dist.GroupSpread.Own] {
+        let a = dist.Mixture.fit(xs, 2, spread)?.distribution.groups
+        let b = dist.Mixture.fit([100.0 - 1000.0 * x for x in xs], 2, spread)?.distribution.groups
+        for j in 0..2 { let (p, q) = (a[j], b[1 - j]); assert (p.share - q.share).abs() < 1.0e-10 && (100.0 - 1000.0 * p.mean - q.mean).abs() < 1.0e-7 && (1000.0 * p.sd - q.sd).abs() < 1.0e-7 }
+    }
+}
+
+test "borders are where two groups are as probable" {
+    let d = dist.Mixture { groups: [dist.HiddenGroup { share: 0.3, mean: 0.0, sd: 0.5 }, dist.HiddenGroup { share: 0.5, mean: 1.0, sd: 4.0 }, dist.HiddenGroup { share: 0.2, mean: 9.0, sd: 0.7 }] }
+    let b = d.borders()
+    assert b.of == [1, 0, 1, 2, 1]
+    for i in 0..b.at.len() { let p = d.belongs(b.at[i]); assert (p[b.of[i]] - p[b.of[i + 1]]).abs() < 1.0e-12 && (sum(p) - 1.0).abs() < 1.0e-12 }
+    // Equal spreads have one border, and with equal shares it is halfway.
+    let even = dist.Mixture { groups: [dist.HiddenGroup { share: 0.5, mean: 2.0, sd: 1.0 }, dist.HiddenGroup { share: 0.5, mean: 5.0, sd: 1.0 }] }
+    assert even.borders() == dist.Borders { at: [3.5], of: [0, 1] } && even.peaks() == 2 && (even.quantile(0.5) - 3.5).abs() < 1.0e-12 && even.mean() == .Some(3.5) && even.variance() == .Some(3.25)
+    // Two groups less than two standard deviations apart have one peak.
+    assert dist.Mixture { groups: [dist.HiddenGroup { share: 0.5, mean: 2.0, sd: 1.0 }, dist.HiddenGroup { share: 0.5, mean: 3.9, sd: 1.0 }] }.peaks() == 1
+}
+
+test "mixtures that aren't there say so" {
+    let few: Vec<f64> = [1.0, 2.0, 3.0, 4.5, 7.0, 7.5, 8.0, 9.0]
+    assert (try dist.Mixture.fit(few, 2)) is .Err(.NotApart { groups: 2 }) && (try dist.Mixture.fit(few, 0)) is .Err(.OutOfRange) && (try dist.Mixture.fit(few, 16)) is .Err(.OutOfRange)
+    assert (try dist.Mixture.fit([3.0, 3.0, 3.0], 1)) is .Err(.NoSpread) && (try dist.Mixture.fit([3.0], 1)) is .Err(.TooFew)
+    // Only two values, 10 times each: every group would shrink onto one.
+    let two: Vec<f64> = [if i % 2 == 0 { 1.0 } else { 2.0 } for i in 0..20u64]
+    assert (try dist.Mixture.fit(two, 2)) is .Err(.NotApart) && (try dist.Mixture.fit(two, 2, .Same)) is .Err(.NotApart) && dist.mixtures(two)?.len() == 1
+}

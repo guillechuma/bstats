@@ -89,6 +89,7 @@ priv const CHOOSE: str = """
 | How many, when the question is how soon something happens? | `power survival --hazard-ratio 1.5 --happens 0.6`, when 60% will have it while they are seen |
 | What can 30 per group show? | `power compare --sd 10 --n 30` |
 | Which distribution do waiting times, or other numbers, look like? | `resemble FILE --value wait`, or with `--counts` for how often something happened |
+| Are there groups in these numbers that no column says? Is it one peak or two? | `mixture FILE --value length`. With `--at 205`, how probable each group is for that value |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
 | What is the critical value or the p-value? | `dist t --df 9 --p 0.975`, `dist t --df 9 --at 2.5` |
 | What is the chance of 3 or more out of 10? | `dist binomial --trials 10 --chance 0.2 --at 3`, and read `at_least` |
@@ -108,6 +109,8 @@ Watch out for:
 - **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
   simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
   another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
+- **`mixture` finds normal groups, also where there is one group that isn't normal.** With 500 skewed values it always found 2 to 4. The notes
+  `maybe_one` and `few_peaks` are about that. When a column does say the group, use `compare`.
 - **`resemble` always has a first place**, also when no distribution fits. Look at its `gap` and the notes. With few
   rows most of them fit, and with many none does exactly. What is known about where values come from counts for more.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
@@ -173,6 +176,7 @@ priv const REPORTS: str = """
 | `changed` | From `paired --is`: how many `gained` the value, how many `lost` it, and out of how many |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
 | `resembles` | From `resemble`: each distribution with its `parameters`, the best first. `aic_difference` is how much worse it is than the best, and below 2 that says little. `gap` is the largest difference between the proportion of the data up to a value and the probability of that. `look_up` is the command for its probabilities |
+| `mixture` | From `mixture`: `groups` with their `share`, `mean` and `sd`, from low to high. `most_probable` goes through the values from low to high and says which group is most probable up to `to`. `mixed_up` is the proportion that this puts in the wrong group. `compared` has every number of groups with its `bic_difference` from the best: below 2 says little, above 10 a lot |
 | `answers[].says` | The answer as a sentence |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
@@ -268,6 +272,10 @@ priv const METHODS: str = """
 - **repeated** is analysis of variance for repeated measurements. Its degrees of freedom are always lowered by
   Greenhouse and Geisser's method, so they are rarely whole. Pairs get a paired t-test. With `friedman`, it is
   Friedman's test and pairs get signed ranks.
+- **mixture** describes values as several normal distributions, each for a share of them (a Gaussian mixture), and takes the most likely one
+  for each number of groups. The number of groups, and whether they are equally wide, is the one with the lowest BIC. In simulations with values
+  from a single normal distribution it found more than one group in about 4% with 30 or 100 values, and in none of 60 with 500. Two groups of the same size that
+  are 2.5 standard deviations apart were found in 25% with 30 values, 42% with 100, and nearly all with 500. Every group has at least 5 values.
 - **resemble** takes the most likely parameters of each distribution (maximum likelihood), so a standard deviation
   divides by n here. The order is by Akaike's criterion, which counts 2 for each parameter. The gap is Kolmogorov and
   Smirnov's distance. It gets no p-value, because the usual one is wrong once the data chose the parameters.
@@ -355,6 +363,7 @@ The parts the tests are made of are there to build with:
 | `rate_posterior`, `rate_ratio_posterior` | The same for rates, from a `RatePrior`. For one rate, `against` can be any value |
 | `correlation_posterior`, `Line.slope_posterior` | The same for a correlation, and for the slope of a line |
 | `posterior` | The same from any distribution of your own |
+| `dist.Mixture.fit`, `dist.mixtures` | Groups that no column says, for one number of them or for each up to some number. `bic()` compares them, `belongs` says how probable each group is for a value, and `borders` where one ends |
 | `dist.Blend`, `dist.BetaDifference` | A weighted mix of t distributions, and the difference between two proportions |
 | `slices`, `ln_area` | The area under any curve with one peak, given its log. It also works when the area is as small as 1e-1000 |
 | `equivalence_test` | Whether the true value is within a margin, by any test with a value to test against |

@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht mclust".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -55,6 +55,7 @@ PROGRAM = [
     "fit warp.csv --y breaks --amounts --x wool --x tension --at wool=B,tension=M",
     "fit seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species",
     "fit seeds.csv --y germinated --of seeds --spread binomial --x extract --x species --at extract=bean,species=O73",
+    "mixture air.csv --value Temp --groups 2 --spread same --at 75", "mixture penguins.csv --value flipper_length_mm",
 ]
 
 
@@ -96,7 +97,7 @@ options.add_argument("--seed", type=int, action="append", default=[], help="also
 options = options.parse_args()
 start = time.time()
 for folder in ("nist", "rlib", "csv"): (WORK / folder).mkdir(parents=True, exist_ok=True)
-shutil.copy(ROOT / "examples" / "seeds.csv", WORK / "csv")
+for name in ("seeds.csv", "penguins.csv"): shutil.copy(ROOT / "examples" / name, WORK / "csv")
 with ThreadPoolExecutor(8) as pool:
     fetch()
     if any(not (WORK / "rlib" / p).exists() for p in PACKAGES):

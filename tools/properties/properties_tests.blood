@@ -508,6 +508,24 @@ test "fitted distributions" {
     }
 }
 
+test "mixture" {
+    verify.property(seed: 45, trials: 200) { mut t =>
+        let xs = numbers(mut t, t.pick(60) + 1)
+        t.show("xs", xs)
+        let spread: bstats.dist.GroupSpread = if t.pick(2) == 0 { .Same } else { .Own }
+        match (try bstats.dist.mixtures(xs, 3, spread)) {
+            .Err(_) => true
+            .Ok(all) => all.len() > 0 && all.all({ f =>
+                let d = f.distribution
+                let (whole, share): (f64, bool) = (0.0, true)
+                for g in d.groups { whole += g.share; share = share && g.sd > 0.0 && g.share > 0.0 && g.mean.is_finite() }
+                let b = d.borders()
+                share && (whole - 1.0).abs() < 1.0e-12 && f.bic().is_finite() && f.gap >= 0.0 && f.gap <= 1.0 && b.of.len() == b.at.len() + 1 && d.peaks() <= d.groups.len() && d.mixed_up(xs) >= 0.0
+            })
+        }
+    }
+}
+
 test "simulation" {
     verify.property(seed: 44, trials: 300) { mut t =>
         let xs = numbers(mut t, t.pick(9) + 1)

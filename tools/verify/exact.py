@@ -6,6 +6,7 @@ import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import binomial, clumped, gamma, logistic, poisson
 import survival, bayes
+from mixture import mixture
 from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
@@ -23,6 +24,19 @@ def counted(c):
     y=np.array(c["counts"][0]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); none,some=X[y==0],X[y>0]; per=c["a"] or [1.0]*len(y); k=len(c["groups"])
     split=len(none)>0 and linprog(none.sum(0),A_ub=np.vstack([none,-none]),b_ub=np.r_[np.zeros(len(none)),np.ones(len(none))],A_eq=some,b_eq=np.zeros(len(some)),bounds=(None,None)).fun<-1e-6
     return split,{} if split else (lambda *v:clumped(*v[:3],*v[4:]) if c["name"]=="clumped" else poisson(*v))(c["groups"],c["counts"][0],per,c["name"]!="poisson",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
+def mixed(c):
+    # The top that bstats found has to be one. When a far wider search finds a higher one, bstats has missed it, which is only fine when that is a few
+    # values that lie close together by accident, or when fewer or more groups describe the values better anyway.
+    o,b,n,same={},B[c["id"]],len(c["a"]),c["name"]=="same"; x=sorted(c["a"]); cost=lambda k,ln:(2*k if same else 3*k-1)*math.log(n)-2*ln; best=min(b[f"mix.{k}.bic"] for k in range(1,5) if f"mix.{k}.bic" in b)
+    for k in range(1,5):
+        mine=[[b[f"mix.{k}.{p}{j}"] for j in range(k)] for p in ("share","mean","sd")] if f"mix.{k}.ln" in b else None
+        far=mixture(c["a"],k,same); found=mine and mixture(c["a"],k,same,mine,starts=0)
+        if far and (not found or far[0]>found[0]+1e-7): assert cost(k,far[0])>best or min(far[3])<.15*max(far[3]),f"{c['id']}: missed {k} groups {far}"
+        if not found: assert not mine,f"{c['id']}: {k} groups are no top"; continue
+        ln,share,mean,sd=found; u=(c["q"][0]-mean)/sd; p=share/sd*np.exp(-u*u/2); below=np.array([float(np.dot(share,stats.norm.cdf((v-mean.astype(float))/sd.astype(float)))) for v in x])
+        o|={f"{k}.ln":ln,f"{k}.bic":cost(k,ln),f"{k}.gap":max(max(sum(w<=v for w in x)/n-f,f-sum(w<v for w in x)/n) for v,f in zip(x,below))}
+        for j in range(k): o|={f"{k}.share{j}":float(share[j]),f"{k}.mean{j}":float(mean[j]),f"{k}.sd{j}":float(sd[j]),f"{k}.at{j}":float(p[j]/p.sum())}
+    return o
 def tried(c):
     # Without an end when some direction leaves every row with both hits and misses alone, and suits all the others.
     h,n=(np.array(v) for v in c["counts"]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); k=len(c["groups"]); mixed=(h>0)&(h<n); Z=(X*np.where(h>0,1,-1)[:,None])[~mixed]
@@ -88,6 +102,7 @@ def smooth(c):
 several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
+blended=[c for c in C.values() if c["kind"]=="mixture"]; mixtures=pool.map(mixed,blended)
 drawn=[c for c in C.values() if c["kind"]=="trials"]; parted=pool.map(tried,drawn,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
@@ -250,4 +265,6 @@ for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*z
 for c,v in zip(costs,sizes):
     for k,x in v.items(): judge(c["id"],"amt."+k,x)
 for c,v in zip(believed,posteriors): out[c["id"]].update({"exact|belief."+k:x for k,x in v.items()})
+for c,v in zip(blended,mixtures):
+    for k,x in v.items(): judge(c["id"],"mix."+k,x)
 json.dump(out,open("exact.json","w"))

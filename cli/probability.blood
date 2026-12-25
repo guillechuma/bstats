@@ -56,7 +56,7 @@ priv fn resemble(t: Table, a: ResembleArgs) -> Report fails { Problem } {
     // Fitted to values of its own kind, a distribution has a larger gap than this in about 5% of simulations, and in fewer
     // for small counts. The usual limit, 1.36, is for a distribution chosen beforehand.
     let usual = (if r.resembles[0].distribution == "exponential" || r.resembles[0].distribution == "geometric" { 1.1 } else { 0.95 }) / xs.len().to_f64().sqrt()
-    if r.resembles[0].gap > usual { r.note("poor_fit", "even the best of these is not what `$name` came from: its gap is ${percent(r.resembles[0].gap)}, and chance alone seldom gives more than ${percent(usual)} with ${counted(xs.len(), "value")}", "look at the shape with `bstats describe --histogram`. There can be several groups in it") }
+    if r.resembles[0].gap > usual { r.note("poor_fit", "even the best of these is not what `$name` came from: its gap is ${percent(r.resembles[0].gap)}, and chance alone seldom gives more than ${percent(usual)} with ${counted(xs.len(), "value")}", "look at the shape with `bstats describe --histogram`. `bstats mixture` looks for several groups in it") }
     if xs.len() < FEW_VALUES { r.note("few_values", "with fewer than $FEW_VALUES values many distributions fit, so this shows little", "") }
     note_missing(mut r, t.rows - xs.len(), "had no `$name`")
     r

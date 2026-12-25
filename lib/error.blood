@@ -33,6 +33,8 @@ pub enum Error {
     Beyond { power: f64 }
     /// Counts vary no more than independent events do, so there is no extra spread to describe.
     NoExtraSpread { mean: f64, variance: f64 }
+    /// There aren't this many groups in the values: one of them would have fewer than 5 values, or hardly any spread, or two would be the same.
+    NotApart { groups: u64 }
     /// No number of observations, or no effect in range, gives a test this power.
     Unreachable { power: f64 }
 }
@@ -51,6 +53,7 @@ pub fn Error.code(e: Error) -> str {
         .TooFlat => "too_flat"
         .Beyond => "beyond"
         .NoExtraSpread => "no_extra_spread"
+        .NotApart => "not_apart"
         .Unreachable => "unreachable"
     }
 }
@@ -69,6 +72,7 @@ pub fn Error.message(e: Error) -> str {
         .TooFlat { at } => "the outcomes are about as likely over such a wide range of coefficients that there is no telling which ones fit best, mostly for predictor ${at + 1}"
         .Beyond { power } => "the best estimate is about 10 to the power of ${power.round()}, which is too far to work with"
         .NoExtraSpread { mean, variance } => "counts with a mean of $mean and a variance of $variance vary no more than independent events do, which Poisson describes"
+        .NotApart { groups } => "these values don't fall into $groups groups that each have at least 5 of them and a spread"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }
 }

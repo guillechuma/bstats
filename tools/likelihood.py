@@ -121,11 +121,22 @@ class Clumps(Counts):
         """With 15 digits. With `near`, only the top around there."""
         beta = np.linalg.solve(X.T @ X, X.T @ (math.log(self.events.sum() / np.exp(self.logs).sum()) - start)) if X.shape[1] else np.zeros(0)
         found = []
-        for a in (near * 1.3, near * 0.75) if near else self.tries[::-1]:
-            beta = self.known(X, a, start, beta)
-            found.append((a, beta, *self.whole(X, beta, a, start)[:2]))
+        def look(a, beta):
+            """With large clumping the steps can run off to where there are no numbers."""
+            try: beta = self.known(X, a, start, beta)
+            except np.linalg.LinAlgError: return None
+            l, up, _ = self.whole(X, beta, a, start)
+            return (a, beta, l, up) if np.isfinite(l) and np.isfinite(up).all() else None
+        order = (near * 1.3, near * 0.75) if near else self.tries[::-1]
+        for a in order:
+            there = look(a, beta)
+            if there: found.append(there); beta = there[1]
         found.reverse()
-        if near and not found[0][3][-1] > 0 >= found[1][3][-1]: return self.search(X, start)
+        # From the best place for a little less clumping they mostly don't.
+        for a in [] if near or not found else [a for a in self.tries if a > found[-1][0]]:
+            there = look(a, found[-1][1])
+            if there: found.append(there)
+        if near and (len(found) < 2 or not found[0][3][-1] > 0 >= found[1][3][-1]): return self.search(X, start)
         out = [(l, b, a) for a, b, l, up in found[:1] if up[-1] <= 0]
         for (a, _, _, up), (c, b, _, down) in zip(found, found[1:]):
             if not up[-1] > 0 >= down[-1]: continue

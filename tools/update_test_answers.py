@@ -17,6 +17,8 @@ from scipy import stats
 from assumptions import change, levene, shapiro
 from likelihood import binomial, clumped, gamma, logistic, poisson
 import bayes, survival
+from mixture import mixture
+from scipy.optimize import brentq
 from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
@@ -838,6 +840,26 @@ def simulated(name, xs, above, level):
             "chance": [hits / n, math.sqrt(hits * (n - hits) / n) / n, float(share.low), float(share.high)], "places": places}
 
 
+def blended(name, xs, k, same):
+    """The top that a wide search with 18 digits finds, and where its groups are as probable as each other."""
+    ln, share, mean, sd = mixture(xs, k, same)
+    log = lambda j, x: math.log(share[j]) - math.log(sd[j]) - ((x - float(mean[j])) / float(sd[j])) ** 2 / 2
+    wide = 20 * (max(xs) - min(xs)); where = np.linspace(min(xs) - wide, max(xs) + wide, 400001); top = np.argmax([[log(j, x) for x in where] for j in range(k)], 0)
+    borders = [brentq(lambda x: log(top[i], x) - log(top[i + 1], x), where[i], where[i + 1], xtol=1e-14, rtol=1e-15) for i in range(len(where) - 1) if top[i] != top[i + 1]]
+    each = lambda x: (lambda p: p / p.sum())(np.exp([log(j, x) for j in range(k)]))
+    return {"name": name, "xs": xs, "same": same, "ln": ln, "groups": [[float(v) for v in g] for g in zip(share, mean, sd)], "borders": borders, "mixed_up": 1 - float(np.mean([each(x).max() for x in xs])), "at": [float(p) for p in each(xs[0])]}
+
+
+own = random.Random(5)
+flippers = pd.read_csv(ROOT / "examples" / "penguins.csv").flipper_length_mm.dropna().tolist()
+# Speeds of galaxies in 1000 km/s, by Roeder (1990), as in many papers about mixtures.
+galaxies = [9.172, 9.35, 9.483, 9.558, 9.775, 10.227, 10.406, 16.084, 16.17, 18.419, 18.552, 18.6, 18.927, 19.052, 19.07, 19.33, 19.343, 19.349, 19.44, 19.473, 19.529, 19.541, 19.547, 19.663, 19.846, 19.856, 19.863, 19.914, 19.918, 19.973, 19.989, 20.166, 20.175, 20.179, 20.196, 20.215, 20.221, 20.415, 20.629, 20.795, 20.821, 20.846, 20.875, 20.986, 21.137, 21.492, 21.701, 21.814, 21.921, 21.96, 22.185, 22.209, 22.242, 22.249, 22.314, 22.374, 22.495, 22.746, 22.747, 22.888, 22.914, 23.206, 23.241, 23.263, 23.484, 23.538, 23.542, 23.666, 23.706, 23.711, 24.129, 24.285, 24.289, 24.366, 24.717, 24.99, 25.633, 26.96, 26.995, 32.065, 32.789, 34.279]
+data["mixtures"] = [
+    blended("penguin flippers", flippers, 2, True), blended("penguin flippers, spreads of their own", flippers, 2, False),
+    blended("galaxies", galaxies, 4, False), blended("two groups of galaxies", galaxies, 2, True),
+    blended("a narrow group inside a wide one", [own.gauss(1, 5) for _ in range(150)] + [own.gauss(0, 0.5) for _ in range(100)], 2, False),
+    blended("far from 0", [1e4 + own.gauss(own.choice([0, 6, 12]), 1) for _ in range(200)], 3, True),
+]
 own = random.Random(5)
 data["simulations"] = [
     simulated("a normal distribution", [own.gauss(10, 3) for _ in range(500)], 12, 0.95),

@@ -25,7 +25,11 @@ pub struct Fitted<D> {
 /// a difference below 2 says little.
 pub fn Fitted.aic<D: ?Discard>(f: Fitted<D>) -> f64 { 2.0 * f.parameters.to_f64() - 2.0 * f.log_likelihood }
 
-priv fn fitted<D: Continuous + Copy>(d: D, xs: [f64], parameters: u64, log_likelihood: f64) -> Fitted<D> fails { bstats.Error } {
+/// The Bayesian information criterion, by Schwarz. The lowest is best, as with [[Fitted.aic]], but every parameter has to earn more the more
+/// values there are, so it adds fewer that say nothing. A difference above 10 says a lot.
+pub fn Fitted.bic<D: ?Discard>(f: Fitted<D>) -> f64 { f.n.to_f64().ln() * f.parameters.to_f64() - 2.0 * f.log_likelihood }
+
+priv fn fitted<D: Continuous>(move d: D, xs: [f64], parameters: u64, log_likelihood: f64) -> Fitted<D> fails { bstats.Error } {
     let s = bstats.Sorted.from_slice(xs)?
     let values = s.as_slice()
     let n = values.len().to_f64()

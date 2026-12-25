@@ -182,6 +182,13 @@ for f in sorted(pathlib.Path("nist").glob("*.dat")):
         add("NIST "+n,"several",groups=list(g.values()))
     else:
         i=max(i for i,l in enumerate(t) if set(l.strip())=={"-"}); add("NIST "+n,"describe",a=[float(l) for l in t[i+1:] if l.strip()],q=[.5])
+# Values from hidden groups, and some that have none.
+w=random.Random(31+SEED)
+for i in range(100):
+    k=w.randint(1,4); g=[(w.choice([1,1,2,4]),w.uniform(-6,6),w.choice([.3,1,1,2])) for _ in range(k)]; n=w.choice([20,40,80,150,300]); unit=w.choice([1,1,.001,1e4]); at=w.choice([0,0,50])
+    x=[(at+w.gauss(*g[w.choices(range(k),[v[0] for v in g])[0]][1:]))*unit for _ in range(n)]
+    if i%5==4: x=[round(v/unit*2)/2*unit for v in x]
+    add(f"rand mixture {i} {['same','own'][i%2]}","mixture",a=x,name=["same","own"][i%2],q=[w.choice(x)])
 q=random.Random(77+SEED)
 for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]

@@ -17,6 +17,7 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .Separated => "leave it out, or join groups"
         .TooFlat => "check for mistakes among values that are far from all others, or leave the column out"
         .NoExtraSpread => "use poisson"
+        .NotApart => "ask for fewer groups, or leave out --groups to compare numbers of them"
         .NotFinite | .UnequalLengths => ""
     }
     let place = if e is .OutOfRange { name, .. } && name == "level" { "--level" } else { at }

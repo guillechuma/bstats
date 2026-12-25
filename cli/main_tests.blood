@@ -913,6 +913,30 @@ test "resemble puts the best distribution first, and says what is left out or do
     }
 }
 
+test "mixture finds groups, and says when they can be something else" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (two, tail, whole) = ("x\n", "x\n", "x\n")
+        for x in bstats.dist.draws(bstats.dist.Mixture { groups: [bstats.dist.HiddenGroup { share: 0.4, mean: 10.0, sd: 1.0 }, bstats.dist.HiddenGroup { share: 0.6, mean: 16.0, sd: 1.0 }] }, 200) { two.push("$x\n") }
+        for x in bstats.dist.draws(bstats.dist.Gamma { shape: 2.0, scale: 5.0 }, 400) { tail.push("$x\n") }
+        for i in 0..60u64 { whole.push("${if i < 30 { i % 2 } else { 20 + i % 9 }}\n") }
+        std.sys.Fs.write("two.csv", std.bytes.of_str("${two}NA\n"))?
+        std.sys.Fs.write("tail.csv", std.bytes.of_str(tail))?
+        std.sys.Fs.write("whole.csv", std.bytes.of_str(whole))?
+        std.sys.Fs.write("few.csv", std.bytes.of_str("x\n1\n2\n3\n4\n5\n6\n"))?
+        let (code, out) = bstats_with(["mixture", "two.csv", "--value", "x", "--at", "13"])?
+        assert code == 0 && out.contains(r#""spread":"same","groups":[{"share":0."#) && out.contains(r#""most_probable":[{"group":1,"to":1"#) && out.contains(r#"{"group":2}]"#) && out.contains(r#""at":[{"x":13.0,"groups":["#)
+        assert out.contains("as 2 groups with the same standard deviation") && out.contains(r#"{"groups":2,"spread":"same","bic_difference":0.0}"#) && !out.contains("maybe_one") && !out.contains("few_peaks") && out.contains("missing")
+        let (_, long) = bstats_with(["mixture", "tail.csv", "--value", "x"])?
+        assert long.contains("maybe_one") && long.contains("a single gamma distribution")
+        assert bstats_with(["mixture", "whole.csv", "--value", "x", "--groups", "2", "--spread", "own"])?.1.contains("coarse")
+        let (_, one) = bstats_with(["mixture", "two.csv", "--value", "x", "--groups", "1"])?
+        assert one.contains("other_number") && one.contains("as a single normal distribution") && !one.contains("most_probable\":[{\"group\":2")
+        assert bstats_with(["mixture", "two.csv", "--value", "x", "--most", "2"])?.1.contains("most_tried")
+        assert bstats_with(["mixture", "few.csv", "--value", "x"])?.1.contains("few_values") && bstats_with(["mixture", "few.csv", "--value", "x", "--groups", "2"])?.1.contains("not_apart")
+        assert bstats_with(["mixture", "two.csv", "--value", "x", "--groups", "2", "--most", "3"])?.1.contains("conflicting_options") && bstats_with(["mixture", "two.csv", "--value", "x", "--groups", "0"])?.1.contains("out_of_range")
+    }
+}
+
 test "dist looks up both kinds and draws" {
     provide { std.sys.Stdio.Capture, std.sys.MemFs } {
         let (_, coin) = bstats_with(["dist", "binomial", "--trials", "10", "--chance", "0.5", "--at", "3", "--p", "0.5"])?
@@ -983,7 +1007,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 44
+        assert ran == 45
     }
 }
 

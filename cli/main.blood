@@ -70,6 +70,7 @@ Examples (from the repository root):
   bstats adjust 0.01 0.04 0.03 --method holm
   bstats resemble examples/penguins.csv --value body_mass_g
   bstats resemble examples/falls.csv --value falls --counts
+  bstats mixture examples/penguins.csv --value flipper_length_mm --at 205
   bstats dist t --df 9 --p 0.975
   bstats dist binomial --trials 10 --chance 0.5 --at 3
   bstats dist gamma --a 2 --b 5 --random 4 --seed 7
@@ -106,6 +107,8 @@ pub enum Bstats {
     Adjust(AdjustArgs)
     /// Which distribution do the values of a column look like?
     Resemble(ResembleArgs)
+    /// Find groups in a column of numbers that no other column says
+    Mixture(MixtureArgs)
     /// Look up a probability or a quantile of a distribution, or draw random values from it.
     Dist(DistArgs)
     /// Explain how to use bstats and which method to choose. Agents should start with `bstats guide quick`.
@@ -329,6 +332,22 @@ pub struct ResembleArgs {
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
+/// How wide the groups of a mixture can be.
+@derive(Copy, Eq, Show, cli.Value)
+pub enum MixtureSpread { Either, Same, Own }
+
+@derive(cli.Command)
+pub struct MixtureArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
+    @cli.Command(value_name: "N", help: "Find this many groups. Without it, the number with the lowest BIC") pub groups: Option<u64>
+    @cli.Command(value_name: "N", help: "Try numbers of groups up to this one. 6 unless given") pub most: Option<u64>
+    @cli.Command(help: "same gives all groups the same standard deviation, own gives each its own, and either takes the one with the lowest BIC", default: "either") pub spread: MixtureSpread
+    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Say how probable each group is for this value. Repeat it for more") pub at: Vec<f64>
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
 @derive(cli.Command)
 pub struct DistArgs {
     @cli.Command(positional: true, value_name: "NAME", help: "Which distribution") pub name: DistName
@@ -373,6 +392,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times
   bstats resemble FILE --value NUMBER                 which distribution do values look like?
+  bstats mixture FILE --value NUMBER                  are there groups in it that no column says?
   bstats dist NAME                                    probabilities, quantiles and random values
 
 All options: bstats COMMAND --help
@@ -418,6 +438,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Adjust(a) => a.json
         .Dist(a) => a.json
         .Resemble(a) => a.json
+        .Mixture(a) => a.json
         .Guide => false
     }
     let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
@@ -448,6 +469,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
         .Paired(a) => (a.file.clone(), a.r#where.clone())
         .Repeated(a) => (a.file.clone(), a.r#where.clone())
         .Resemble(a) => (a.file.clone(), a.r#where.clone())
+        .Mixture(a) => (a.file.clone(), a.r#where.clone())
     }
     let t = load(file, conditions)?
     let report = try { from_file(args, t)?.missing_words(t).chosen(t) } catch { p => {
@@ -473,6 +495,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
         .Fit(a) => fit(t, a)?.checked(t)
         .Survival(a) => survival(t, a)?.checked(t)
         .Resemble(a) => resemble(t, a)?
+        .Mixture(a) => mixture(t, a)?
         .Power(_) | .Adjust(_) | .Dist(_) | .Guide { .. } => Report.new()
     }
 }
