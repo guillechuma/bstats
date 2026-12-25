@@ -150,6 +150,23 @@ test "regression of counts" {
     }
 }
 
+test "regression of amounts" {
+    verify.property(seed: 41, trials: 2500) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let values: Vec<f64> = [if v == 0.0 { 1.0 } else { v.abs() } for v in numbers(mut t, n)]
+        t.show("columns", columns)
+        t.show("values", values)
+        t.show("options", o)
+        let r = (try bstats.GammaRegression.fit(columns, values)).ok() ?? return true
+        let (at, weights) = (numbers(mut t, columns.len()), numbers(mut t, columns.len()))
+        t.show("at", at)
+        t.show("weights", weights)
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.variation >= 0.0 && overall(try r.overall_test()) && overall(try r.together_test([0])) && agreeing(try r.mean_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
+            && match (try r.mean_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0, .Err(_) => true }
+    }
+}
+
 test "regression of counts in clumps" {
     verify.property(seed: 37, trials: 900) { mut t =>
         let n = t.pick(12)

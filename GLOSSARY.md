@@ -223,6 +223,18 @@ _Avoid_: Using it for a proportion
 The rate in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
 _Avoid_: Relative risk, incidence rate ratio
 
+**Amount**:
+A value above 0 whose differences make sense as factors, such as a cost, a duration or a concentration. High ones mostly vary more than low ones.
+_Avoid_: Skewed variable, positive outcome
+
+**Mean ratio**:
+The mean in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
+_Avoid_: Fold change, which is mostly about geometric means
+
+**Variation**:
+Of amounts: the standard deviation of rows that are alike in every predictor, with their mean as the unit. 0.5 is a standard deviation of half the mean.
+_Avoid_: Coefficient of variation, and dispersion, which is about counts
+
 **Hazard**:
 How often an event happens at a moment, among those still waiting. It can go up and down over time.
 _Avoid_: Risk, rate, which is an average over all of the exposure

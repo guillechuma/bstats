@@ -56,6 +56,13 @@ run <- function(c) { o <- list(); lib <- "R"
     for (i in seq_len(p)) { z <- drop(paste0("x", i)); s <- sign(coef(m)[[i+1]])*sqrt(max(z[1], 0)); lo <- if (poi) pnorm(s) else pt(s, m$df.residual); hi <- if (poi) pnorm(s, lower.tail=FALSE) else pt(s, m$df.residual, lower.tail=FALSE); put_(paste0("cnt.x", i-1), log=coef(m)[[i+1]], value=exp(coef(m)[[i+1]]), stat=s, p=switch(t, two.sided=z[2], less=lo, greater=hi)) }
     z <- drop(colnames(x)); put_("cnt.all", stat=z[1], p=z[2], df=p); if (!poi) put_("cnt.all", df2=m$df.residual); if (p > 1) { z <- drop(paste0("x", p-1:0)); put_("cnt.some", stat=z[1], p=z[2], df=2); if (!poi) put_("cnt.some", df2=m$df.residual) }
   }
+  if (k=="amounts" && length(X[[c$id]])) go("gamma", { x <- sapply(c$groups, n1); p <- ncol(x); colnames(x) <- paste0("x", seq_len(p)); d <- data.frame(y=a, x)
+    # Fisher's scoring takes even steps here and stops by the deviance, which is flat at the top.
+    fine <- glm.control(epsilon=1e-15, maxit=500); fit <- function(on) glm(reformulate(c("1", on), "y"), Gamma("log"), d, control=fine); m <- fit(colnames(x)); nd <- data.frame(t(q)); names(nd) <- colnames(x); left <- m$df.residual; lib <- "R (search)"
+    put_("amt", intercept=coef(m)[1], r2=1-m$deviance/m$null.deviance, variation=sqrt(summary(m)$dispersion)); put_("amt.at", value=predict(m, nd, type="response"))
+    drop <- function(out) { u <- anova(fit(setdiff(colnames(x), out)), m, test="F"); c(u$F[2], u[2,6]) }
+    for (i in seq_len(p)) { z <- drop(paste0("x", i)); s <- sign(coef(m)[[i+1]])*sqrt(max(z[1], 0)); put_(paste0("amt.x", i-1), log=coef(m)[[i+1]], value=exp(coef(m)[[i+1]]), stat=s, p=switch(t, two.sided=z[2], less=pt(s, left), greater=pt(s, left, lower.tail=FALSE))) }
+    z <- drop(colnames(x)); put_("amt.all", stat=z[1], p=z[2], df=p, df2=left); if (p > 1) { z <- drop(paste0("x", p-1:0)); put_("amt.some", stat=z[1], p=z[2], df=2, df2=left) } })
   if (k=="regress") { X <- sapply(c$groups, n1); p <- ncol(X); colnames(X) <- paste0("x", seq_len(p)); d <- data.frame(y=a, X); m <- lm(y ~ ., d, tol=1e-12); s <- summary(m); lib <- if (startsWith(c$id, "regress: NIST")) "R (NIST)" else "R"
     put_("reg", intercept=coef(m)[1], r2=s$r.squared, adjusted=s$adj.r.squared, sd=s$sigma); for (i in seq_len(p)) o[[paste0(lib, "|reg.value", i-1)]] <- coef(m)[[i+1]]
     if (s$sigma > 1e-6) { f <- s$fstatistic; put_("reg.all", stat=f[1], df=f[2], df2=f[3], p=pf(f[1], f[2], f[3], lower.tail=FALSE), effect=s$r.squared); ci <- confint(m, level=if (t=="two.sided") lv else 2*lv-1); nd <- as.data.frame(t(q)); names(nd) <- colnames(X)

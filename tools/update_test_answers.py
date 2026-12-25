@@ -15,7 +15,7 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
-from likelihood import clumped, logistic, poisson
+from likelihood import clumped, gamma, logistic, poisson
 import bayes, survival
 from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
@@ -771,6 +771,31 @@ data["clumps"] = [
     in_clumps("tops that trade places again", [[0.0, 1.0] * 4], [], 1, 1, events=[0, 0, 5, 1, 3, 0, 0, 0]),
     in_clumps("clumps only at the ends", [[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]], [], 1, 1, events=[2, 0, 1, 0, 0, 2, 1, 0]),
 ]
+
+
+def amounts(name, columns, effects, mean, variation, tail="two_sided", level=0.95, values=None):
+    """As `counted`, for values above 0 whose standard deviation is `variation` times their mean."""
+    middle, rand = [sum(c) / len(c) for c in columns], np.random.default_rng(len(name))
+    values = values or [float(f"{mean * math.exp(sum(e * (v - m) for e, v, m in zip(effects, row, middle))) * rand.gamma(1 / variation**2, variation**2):.6g}") for row in zip(*columns)]
+    k, q = len(columns), [m + 0.5 for m in middle]
+    weights, together = [1.0] + [-0.5] * (k - 1), [max(k - 2, 0), k - 1][-k:]
+    w = gamma(columns, values, level, tail, q, together, weights)
+    fit = GLM(values, add_constant(np.array(columns).T - middle), family=families.Gamma(families.links.Log())).fit(start_params=[w["intercept"] + sum(w[f"x{j}.log"] * m for j, m in enumerate(middle)), *(w[f"x{j}.log"] for j in range(k))], tol=1e-15, maxiter=500, scale="X2")
+    assert np.allclose(fit.params[1:], [w[f"x{j}.log"] for j in range(k)], rtol=1e-6) and abs(fit.scale / w["variation"] ** 2 - 1) < 1e-7, name
+    assert abs(1 - fit.deviance / fit.null_deviance - w["r2"]) < 1e-7, name
+    return {"name": name, "columns": columns, "values": values, "tail": tail, "level": level, "q": q, "weights": weights, "together": together,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"),
+            "whole": [w["intercept"], w["r2"], w["variation"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+
+
+data["amounts"] = [
+    amounts("costs", [draw(40, 60, 8), draw(40, 0, 1)], [0.05, 0.3], 2000, 0.9),
+    amounts("a category and a number", [draw(70, 20, 4), *three_groups(70)], [0.1, 0.5, -0.7], 8, 0.5, tail="greater", level=0.9),
+    amounts("close together", [draw(30, 5, 2, 0)], [0.0003], 1e6, 0.001, tail="less"),
+    amounts("very long tail", [draw(60, 0, 1), draw(60, 1e5, 10)], [0.8, 0.02], 1e-6, 2.5, level=0.99),
+    amounts("few rows", [[1.0, 2.0, 3.0, 4.0]], [], 1, 1, values=[1.5, 0.7, 6.0, 4.0], level=0.8),
+]
+
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
     later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]

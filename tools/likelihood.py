@@ -1,4 +1,4 @@
-"""Logistic, Poisson and negative binomial regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
+"""Logistic, Poisson, negative binomial and gamma regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
 end of an interval as one system of equations (Venzon and Moolgavkar). Used by update_test_answers.py and verify."""
 import math
 import numpy as np
@@ -38,6 +38,17 @@ def parts(X, y, beta):
     s = np.where(y > 0, t, -t)
     p = 1 / (1 + np.exp(-t))
     return -np.logaddexp(L(0), -s).sum(), X.T @ (np.where(y > 0, 1 / (1 + np.exp(t)), -p)), (X * (p / (1 + np.exp(t)))[:, None]).T @ X
+
+
+class Amounts:
+    """Values above 0 whose standard deviation is the same share of the mean everywhere. The log of the likelihood is minus half the deviance."""
+    def __init__(self, values): self.logs = np.log(np.array(values, L))
+
+    def look(self, X, beta):
+        t = self.logs - X @ beta
+        with np.errstate(over="ignore", invalid="ignore"):
+            times = np.exp(t)
+            return -(np.expm1(t) - t).sum(), X.T @ np.expm1(t), (X * times[:, None]).T @ X
 
 
 class Clumps(Counts):
@@ -168,6 +179,7 @@ def climb(X, y):
     if hasattr(y, "climb"): return y.climb(X)
     beta = np.zeros(X.shape[1], L)
     if isinstance(y, Counts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(y.events.sum() / np.exp(y.logs).sum())))
+    if isinstance(y, Amounts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(np.exp(y.logs).mean())))
     for _ in range(200):
         now, up, bends = parts(X, y, beta)
         step = solve(bends, up)
@@ -232,6 +244,10 @@ def clumped(columns, events, exposure, level, tail, q, some, weights=None):
     return model(columns, Clumps(events, exposure), level, tail, q, some, weights)
 
 
+def gamma(columns, values, level, tail, q, some, weights=None):
+    return model(columns, Amounts(values), level, tail, q, some, weights)
+
+
 def model(columns, y, level, tail, q, some, weights):
     X = np.array(columns, L).T
     n, k = X.shape
@@ -255,6 +271,10 @@ def model(columns, y, level, tail, q, some, weights):
             out["clumping"] = y.best(design)[2]
             out["dispersion"] = ((e - mean) ** 2 / mean / (1 + out["clumping"] * mean)).sum() / (n - k - 1)
         if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
+    elif isinstance(y, Amounts):
+        null = parts(ones, y, np.log(np.exp(y.logs).mean(keepdims=True)))[0]
+        df = n - k - 1
+        wide = out["variation"] = float(np.sqrt((np.expm1(y.logs - design @ beta) ** 2).sum() / df))
     else:
         yes = int(y.sum())
         null = yes * math.log(yes / n) + (n - yes) * math.log(1 - yes / n)
@@ -294,5 +314,5 @@ def model(columns, y, level, tail, q, some, weights):
     D = np.hstack([ones, Z - (np.array(q, L) - middle) / spread])
     b, _ = climb(D, y)
     bends, z = parts(D, y, b)[2], wide * errors.isf((1 - level) / 2)
-    for name, v in (("value", b[0]), ("low", end(D, y, b, best, bends, -z)), ("high", end(D, y, b, best, bends, z))): out[f"at.{name}"] = np.exp(v) if isinstance(y, Counts) else 1 / (1 + np.exp(-v))
+    for name, v in (("value", b[0]), ("low", end(D, y, b, best, bends, -z)), ("high", end(D, y, b, best, bends, z))): out[f"at.{name}"] = np.exp(v) if isinstance(y, (Counts, Amounts)) else 1 / (1 + np.exp(-v))
     return {k: float(v) for k, v in out.items()}

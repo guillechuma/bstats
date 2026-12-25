@@ -71,6 +71,15 @@ for i in range(140):
     add(f"rand counts {i} {sh}","counts",name="poisson" if i%3==0 else "measured",groups=X,counts=[y],a=per,b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
     if i%2: add(f"rand clumped counts {i} {sh}","counts",name="clumped",groups=X,counts=[y],a=per if i%4==1 else [],b=[1.0]+[1.5-j for j in range(1,k)],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
+state=r.getstate(); w=random.Random(20261230+SEED)
+for i in range(100):
+    sh=SH[i%5]; k=w.choice([1,2,3,5]); n=w.choice([5,9,12,30,60,200,800]) if k<3 else w.choice([12,20,40,90,200,800]); X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+w.choice([.1,.5])*w.gauss(0,1) for a in X[0]]; X[2]=[float(w.random()<.3) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; size=w.choice([1e-9,.3,40,1e7]); cv=w.choice([.001,.1,.5,1,2.5])
+    y=[size*math.exp(max(-4,min(4,sum((v-u)*(-1)**m*.4*min(1,cv) for m,(v,u) in enumerate(zip(row,mid))))))*(w.gammavariate(1/cv**2,cv**2) if i%2 else math.exp(w.gauss(0,cv))) for row in zip(*X)]
+    if any(len(set(x))<2 for x in X) or min(y)<=0: continue
+    add(f"rand amounts {i} {sh}","amounts",a=y,groups=X,b=[1.0]+[w.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
+r.setstate(state)
 q=random.Random(84+SEED)
 for i in range(60):
     n=q.choice([4,9,20,60,300]); size=q.choice([.01,1,500]); v=q.choice([.4,1,2.5,20])

@@ -1,0 +1,112 @@
+/// How amounts depend on several others at once, when differences are factors.
+namespace bstats
+
+/// The mean of values above 0 from several predictors, when values vary more the higher they are (gamma regression), such as
+/// costs, durations or concentrations. Each coefficient is the change in the log of the mean for 1 more of its predictor, with the
+/// others equal, so its `exp` is a mean ratio.
+///
+///     let r = bstats.GammaRegression.fit([age, severity], costs)?
+///     r.mean_ratio_test(1)?.estimate.interval
+///     r.mean_at([40.0, 2.5])?
+///
+/// It takes the standard deviation to be the same share of the mean everywhere, and measures that share, so values don't have to
+/// follow a gamma distribution. Unlike a line through logs, it is about means and not geometric means, so it says what all of them
+/// add up to. Categories go in as they do for [[Regression]]. Tests and intervals compare likelihoods, as in [[PoissonRegression]].
+@derive(Eq, Show)
+pub struct GammaRegression {
+    /// Changes in the log of the mean, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// The log of the mean where all predictors are 0.
+    pub intercept: f64
+    /// The share of the deviance that the predictors take away. It is a little like the R² of a line.
+    pub r_squared: f64
+    /// The standard deviation of values that are alike in every predictor, with their mean as the unit. 1 is as much as a gamma
+    /// distribution with shape 1 has, which is the exponential one, and the shape in general is `1 / variation²`.
+    pub variation: f64
+    pub n: u64
+    /// Degrees of freedom: rows that are left after one for the intercept and one for each predictor.
+    pub df: f64
+    /// The log of the mean over all rows. The model is about values with that mean as the unit.
+    priv level: f64
+    priv model: Likelihood<Each<Amount>>
+}
+
+/// The log of a value above 0.
+@derive(Copy, Eq, Show)
+priv struct Amount { log: f64 }
+
+impl Outcome for Amount {
+    /// The surprise is what is left of it above a mean that is equal to the value, which is half the deviance.
+    fn row(y: Amount, log: f64) -> Row {
+        let above = y.log - log
+        let (times, off) = (above.exp(), std.f64.expm1(above))
+        // Far from the value the plain formula keeps its digits, also where the ratio is too small for a number.
+        let far = !(times > 0.1 && times < 10.0)
+        Row { surprise: if far { off - above } else { special.deviance_by(1.0, times, -off) }, pull: off, bend: times }
+    }
+    fn safe_bend(y: Amount, log: f64) -> f64 { (y.log - log).exp().max(1.0) }
+    /// No value gets less surprising for ever.
+    fn eased_by(y: Amount, turn: f64) -> f64 { -turn.abs() }
+}
+
+/// `columns` has a list for each predictor. Needs at least 2 more rows than predictors, and values above 0 that are not all the
+/// same: a value of 0 is infinitely far from every mean here. Fails with `.TooFlat` when rounding hides which coefficients fit best,
+/// mostly because of a value extremely far from all others.
+pub fn GammaRegression.fit(columns: [Vec<f64>], values: [f64]) -> GammaRegression fails { Error } {
+    let n = values.len()
+    check_to_square(values, 2)?
+    for y in values {
+        if y <= 0.0 { fail .OutOfRange { name: "value", value: y, low: 0.0, high: TO_SQUARE } }
+        if y < 1.0 / TO_SQUARE { fail .Extreme { low: y, high: y } }
+    }
+    let m = Moments.from_slice(values)?
+    if m.min() == m.max() { fail .NoSpread }
+    // Values that are close to each other keep the digits of their differences this way.
+    let (mean, off) = (m.mean(), m.distances(values))
+    let ys: Vec<Amount> = [Amount { log: if off[i].abs() < 0.5 * mean { std.f64.log1p(off[i] / mean) } else { (values[i] / mean).ln() } } for i in 0..n]
+    let model = Likelihood.fit(columns, Each { ys: ys.clone() }, 0.0, sum([y.row(0.0).surprise for y in ys]))?
+    let df = (n - columns.len() - 1).to_f64()
+    let away = [std.f64.expm1(ys[i].log - model.best.logs[i]) for i in 0..n]
+    let left = squares(away)
+    // What is left when the means are the values is only rounding.
+    let dispersion = if left <= std.f64.pow(64.0 * std.f64.EPSILON, 2.0) * n.to_f64() { 0.0 } else { left / df }
+    model.dispersion = dispersion
+    model.df = .Some(df)
+    let level = mean.ln()
+    GammaRegression { coefficients: model.coefficients.clone(), intercept: model.intercept + level, r_squared: model.eased(), variation: dispersion.sqrt(), n, df, level, model }
+}
+
+/// How many times higher the mean is for 1 more of the predictor at this position, when the others stay equal. The statistic is
+/// the signed root of the likelihood ratio, divided by the variation.
+pub fn GammaRegression.mean_ratio_test(r: GammaRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once: the mean ratio for this much more of each predictor. With products of predictors, this is
+/// how to ask for one at a given value of the other, as in [[Regression.weighted_test]].
+pub fn GammaRegression.weighted_test(r: GammaRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .Gamma, .MeanRatio, o)? }
+
+/// Whether the mean depends on any of the predictors at all.
+pub fn GammaRegression.overall_test(r: GammaRegression) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    r.model.compared(r.model.alone, r.coefficients.len(), .Gamma) { x, _ => Effect.DevianceRSquared(x) }
+}
+
+/// Whether the mean depends on any of the predictors at these positions, when the others stay equal. This is how to test a
+/// category with several groups as a whole.
+pub fn GammaRegression.together_test(r: GammaRegression, at: [u64]) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    let (surprise, df) = r.model.without(at, 0.0)?
+    r.model.compared(surprise, df, .Gamma) { x, _ => Effect.DevianceRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
+/// [[Regression.widening]].
+pub fn GammaRegression.widening(r: GammaRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The mean that the model gives for each row, to see which values are far from it.
+pub fn GammaRegression.expected(r: GammaRegression) -> Vec<f64> { [(l + r.level).exp() for l in r.model.best.logs] }
+
+/// The mean where the predictors have these values, with its interval. Single values vary much more than that.
+pub fn GammaRegression.mean_at(r: GammaRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let log = r.model.log_at(xs, level)?
+    rate_of(Estimate { value: log.value + r.level, error: .None, interval: Interval { low: log.interval.low + r.level, high: log.interval.high + r.level, level } })?
+}

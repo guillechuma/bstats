@@ -4,7 +4,7 @@ from fractions import Fraction as F
 from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
-from likelihood import clumped, logistic, poisson
+from likelihood import clumped, gamma, logistic, poisson
 import survival, bayes
 from settle import is_end
 from assumptions import shapiro, levene, change
@@ -23,6 +23,7 @@ def counted(c):
     y=np.array(c["counts"][0]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); none,some=X[y==0],X[y>0]; per=c["a"] or [1.0]*len(y); k=len(c["groups"])
     split=len(none)>0 and linprog(none.sum(0),A_ub=np.vstack([none,-none]),b_ub=np.r_[np.zeros(len(none)),np.ones(len(none))],A_eq=some,b_eq=np.zeros(len(some)),bounds=(None,None)).fun<-1e-6
     return split,{} if split else (lambda *v:clumped(*v[:3],*v[4:]) if c["name"]=="clumped" else poisson(*v))(c["groups"],c["counts"][0],per,c["name"]!="poisson",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
+def amounts(c): k=len(c["groups"]); return gamma(c["groups"],c["a"],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
     if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
@@ -81,6 +82,7 @@ def smooth(c):
     f=lambda u,h:sum(m.exp(-((u-v)/h)**2/2) for v in x)/(n*h*m.sqrt(2*m.pi)); return {"density.width":float(w),**{f"density.at{j}":float(f(m.mpf(u),w)) for j,u in enumerate(c["q"][:3])},**{f"density.own{j}":float(f(m.mpf(u),m.mpf(c["q"][3]))) for j,u in enumerate(c["q"][:3])}}
 several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
+costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
 believed=[c for c in C.values() if c["kind"] in("beliefs","parts","relations","slopes","rates")]; posteriors=pool.map(belief,believed,chunksize=2)
@@ -239,5 +241,7 @@ for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.
         judge(i,name+k,x if x is not None else math.inf)
 for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*zip(shapes,smoothed)]:
     for k,x in v.items(): judge(c["id"],k,x)
+for c,v in zip(costs,sizes):
+    for k,x in v.items(): judge(c["id"],"amt."+k,x)
 for c,v in zip(believed,posteriors): out[c["id"]].update({"exact|belief."+k:x for k,x in v.items()})
 json.dump(out,open("exact.json","w"))

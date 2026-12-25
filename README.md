@@ -67,4 +67,4 @@ Results are checked against R, SciPy, statsmodels, NIST's certified data, and di
 digits. `uv run tools/verify/run.py` repeats the comparison.
 [Design notes](docs/design.md) · [Working on the code](AGENTS.md)
 
-The `examples/pain`, `examples/exam`, `examples/falls` and `examples/healing` files are made up. The two about pain hold the same data in both layouts. The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).
+The `examples/pain`, `examples/exam`, `examples/falls`, `examples/costs` and `examples/healing` files are made up. The two about pain hold the same data in both layouts. The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).

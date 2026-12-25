@@ -52,6 +52,7 @@ PROGRAM = [
     "compare air.csv --value Wind --by Month --bayes --margin 2", "mean air.csv --value Wind --against 10 --bayes --prior 1 --margin 0.5", "proportion cars.csv --value am --is 1 --by cyl --bayes",
     "relate cars.csv --x mpg --y qsec --bayes --prior 0.5 --margin 0.2", "fit cars.csv --x qsec --y mpg --bayes --margin 0.5", "fit cars.csv --y carb --counts --per wt --x cyl --category cyl --bayes --prior 2,1",
     "fit warp.csv --y breaks --counts --spread negative-binomial --x wool --x tension --at wool=B,tension=M",
+    "fit warp.csv --y breaks --amounts --x wool --x tension --at wool=B,tension=M",
 ]
 
 

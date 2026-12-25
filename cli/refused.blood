@@ -24,6 +24,7 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["logistic", "binary"], commands: ["fit"], to: "--is VALUE" }
         Guess { flags: ["poisson"], commands: ["fit"], to: "--counts" }
         Guess { flags: ["negativebinomial", "negbin", "nb", "overdispersion", "overdispersed"], commands: ["fit"], to: "--counts --spread negative-binomial" }
+        Guess { flags: ["gamma", "amount", "loglink", "skewed"], commands: ["fit"], to: "--amounts" }
         Guess { flags: ["strata", "stratify", "stratified", "block"], commands: ["survival", "fit"], to: "--within COLUMN" }
         Guess { flags: ["outcome", "measure", "variable", "y", "dv"], commands: ["compare", "mean", "check"], to: "--value COLUMN" }
         Guess { flags: ["groupby", "groups", "treatment", "x", "iv", "factor"], commands: ["compare", "describe", "check", "survival", "proportion"], to: "--by COLUMN" }

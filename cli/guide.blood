@@ -77,6 +77,7 @@ priv const CHOOSE: str = """
 | How often does something happen, such as falls, and what goes with it? | `fit FILE --y falls --counts --x age --x treatment` |
 | The same, when some were watched for longer? | add `--per days`, the column with how long or how much |
 | How often, when rows that look alike have different rates: some people fall far more often than others | add `--spread negative-binomial` |
+| How much higher is a cost, a duration or a concentration, when high ones vary more than low ones? | `fit FILE --y cost --amounts --x treatment --x age` |
 | How long until something happens, such as healing or a failure, when for some it hasn't yet? | `survival FILE --wait days --event healed`, with `--is yes` when the column doesn't say 1 |
 | Does it happen sooner in one group? | add `--by treatment` |
 | The same, when some hospitals are quicker than others? | add `--within hospital`, also to `fit --event` |
@@ -114,6 +115,8 @@ Watch out for:
   say what it means as chances. For a number it is for 1 more of it: with grams, 1.006 can be a strong relation.
 - **A rate ratio is for each 1 more.** 1.04 for each year of age is 1.04 to the power of 10 for ten years, which is 1.48.
   Two groups with 1.5 have half as many events more, not 1.5 more.
+- **`--amounts` is about means, a line through logs about geometric means.** The mean is what costs add up to: 100 patients at a mean of 3,000 cost
+  300,000, whatever the tail. The ratio of geometric means can even point the other way. Values of 0 have no place in it.
 - **Counts need `--counts`, not a proportion or a straight line.** Rows with 0 stay in. One row for each subject, not
   for each event.
 - **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
@@ -188,15 +191,16 @@ priv const REPORTS: str = """
 | `logistic` | From `fit --is`. How many are `yes`, and `concordance`: how often a yes gets a higher chance than a no, with 0.5 for guessing |
 | `poisson` | From `fit --counts`. How many `events`, what each count is `per`, and `dispersion`: how many times as much counts vary as independent events would |
 | `negative_binomial` | The same from `--spread negative-binomial`, with `clumping`: the variance of a count is its average + `clumping` × average², and the root of it is how much rates differ between rows that are alike. `dispersion` is compared with that, so around 1 it describes the counts |
+| `gamma` | From `fit --amounts`. `variation` is the standard deviation of rows that are alike in the columns, with their mean as the unit |
 | `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
 | `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
-| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. With `--is` there is `chance`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
+| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. `--amounts` only has the `mean`, because single values depend on their distribution, which it doesn't assume. With `--is` there is `chance`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power. `events` is how many events `survival` expects |
 | `notes` | What was left out, and what could mislead |
 
 An end of an interval that is `null` is open: a one-sided test only limits one side, and an odds ratio has no
 upper limit when a count is 0. The time for half has none when it could still be later than anyone was seen. An odds ratio is for the first column, first row against second. For odds
-ratios, rate ratios and hazard ratios 1 is no difference.
+ratios, rate ratios, mean ratios and hazard ratios 1 is no difference.
 
 - `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
   large, but what matters depends on the subject.
@@ -204,7 +208,7 @@ ratios, rate ratios and hazard ratios 1 is no difference.
 - `r_squared`: the share of the variation in y that x, or all columns together, account for. It goes up with
   every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
 - `mc_fadden_r_squared`: how much less surprising the columns make yes and no. 0.2 to 0.4 is already strong.
-- `deviance_r_squared`: how much closer the columns bring the counts, out of all there is to come closer: `(L - L0) / (Lmax - L0)`, with the log-likelihoods
+- `deviance_r_squared`: how much closer the columns bring the counts, or the amounts, out of all there is to come closer: `(L - L0) / (Lmax - L0)`, with the log-likelihoods
   with and without the columns, and of independent events with every average equal to its count. With `--spread negative-binomial`, clumps take a part of it as
   well, so it is lower than the default one for the same data, and than R's `1 - deviance / null.deviance`, which takes the clumps as known.
 - `event_r_squared`: about the share of the variation in hazards that the groups, or the columns, account for.
@@ -284,6 +288,11 @@ priv const METHODS: str = """
 - **fit --counts** is Poisson regression that measures how much counts vary (quasi-Poisson), with Student's t and F. It
   compares likelihoods as well. `--spread poisson` takes events to be independent, which they seldom are, and then
   p-values are too low. Groups without any event have no rate ratio, and are an error.
+- **fit --amounts** is gamma regression with a log link: every column multiplies the mean, and the standard deviation is the same share of it
+  everywhere. That share is measured, with Student's t and F, so values don't have to follow a gamma distribution. In simulations with values that
+  vary up to as much as their mean, p was below 0.05 without a difference 5% to 9% of the time, also for log-normal ones. When they vary twice as much
+  as that it was up to 14% with few rows, and a note says so. It compares likelihoods. R's `confint` for `glm` does too, but with the limits of the
+  normal distribution, so its intervals are a little narrower, and `summary` has p-values from an estimate and its standard error (Wald).
 - **--spread negative-binomial** is for events that come in clumps, because rows that look the same still have different rates. The variance then
   grows with the square of the average, and not in step with it as by default, so high counts say less. It asks more of the data: with
   fewer than 10 rows for each coefficient its p-values are too low. Every test and interval looks for the size of the clumps again, where R's `glm.nb` keeps it
@@ -351,6 +360,7 @@ The parts the tests are made of are there to build with:
 | `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
 | `PoissonRegression` | How often something happens from several columns, with rate ratios, an exposure and the same tests. `expected` has the average of each row |
 | `NegativeBinomialRegression` | The same for events in clumps, with how large those are as `clumping` |
+| `GammaRegression` | The mean of amounts, such as costs, from several columns, with mean ratios and the same tests |
 | `Waits` | How long until an event, also when it hasn't happened to some: the curve, `waiting_at`, `median`, `quantile` and `average_until` |
 | `log_rank_test`, `average_wait_test`, `expected_events` | Compare waits between groups. `log_rank_within_test` and `expected_events_within` do so inside each stratum |
 | `CoxRegression` | How soon it happens from several columns, with hazard ratios and the same tests, `waiting_at` for the chance of still waiting, and `steady_test` for whether ratios change over time. `fit_within` gives each stratum a hazard of its own |

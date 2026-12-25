@@ -85,6 +85,12 @@ def run(c):
             f=sm.GLM(y,sm.add_constant((X-M)/S),family=sm.families.Poisson(),exposure=c["a"] or None).fit(tol=1e-14,scale="X2" if measured else None); w=f.params[1:]/S
             put("statsmodels",cnt__intercept=f.params[0]-(w*M).sum(),cnt__r2=1-f.deviance/f.null_deviance,cnt__log=sm.families.Poisson().loglike(y,f.mu),cnt__dispersion=f.pearson_chi2/f.df_resid,cnt__at__value=f.predict([[1,*((np.array(q)-M)/S)]],exposure=[1.0])[0],**{f"cnt__x{i}__log":v for i,v in enumerate(w)})
         go(gl)
+    elif k=="amounts" and mine[c["id"]]:
+        def am():
+            X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); y=a/np.mean(a); D=sm.add_constant((X-M)/S)
+            f=sm.GLM(y,D,family=sm.families.Gamma(sm.families.links.Log())).fit(start_params=np.zeros(D.shape[1]),tol=1e-15,maxiter=500,scale="X2"); w=f.params[1:]/S
+            put("statsmodels",amt__intercept=f.params[0]+math.log(np.mean(a))-(w*M).sum(),amt__r2=1-f.deviance/f.null_deviance,amt__variation=math.sqrt(f.scale),amt__at__value=f.predict([[1,*((np.array(q)-M)/S)]])[0]*np.mean(a),**{f"amt__x{i}__log":v for i,v in enumerate(w)})
+        go(am)
     elif k=="regress":
         def d():
             X=np.array(c["groups"]).T; f=sm.OLS(a,sm.add_constant(X)).fit(); p=X.shape[1]

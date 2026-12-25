@@ -144,7 +144,7 @@ pub fn PoissonRegression.rate_at(r: PoissonRegression, xs: [f64], level: f64 = 0
     rate_of(r.model.log_at(xs, level)?)?
 }
 
-/// A rate from the estimate of its log.
+/// A rate, or a mean, from the estimate of its log.
 fn rate_of(log: Estimate) -> Estimate fails { Error } {
     Estimate { value: check_exp(log.value)?, error: .None, interval: Interval { low: log.interval.low.exp(), high: log.interval.high.exp(), level: log.interval.level } }
 }

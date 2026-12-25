@@ -20,11 +20,11 @@ pub struct Estimate {
 /// What an estimate is about.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, Rate, RateRatio, HazardRatio }
+pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, Rate, RateRatio, HazardRatio, MeanRatio }
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, McNemarExact, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, Gamma, McNemarExact, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 /// In JSON it is its name with its size, such as `{"hedges_g":0.52}`.
@@ -41,7 +41,7 @@ pub enum Effect {
     /// The share of the surprise in yes or no outcomes that the predictors take away. Lower than an R² of a line
     /// for relations that are as strong.
     McFaddenRSquared(f64)
-    /// The share of the deviance of counts that the predictors take away.
+    /// The share of the deviance of counts, or of amounts, that the predictors take away.
     DevianceRSquared(f64)
     /// About the share of the variation in hazards that the groups or predictors account for, as the events show it
     /// (O'Quigley, Xu and Stare).

@@ -46,7 +46,7 @@ for case in load("bstats"):
     for key, mine in zip(case["keys"], case["values"]):
         others = {l: off(mine, v) for l, v in outside[key].items()}
         # The root of a difference between two likelihoods. It counts standard errors, so close to 0 it is the distance that matters.
-        if re.match(r"(log|cnt|cox)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
+        if re.match(r"(log|cnt|cox|amt)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
         if not others:
             alone[" ".join(kind(i, key))] += 1
             continue

@@ -188,6 +188,26 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("log.at.high", m.interval.high)
             if c.b.len() > 0 { let at: Vec<u64> = [x.to_u64() for x in c.b]; o.overall("log.some", try r.together_test(at)) }
         }
+        // `a` has the values and `b` the weights of a sum.
+        "amounts" => {
+            let r = match (try bstats.GammaRegression.fit(c.groups, c.a)) { .Ok(r) => r, .Err(e) => { o.errors.push("amounts ${e.code()}"); return } }
+            o.put("amt.intercept", r.intercept)
+            o.put("amt.r2", r.r_squared)
+            o.put("amt.variation", r.variation)
+            o.overall("amt.all", try r.overall_test())
+            for i in 0..c.groups.len() {
+                o.put("amt.x$i.log", r.coefficients[i])
+                o.finding("amt.x$i", try r.mean_ratio_test(i, t))
+                o.put("amt.wider$i", r.widening([i])?)
+            }
+            o.finding("amt.sum", try r.weighted_test(c.b, t))
+            let m = r.mean_at(c.q, c.level)?
+            o.put("amt.at.value", m.value)
+            o.put("amt.at.low", m.interval.low)
+            o.put("amt.at.high", m.interval.high)
+            let k = c.groups.len()
+            if k > 1 { o.overall("amt.some", try r.together_test([k - 2, k - 1])) }
+        }
         // `counts` has the events, `a` their exposure, `b` the weights of a sum, and `name` how the spread is found.
         "counts" => {
             if c.name == "clumped" {

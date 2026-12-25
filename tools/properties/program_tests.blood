@@ -3,7 +3,7 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 60] = [
+priv const COMMANDS: [str; 62] = [
     "describe f.csv --histogram --geometric --quantile 0.1", "describe f.csv --column a --by g", "compare f.csv --value a --by g", "compare f.csv --value a --by g --method pooled"
     "compare f.csv --value a --by g --method mann-whitney", "compare f.csv --value a --by g --by b", "compare f.csv --value a --by g --by b --method pooled", "check f.csv --value a --by g", "check f.csv --value a"
     "paired f.csv --before a --after b", "paired f.csv --before a --after b --method signed-rank", "paired f.csv --before a --after b --is 1", "paired f.csv --before c --after g --is yes"
@@ -19,6 +19,7 @@ priv const COMMANDS: [str; 60] = [
     "survival f.csv --wait a --event b --is 1 --by g --within c", "compare f.csv --value a --by g --margin 2", "paired f.csv --before a --after b --margin 0.5", "mean f.csv --value a --against 1 --margin 1"
     "describe f.csv --where a>1", "compare f.csv --value a --by g --where b!=NA --where c<=3", "mean f.csv --value a --where g=x", "describe f.csv --density", "describe f.csv --by g --density --width 0.5", "power survival --hazard-ratio 1.5 --happens 0.5"
     "resemble f.csv --value a", "resemble f.csv --value a --counts", "fit f.csv --x a --x g --y b --counts --spread negative-binomial --at a=1,g=yes"
+    "fit f.csv --y a --amounts --x b --at 2", "fit f.csv --y a --amounts --x g --x b --interaction g,b"
 ]
 
 /// The same for `--bayes`. They take longer, so they have properties of their own. The last three are about proportions.
@@ -76,7 +77,7 @@ priv fn answers(mut t: std.Tape, command: str) -> bool {
 }
 
 test "the program answers or explains" {
-    verify.property(seed: 20, trials: 6000) { mut t => let command = COMMANDS[t.pick(60)]; answers(mut t, command) }
+    verify.property(seed: 20, trials: 6000) { mut t => let command = COMMANDS[t.pick(62)]; answers(mut t, command) }
 }
 
 test "the program answers or explains with --bayes for means" {
