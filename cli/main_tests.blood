@@ -99,7 +99,7 @@ test "refused command lines say what to write instead" {
     let wrong: Vec<(Vec<str>, str, str)> = [
         (["compare", "f.csv", "--value", "a", "--by", "g", "--equivalence", "1"], "unknown_option", "--margin NUMBER"), (["power", "survival", "--hr", "0.7"], "unknown_option", "--hazard-ratio")
         (["survival", "f.csv", "--time", "t"], "unknown_option", "--wait COLUMN"), (["fit", "f.csv", "--formula", "y ~ x"], "unknown_option", "--y COLUMN --x COLUMN"), (["compare", "f.csv", "--valu", "a"], "unknown_option", "--value")
-        (["survival", "f.csv", "--wait", "t", "--event", "e", "--at", "30,90"], "invalid_value", "--at 30 --at 90"), (["compar", "f.csv"], "unknown_command", "bstats compare"), (["zzz"], "unknown_command", "bstats guide choose"), (["logrank", "f.csv"], "unknown_command", "bstats survival"), (["t-test", "f.csv"], "unknown_command", "bstats compare"), (["describe", "f.csv", "--where", "a=1"], "unknown_option", "awk")
+        (["survival", "f.csv", "--wait", "t", "--event", "e", "--at", "30,90"], "invalid_value", "--at 30 --at 90"), (["compar", "f.csv"], "unknown_command", "bstats compare"), (["zzz"], "unknown_command", "bstats guide choose"), (["logrank", "f.csv"], "unknown_command", "bstats survival"), (["t-test", "f.csv"], "unknown_command", "bstats compare"), (["describe", "f.csv", "--filter", "a=1"], "unknown_option", "--where")
         (["compare", "f.csv", "--value"], "missing_value", "--help"), (["compare", "a.csv", "b.csv", "--value", "x", "--by", "y"], "unexpected_argument", "quote")
     ]
     for (args, code, suggest) in wrong {
@@ -185,6 +185,34 @@ test "subjects in several rows are noticed" {
     }
 }
 
+test "where chooses rows" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (all, some) = ("id,kind,x,\"a=b\",a,g\n", "id,kind,x,\"a=b\",a,g\n")
+        for i in 0..80u64 {
+            let row = "${i / 2},${["first", "\"second, late\""][i % 2]},${(i * 7) % 31},${i % 3},${if i % 10 == 9 { "NA" } else { "${i % 4}.0" }},${["p", "q"][i / 2 % 2]}\n"
+            all.push(row)
+            if i % 2 == 1 && (i * 7) % 31 >= 5 { some.push(row) }
+        }
+        std.sys.Fs.write("all.csv", std.bytes.of_str(all))?
+        std.sys.Fs.write("some.csv", std.bytes.of_str(some))?
+        // The same as a file with only those rows, but for saying so.
+        let (code, out) = bstats_with(["compare", "all.csv", "--value", "x", "--by", "g", "--where", "kind=second, late", "--where", "x >= 5"])?
+        let (_, same) = bstats_with(["compare", "some.csv", "--value", "x", "--by", "g"])?
+        assert code == 0 && out.contains("rows with kind=second, late and x >= 5 were used") && !out.contains("repeated_subjects")
+        assert std.text.splitn(out, "\"numbers\"", 2)[1] == std.text.splitn(same, "\"numbers\"", 2)[1]
+        // Without it, the note says which column tells rows apart.
+        assert bstats_with(["mean", "all.csv", "--value", "x"])?.1.contains("kind=first")
+        for (condition, rows) in [("a=1", 16u64), ("a==1.0", 16), ("a!=1", 56), ("a=NA", 8), ("a!=NA", 72), ("a<1", 20), ("a<=1", 36), ("a>1", 36), ("a=b=0", 27), ("a=b!=0", 53), ("g='p'", 40)] {
+            let t = load("all.csv", [condition.clone()])?
+            assert "$condition ${t.rows}" == "$condition $rows" && t.file_rows == 80
+        }
+        for (condition, want) in [("kin=first", r#"--where \"kind=first\""#), ("kind=firs", r#"--where \"kind=first\""#), ("kind", "is not a condition"), ("x>many", "not_a_number"), ("kind>2", "not_numbers"), ("x>99", "no_rows"), ("x>NA", "missing value"), ("g=p,x=3", "repeat --where"), ("", "is not a condition")] {
+            let (code, out) = bstats_with(["mean", "all.csv", "--value", "x", "--where", condition.clone()])?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
 test "describe draws a smooth curve" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -194,7 +222,7 @@ test "describe draws a smooth curve" {
         std.sys.Fs.write("far.csv", std.bytes.of_str("x,same\n1.3,5\n2.1,5\n3.7,5\n4.4,5\n5.2,5\n90000,5\n"))?
         assert bstats_with(["describe", "far.csv", "--density"])?.1.contains(r#""code":"narrow""#)
         assert bstats_with(["describe", "far.csv", "--column", "same", "--density"])?.1.contains("no_curve")
-        assert describe(load("far.csv")?, DescribeArgs { file: "far.csv", column: ["x"], by: .None, quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false })?.to_text().contains("with a width of 0.0001")
+        assert describe(load("far.csv", [])?, DescribeArgs { file: "far.csv", r#where: [], column: ["x"], by: .None, quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false })?.to_text().contains("with a width of 0.0001")
         let wrongs: Vec<(Vec<str>, str)> = [(["--width", "2"], "add --density"), (["--density", "--width", "0"], "out_of_range")]
         for (wrong, want) in wrongs {
             let args: Vec<str> = ["describe", "far.csv"]
@@ -796,7 +824,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 37
+        assert ran == 38
     }
 }
 

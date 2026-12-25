@@ -56,6 +56,7 @@ writes that sentence, because it is what people copy into reports.
 | A curve is asked for, and a note says when it would fit better | Bending by itself because of a test would be a method that switches itself. The note needs p < 0.05 after correction and at least 1% more of the variation, because with many rows every relation bends a little |
 | Curves with 4 knots at fixed quantiles | Choosing the number of knots by how well they fit makes the answer look surer than it is. Straight ends keep the few values there from swinging the curve |
 | No loess | `--curve` gives a smooth relation as well, with an interval, a test, and room for other columns |
+| `--where` is part of the program | Choosing rows with another tool breaks on quoted commas and counts columns, so a mistake chooses other rows without a word. Here names and values are checked, and a note says how many rows were chosen. A missing cell is like no condition but `=NA`, also for `!=` |
 | `--margin` needs a number, without a default | What difference matters depends on the subject. A default such as 0.2 standard deviations would be a choice nobody sees |
 | Silverman's rule for the width of a density | It is a formula that anyone can check, and R's default. It flattens several peaks, so there is `--width` |
 | Fixed seed for resampling | The same data gives the same answer |

@@ -63,5 +63,7 @@ o <- b("c38"); g <- split(air$Wind, air$Month); w <- sapply(o$answers, function(
 o <- b("c39"); say("mean Wind, 10 within 0.5", same(o$answers[[1]]), tost(function(mu, t, l) t.test(air$Wind, mu=mu, alternative=t, conf.level=l), 10, .5))
 o <- b("c40"); say("describe mpg by cyl: smooth curves", unlist(lapply(o$numbers, function(k) c(k$density$width, unlist(k$density$height)))), unlist(lapply(o$numbers, function(k) { x <- cars$mpg[cars$cyl==k$group]; h <- bw.nrd0(x); c(h, sapply(unlist(k$density$at), function(u) mean(dnorm(u, x, h)))) })))
 o <- b("c41"); e <- log(1.5)*sqrt(140/4); say("power survival", c(o$plan$power, o$plan$events), c(pnorm(e-qnorm(.975))+pnorm(-e-qnorm(.975)), 140))
+o <- b("c42"); d <- subset(lung, age >= 60 & ph.ecog != 0); r <- survdiff(Surv(time, status==2) ~ sex, d); m <- cox(Surv(time, status==2) ~ I(sex==o$answers[[1]]$a), d)
+say("survival of lung by sex, only some rows", c(o$rows$used, o$overall$statistic, o$overall$p, two(o$answers[[1]])), c(nrow(d), r$chisq, r$pvalue, exp(coef(m)), lr(m$loglik[1], m)))
 cat(n, "numbers from the program, worst difference", worst, "\n")
 stopifnot(worst < 1e-9)

@@ -27,7 +27,7 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["alternative", "sided", "onesided"], commands: ["compare", "paired", "mean", "proportion", "power"], to: "--tail greater or --tail less" }
         Guess { flags: ["mu", "popmean", "null"], commands: ["mean", "proportion"], to: "--against NUMBER" }
         Guess { flags: ["alpha", "confidence", "conf", "ci", "conflevel"], commands: move tested, to: "--level 0.95, which goes with a limit of 0.05 for p" }
-        Guess { flags: ["where", "filter", "subset", "query"], commands: ["describe", "compare", "check", "mean", "proportion", "crosstab", "relate", "fit", "survival", "paired", "repeated"], to: "choose the rows first and give them as the file `-`, such as: awk -F, 'NR==1 || $$3==\"yes\"' FILE | bstats COMMAND -" }
+        Guess { flags: ["filter", "subset", "query", "rows"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--where \"COLUMN=VALUE\"" }
         Guess { flags: ["nobs", "samplesize"], commands: ["power"], to: "--n NUMBER" }
     ]
 }

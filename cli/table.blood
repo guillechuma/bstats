@@ -1,7 +1,8 @@
 /// Reads CSV and TSV files into cells, and cells into numbers and groups.
 namespace bstats_cli
 
-pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str> }
+/// `chosen` has the conditions that its rows were chosen by, out of `file_rows`.
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [] }
 
 /// Reads fields split by commas, tabs or semicolons, whichever the first line has most of.
 pub fn Table.parse(data: [u8]) -> Table fails { Problem } {

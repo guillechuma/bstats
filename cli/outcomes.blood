@@ -77,12 +77,39 @@ fn Report.checked(move r: Report, t: Table) -> Report {
         let w = words(t, c)
         // Two or three different ones are more likely to be groups.
         if w.distinct < 4 || w.distinct == w.n { continue }
-        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "keep one row for each `$name` that is about the question, or use `bstats paired` or `bstats repeated`" }]
+        let apart = apart_by(t, c)
+        let keep = if apart.0 != "" { "--where \"${apart.0}=${apart.1[0]}\" keeps one row for each `$name`, and `${apart.0}` can be ${listed(apart.1)}. Choose the one that is about the question, or compare them with" } else { "keep one row for each `$name` that is about the question, or use" }
+        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "$keep `bstats paired` or `bstats repeated`" }]
         for x in r.notes { notes.push(x.clone()) }
         r.notes = move notes
         return r
     }
     r
+}
+
+/// A column that tells the rows of each subject apart, such as the time or the kind of event, and its values.
+priv fn apart_by(t: Table, who: u64) -> (str, Vec<str>) {
+    for c in 0..t.names.len() {
+        if c == who { continue }
+        let (values, places): (Vec<str>, Map<str, u64>) = ([], Map.new())
+        let seen: Map<str, u64> = Map.new()
+        for row in 0..t.rows {
+            if is_missing(t.cell(row, c)) || is_missing(t.cell(row, who)) { break }
+            let at = place_of(mut values, mut places, t.cell(row, c))
+            let both = "$at ${t.cell(row, who)}"
+            if values.len() > 12 || seen.contains(both) { break }
+            seen.insert(both, row)
+        } else { if values.len() > 1 { return (t.names[c].clone(), in_number_order(values)) } }
+    }
+    ("", [])
+}
+
+/// Numbers from low to high, and anything else as it is.
+priv fn in_number_order(values: Vec<str>) -> Vec<str> {
+    if !values.all({ v => number_in(v) is .Some(_) }) { return values.clone() }
+    let out = values.clone()
+    out.sort_by({ (p: str, q: str) -> std.Ordering => { let (x, y) = (number_in(p) ?? 0.0, number_in(q) ?? 0.0); if x < y { .Less } else if x > y { .Greater } else { .Equal } } })
+    out
 }
 
 priv fn is_word(word: str, words: [str]) -> bool { for w in words { if word == w { break true } } else { false } }

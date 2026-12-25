@@ -47,6 +47,7 @@ PROGRAM = [
     "fit lung.csv --y time --event status --is 2 --x age --x sex --category sex --curve age --within ph.ecog --at age=60,sex=1,ph.ecog=1 --after 365",
     "compare air.csv --value Wind --by Month --margin 2", "mean air.csv --value Wind --against 10 --margin 0.5",
     "describe cars.csv --column mpg --by cyl --density", "power survival --hazard-ratio 1.5 --n 100 --happens 0.7",
+    "survival lung.csv --wait time --event status --is 2 --by sex --where age>=60 --where ph.ecog!=0",
 ]
 
 

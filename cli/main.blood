@@ -49,6 +49,7 @@ Examples (from the repository root):
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --at 14 --at 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --until 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --within smoker
+  bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --where smoker=no
   bstats fit examples/healing.csv --y days --event healed --is yes --x treatment --x age --at treatment=gel,age=70 --after 30
   bstats proportion examples/penguins.csv --value sex --is male --by species
   bstats paired examples/exam.csv --before before --after after --is pass
@@ -107,6 +108,7 @@ pub enum Bstats {
 @derive(cli.Command)
 pub struct DescribeArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Only this column. Can be repeated") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column") pub by: Option<str>
     @cli.Command(value_name: "P", help: "Add the value with this share of the others below it, such as 0.05. Can be repeated") pub quantile: Vec<f64>
@@ -121,6 +123,7 @@ pub struct DescribeArgs {
 @derive(cli.Command)
 pub struct CompareArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Column with the groups. Repeat it for a second category, to see whether the differences between the first groups depend on it") pub by: Vec<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group. With two --by columns, write COLUMN=GROUP") pub group: Vec<str>
@@ -135,6 +138,7 @@ pub struct CompareArgs {
 @derive(cli.Command)
 pub struct PairedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "Column with the first measurement. With --time, the text in that column instead") pub before: str
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "The same for the second measurement") pub after: str
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
@@ -151,6 +155,7 @@ pub struct PairedArgs {
 @derive(cli.Command)
 pub struct RepeatedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
@@ -165,6 +170,7 @@ pub struct RepeatedArgs {
 @derive(cli.Command)
 pub struct CheckArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Check each group of this column, and whether they have the same spread") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups. Repeat it for each group") pub group: Vec<str>
@@ -174,6 +180,7 @@ pub struct CheckArgs {
 @derive(cli.Command)
 pub struct MeanArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true mean is this") pub against: Option<f64>
     @cli.Command(value_name: "NUMBER", help: "Ask whether the mean is the same as --against, give or take this much (equivalence)") pub margin: Option<f64>
@@ -185,6 +192,7 @@ pub struct MeanArgs {
 @derive(cli.Command)
 pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
     @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with exactly this") pub r#is: str
     @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
@@ -198,6 +206,7 @@ pub struct ProportionArgs {
 @derive(cli.Command)
 pub struct CrosstabArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for rows") pub rows: str
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: str
     @cli.Command(help: "fisher is exact and gives an odds ratio, for two rows and two columns", default: "chi-squared") pub method: CrosstabMethod
@@ -209,6 +218,7 @@ pub struct CrosstabArgs {
 @derive(cli.Command)
 pub struct RelateArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers. Without --x and --y, every pair of columns with numbers") pub x: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Compare every pair of these. Can be repeated, instead of --x and --y") pub column: Vec<str>
@@ -222,6 +232,7 @@ pub struct RelateArgs {
 @derive(cli.Command)
 pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, or with --counts one with counts") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
@@ -243,6 +254,7 @@ pub struct FitArgs {
 @derive(cli.Command)
 pub struct SurvivalArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with how long each one waited: until it happened, or until they were last seen") pub wait: str
     @cli.Command(value_name: "COLUMN", help: "Column that says if it happened: 1 for yes, and 0 when it hadn't by the time they were last seen") pub event: str
     @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "What --event says when it happened, such as yes or dead. Anything else counts as not yet") pub r#is: Option<str>
@@ -284,6 +296,7 @@ pub struct AdjustArgs {
 @derive(cli.Command)
 pub struct ResembleArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
     @cli.Command(help: "The values count how often something happened: compare distributions of counts") pub counts: bool
     @cli.Command(help: "Print JSON") pub json: bool
@@ -392,19 +405,19 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
 
 priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let report = match args {
-        .Describe(a) => { let t = load(a.file)?; describe(t, a)?.checked(t) }
-        .Compare(a) => { let t = load(a.file)?; compare(t, a)?.checked(t) }
-        .Paired(a) => paired(load(a.file)?, a)?
-        .Repeated(a) => repeated(load(a.file)?, a)?
-        .Check(a) => { let t = load(a.file)?; check(t, a)?.checked(t) }
-        .Mean(a) => { let t = load(a.file)?; mean(t, a)?.checked(t) }
-        .Proportion(a) => { let t = load(a.file)?; proportion(t, a)?.checked(t) }
-        .Crosstab(a) => { let t = load(a.file)?; crosstab(t, a)?.checked(t) }
-        .Relate(a) => { let t = load(a.file)?; relate(t, a)?.checked(t) }
-        .Fit(a) => { let t = load(a.file)?; fit(t, a)?.checked(t) }
-        .Survival(a) => { let t = load(a.file)?; survival(t, a)?.checked(t) }
+        .Describe(a) => { let t = load(a.file, a.r#where)?; describe(t, a)?.checked(t).chosen(t) }
+        .Compare(a) => { let t = load(a.file, a.r#where)?; compare(t, a)?.checked(t).chosen(t) }
+        .Paired(a) => { let t = load(a.file, a.r#where)?; paired(t, a)?.chosen(t) }
+        .Repeated(a) => { let t = load(a.file, a.r#where)?; repeated(t, a)?.chosen(t) }
+        .Check(a) => { let t = load(a.file, a.r#where)?; check(t, a)?.checked(t).chosen(t) }
+        .Mean(a) => { let t = load(a.file, a.r#where)?; mean(t, a)?.checked(t).chosen(t) }
+        .Proportion(a) => { let t = load(a.file, a.r#where)?; proportion(t, a)?.checked(t).chosen(t) }
+        .Crosstab(a) => { let t = load(a.file, a.r#where)?; crosstab(t, a)?.checked(t).chosen(t) }
+        .Relate(a) => { let t = load(a.file, a.r#where)?; relate(t, a)?.checked(t).chosen(t) }
+        .Fit(a) => { let t = load(a.file, a.r#where)?; fit(t, a)?.checked(t).chosen(t) }
+        .Survival(a) => { let t = load(a.file, a.r#where)?; survival(t, a)?.checked(t).chosen(t) }
         .Power(a) => power(a)?
-        .Resemble(a) => resemble(load(a.file)?, a)?
+        .Resemble(a) => { let t = load(a.file, a.r#where)?; resemble(t, a)?.chosen(t) }
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)
@@ -412,9 +425,9 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
     if json { std.json.encode(report) } else { report.to_text() }
 }
 
-priv fn load(path: str) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+priv fn load(path: str, conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let data = try {
         if path == "-" { std.sys.Stdio.read_all_bytes(1 << 32)?.view_of().to_vec() } else { std.sys.Fs.read(path)? }
     } catch { _ => fail Problem { code: "cannot_read", message: "can't read `$path`", suggest: "check the path and its permissions" } }
-    Table.parse(data)?
+    Table.parse(data)?.only(conditions)?
 }
