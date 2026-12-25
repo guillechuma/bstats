@@ -51,14 +51,21 @@ priv fn groups_of(t: Table, values: Vec<Option<f64>>, by: u64) -> Vec<Group> {
 
 // ---- describe
 
+/// The places of a smooth curve in a report.
+priv const CURVE_PLACES: u64 = 61
+
 priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
     for p in a.quantile { if !(p >= 0.0 && p <= 1.0) { fail Problem { code: "out_of_range", at: "--quantile", message: "${given(p)} has to be between 0 and 1", suggest: "for the 95th percentile write 0.95" } } }
+    if a.width is .Some(w) {
+        if !a.density { fail Problem { code: "missing_option", at: "--width", message: "this is for the smooth curve", suggest: "add --density" } }
+        if !(w > 0.0 && w.is_finite()) { fail Problem { code: "out_of_range", at: "--width", message: "${given(w)} has to be above 0", suggest: "leave it out to see which one is chosen" } }
+    }
     let level = a.level ?? 0.95
     if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
     let r = Report.new()
     r.rows = .Some(Rows { read: t.rows, used: t.rows })
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
-    let chosen: Vec<u64> = if a.column.len() > 0 { [t.find(name, "--column")? for name in a.column] } else { [i for i in 0..t.names.len() if Option.Some(i) != by] }
+    let chosen: Vec<u64> = if a.column.len() > 0 { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len() if Option.Some(i) != by] }
     for c in chosen {
         let name = t.names[c].clone()
         let found = try t.numbers(c, "--column")
@@ -80,6 +87,9 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
         }
         // The same edges for every group, so that they can be compared.
         let edges = if a.histogram { try { bstats.Sorted.from_slice([v ?? 0.0 for v in values if v is .Some(_)])?.round_edges() } catch { e => fail explained(e, "--column") } } else { [] }
+        // And the same places for smooth curves.
+        let smooth: Vec<(u64, bstats.Density)> = []
+        let (low, high): (f64, f64) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
         for g in groups {
             if g.values.len() == 0 { r.note("empty_group", "`${g.name}` has no values of `$name`", ""); continue }
             let label = if g.name != "" { "`$name` of `${g.name}`" } else { "`$name`" }
@@ -98,7 +108,21 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
                 .Err(e) => r.note("no_geometric_mean", "$label has no geometric mean: ${if e is .OutOfRange { .. } { "it has values that are 0 or below" } else { e.message() }}", "")
             } }
             if a.histogram { s.histogram = .Some(Histogram { counts: try { sorted.counts_between(edges)? } catch { e => fail explained(e, "--column") }, edges: edges.clone(), whole: sorted.all_whole() }) }
+            if a.density { match (try { if a.width is .Some(w) { bstats.Density.with_width(g.values, w)? } else { bstats.Density.from_slice(g.values)? } }) {
+                .Ok(d) => {
+                    let (from, to) = d.range()
+                    low = low.min(from)
+                    high = high.max(to)
+                    smooth.push((r.numbers.len(), d))
+                }
+                .Err(e) => r.note("no_curve", "$label has no smooth curve: ${e.message()}", "")
+            } }
             r.numbers.push(move s)
+        }
+        for (i, d) in smooth {
+            let points = d.points(low, high, CURVE_PLACES)
+            if d.width < points[1].0 - points[0].0 { r.note("narrow", "the smooth curve of `$name`${if r.numbers[i].group != "" { " of `${r.numbers[i].group}`" } else { "" }} has a width of ${short(d.width)}, and is only given every ${short(points[1].0 - points[0].0)}, so it can have peaks in between", "a larger --width, or leave out values that are far away") }
+            r.numbers[i].density = .Some(Shape { width: d.width, at: [x for (x, _) in points], height: [y for (_, y) in points] })
         }
     }
     r
@@ -134,26 +158,31 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
     }
     r.rows = .Some(Rows { read: t.rows, used })
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
+    check_margin(a.margin, a.tail, a.level)?
     if groups.len() > 2 { overall(mut r, a, [g.values.clone() for g in groups]) }
     let paired_up = groups.len() <= MOST_GROUPS
     if !paired_up { r.note("too_many_pairs", "with ${groups.len()} groups there are ${groups.len() * (groups.len() - 1) / 2} pairs, so they were not compared one by one", "choose up to $MOST_GROUPS groups with --group") }
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         if !paired_up { break }
         let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
-        let f = try {
-            match a.method {
-                .Welch => bstats.welch_test(x, y, o)?
-                .Pooled => bstats.pooled_test(x, y, o)?
-                .MannWhitney => bstats.mann_whitney_test(x, y, o)?
-            }
-        } catch { e => fail explained(e, "--value") }
-        r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None })
+        let (f, same) = try { (a.method.ask(x, y, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(x, y, o)? }?) } catch { e => fail explained(e, "--value") }
+        r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None, equivalence: same })
     } }
     finish_pairs(mut r, if a.method is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.adjust)?
+    finish_margins(mut r, a.adjust, a.level)?
     note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     if !(a.method is .MannWhitney) { note_shape(mut r, "--method mann-whitney") }
     if a.method is .Pooled { note_uneven(mut r) }
     r
+}
+
+/// The method for two groups.
+priv fn CompareMethod.ask(m: CompareMethod, x: [f64], y: [f64], o: bstats.TestOptions) -> bstats.Finding fails { bstats.Error } {
+    match m {
+        .Welch => bstats.welch_test(x, y, o)?
+        .Pooled => bstats.pooled_test(x, y, o)?
+        .MannWhitney => bstats.mann_whitney_test(x, y, o)?
+    }
 }
 
 /// The test of all groups at once that goes with the method for pairs.
@@ -194,17 +223,53 @@ priv fn chosen_groups(move all: Vec<Group>, wanted: Vec<str>, by: str, prefix: s
     out
 }
 
+/// What the options that ask for a margin can't go with.
+priv fn check_margin(margin: Option<f64>, tail: bstats.dist.Tail, level: f64) fails { Problem } {
+    let m = margin ?? return
+    if !(m > 0.0 && m.is_finite()) { fail Problem { code: "out_of_range", at: "--margin", message: "${given(m)} has to be above 0", suggest: "give the largest difference that doesn't matter, in the unit of the column" } }
+    if !(tail is .TwoSided) { fail Problem { code: "conflicting_options", at: "--tail", message: "a margin goes both ways", suggest: "leave out one of them" } }
+    if !(level > 0.5) { fail Problem { code: "out_of_range", at: "--level", message: "with --margin, ${given(level)} has to be above 0.5", suggest: "--level 0.95" } }
+}
+
+/// Whether the difference is within the margin, by the same test.
+priv fn same_within(margin: Option<f64>, level: f64, around: f64, ask: bstats.TestOptions -> bstats.Finding fails E) -> Option<Same> fails { bstats.Error, E } {
+    let m = margin ?? return .None
+    let q = bstats.equivalence_test(m, level, around) { o => ask(o)? }?
+    .Some(Same { margin: m, p: q.p, interval: q.estimate.interval })
+}
+
+/// `. It is within 5 either way: p = 0.012 (90% interval -1 to 3)`, and whether that is shown.
+priv fn Same.text(s: Same, level: f64, less: str) -> str {
+    let (p, i) = (s.p_adjusted ?? s.p, s.interval)
+    let wide = i.high - i.low
+    "${if p < 1.0 - level { ". It is $less than ${given(s.margin)} either way" } else { ". It isn't shown to be $less than ${given(s.margin)} either way" }}: ${p_text(p)}${if s.p_adjusted is .Some(_) { " after the same correction" } else { "" }} ${interval_text(i) { x => within(x, wide) }}"
+}
+
 /// Corrects the p-values of several comparisons, and writes the sentences.
-priv fn finish_pairs(mut r: Report, what: str, method: bstats.Adjustment) fails { Problem } {
+priv fn finish_pairs(mut r: Report, what: str, method: bstats.Adjustment, to: str = "minus") fails { Problem } {
     let several = r.answers.len() > 1 && !(method is .None)
     let ps: Vec<f64> = [a.finding.p for a in r.answers]
     let fixed = try { bstats.adjust(ps, method)? } catch { e => fail explained(e, "--adjust") }
     for i in 0..r.answers.len() {
         if several { r.answers[i].p_adjusted = .Some(fixed[i]) }
-        let says = sentence("$what, ${r.answers[i].a} minus ${r.answers[i].b}${if r.answers[i].within != "" { ", for ${r.answers[i].within}" } else { "" }}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
+        let says = sentence("$what, ${r.answers[i].a} $to ${r.answers[i].b}${if r.answers[i].within != "" { ", for ${r.answers[i].within}" } else { "" }}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
         r.answers[i].says = says
     }
     note_corrected(mut r, several)
+}
+
+/// The same for whether they are within the margin.
+priv fn finish_margins(mut r: Report, method: bstats.Adjustment, level: f64) fails { Problem } {
+    let ps: Vec<f64> = []
+    for a in r.answers { if a.equivalence is .Some(s) { ps.push(s.p) } }
+    if ps.len() < r.answers.len() { return }
+    let fixed = try { bstats.adjust(ps, method)? } catch { e => fail explained(e, "--adjust") }
+    for i in 0..r.answers.len() {
+        let s = r.answers[i].equivalence ?? continue
+        if ps.len() > 1 && !(method is .None) { s = Same { p_adjusted: .Some(fixed[i]), ..s } }
+        r.answers[i].equivalence = .Some(s)
+        r.answers[i].says.push(s.text(level, "less"))
+    }
 }
 
 priv fn note_corrected(mut r: Report, several: bool) {
@@ -267,9 +332,11 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     let (before, after) = (m.values[0].view_of(), m.values[1].view_of())
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     let ranked = a.method is .SignedRank
-    let f = try { if ranked { bstats.signed_rank_test(before, after, o)? } else { bstats.paired_test(before, after, o)? } } catch { e => fail explained(e, m.at) }
+    check_margin(a.margin, a.tail, a.level)?
+    let (f, same) = try { (a.method.ask(before, after, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(before, after, o)? }?) } catch { e => fail explained(e, m.at) }
     if f.n < m.subjects() { r.note("no_change", "${counted(m.subjects() - f.n, m.each)} without any change say nothing about its direction and were not ranked", "") }
-    r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${a.after} minus ${a.before}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None })
+    r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${a.after} minus ${a.before}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None, equivalence: same })
+    finish_margins(mut r, .None, a.level)?
     if !ranked && m.subjects() < 50 && skewed([after[s] - before[s] for s in 0..before.len()]) {
         r.note("skewed", "there are few changes and they have a long tail, so their mean may not describe them well", "--method signed-rank, and see if the conclusion holds")
     }
@@ -277,8 +344,13 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     r
 }
 
+priv fn PairedMethod.ask(m: PairedMethod, before: [f64], after: [f64], o: bstats.TestOptions) -> bstats.Finding fails { bstats.Error } {
+    match m { .T => bstats.paired_test(before, after, o)?, .SignedRank => bstats.signed_rank_test(before, after, o)? }
+}
+
 /// Yes or no before and after: how the proportion of yes changed.
 priv fn paired_outcomes(t: Table, a: PairedArgs, m: Times, yes: str) -> Report fails { Problem } {
+    if a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "a margin is for numbers, and --is is for yes or no", suggest: "leave out one of them. The interval says how far the proportion could have changed" } }
     if a.method is .SignedRank { fail Problem { code: "conflicting_options", at: "--method", message: "ranks are for numbers, and --is is for yes or no", suggest: "leave out one of them" } }
     let looked: Vec<u64> = if a.value is .Some(name) { [t.find(name, "--value")?] } else { [t.find(a.before, "--before")?, t.find(a.after, "--after")?] }
     // It is fine when nobody was a yes at one of the times.
@@ -447,7 +519,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     let columns: Vec<Vec<Option<f64>>> = []
     let asked = a.column.len() > 0
     for i in 0..a.column.len() { for j in 0..i { if a.column[i] == a.column[j] { fail Problem { code: "repeated_column", at: "--column", message: "`${a.column[i]}` is there twice" } } } }
-    let chosen: Vec<u64> = if asked { [t.find(name, "--column")? for name in a.column] } else { [i for i in 0..t.names.len()] }
+    let chosen: Vec<u64> = if asked { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len()] }
     let dropped: Vec<str> = []
     for c in chosen {
         let name = t.names[c].clone()
@@ -519,10 +591,15 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     let r = Report.new()
     r.rows = .Some(Rows { read: t.rows, used: values.len() })
     note_missing(mut r, t.rows - values.len(), "had no `${a.value}`")
-    let f = try { bstats.mean_test(values, bstats.TestOptions { tail: a.tail, level: a.level, against: a.against ?? 0.0 })? } catch { e => fail explained(e, "--value") }
+    if a.margin is .Some(_) && a.against is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the mean should be the same as", suggest: "--against 100" } }
+    check_margin(a.margin, a.tail, a.level)?
+    let (f, same) = try {
+        (bstats.mean_test(values, bstats.TestOptions { tail: a.tail, level: a.level, against: a.against ?? 0.0 })?, same_within(a.margin, a.level, a.against ?? 0.0) { o => bstats.mean_test(values, o)? }?)
+    } catch { e => fail explained(e, "--value") }
     let asked = if a.against is .Some(x) { ", tested against ${given(x)}" } else { "" }
     r.numbers.push(try { summary(a.value, Group { name: "", missing: t.rows - values.len(), values: move values })? } catch { e => fail explained(e, "--value") })
-    r.answers.push(Answer { says: sentence("Mean ${a.value}$asked", f, .None, a.against is .Some(_)), a: a.value.clone(), b: "", finding: move f, p_adjusted: .None })
+    r.answers.push(Answer { says: sentence("Mean ${a.value}$asked", f, .None, a.against is .Some(_)), a: a.value.clone(), b: "", finding: move f, p_adjusted: .None, equivalence: same })
+    if same is .Some(s) { r.answers[0].says.push(s.text(a.level, "off by less")) }
     note_shape(mut r, "describe the median and quartiles instead")
     r
 }

@@ -3,7 +3,7 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 38] = [
+priv const COMMANDS: [str; 56] = [
     "describe f.csv --histogram --geometric --quantile 0.1", "describe f.csv --column a --by g", "compare f.csv --value a --by g", "compare f.csv --value a --by g --method pooled"
     "compare f.csv --value a --by g --method mann-whitney", "compare f.csv --value a --by g --by b", "compare f.csv --value a --by g --by b --method pooled", "check f.csv --value a --by g", "check f.csv --value a"
     "paired f.csv --before a --after b", "paired f.csv --before a --after b --method signed-rank", "paired f.csv --before a --after b --is 1", "paired f.csv --before c --after g --is yes"
@@ -13,6 +13,11 @@ priv const COMMANDS: [str; 38] = [
     "fit f.csv --x a --y g --is yes --at a=1", "fit f.csv --x a --x c --y b --is 1"
     "fit f.csv --x a --y b --counts --at 1", "fit f.csv --x a --x g --y b --counts --per c --spread poisson", "fit f.csv --x a --x g --y b --interaction a,g --at a=1,g=yes"
     "fit f.csv --x a --x g --y b --interaction g,a", "fit f.csv --x a --x c --y b --counts --interaction a,c", "fit f.csv --x c --x g --y a --is 1 --category c --interaction g,c"
+    "survival f.csv --wait a --event b", "survival f.csv --wait a --event b --is 1 --at 2 --curve", "survival f.csv --wait a --event b --is 1 --by g --at 1 --at 5.5", "survival f.csv --wait a --event g --is yes --by b --until 2"
+    "fit f.csv --y a --event b --is 1 --x c --after 2 --at 1", "fit f.csv --y a --event b --is 1 --x c --x g --at c=1,g=yes --after 1", "fit f.csv --y a --event b --is 1 --x c --x g --interaction g,c"
+    "fit f.csv --x a --y b --curve a --at 1", "fit f.csv --x a --x g --y b --curve a --at a=2,g=yes", "fit f.csv --x a --y b --is 1 --curve a", "fit f.csv --y a --event b --is 1 --x c --curve c --within g --after 1 --at c=1,g=yes"
+    "survival f.csv --wait a --event b --is 1 --by g --within c", "compare f.csv --value a --by g --margin 2", "paired f.csv --before a --after b --margin 0.5", "mean f.csv --value a --against 1 --margin 1"
+    "describe f.csv --density", "describe f.csv --by g --density --width 0.5", "power survival --hazard-ratio 1.5 --happens 0.5"
     "resemble f.csv --value a", "resemble f.csv --value a --counts"
 ]
 
@@ -48,7 +53,7 @@ priv fn ran(command: str, text: str) -> (u8, str) fails { std.sys.IoError, std.M
 
 test "the program answers or explains" {
     verify.property(seed: 20, trials: 6000) { mut t =>
-        let command = COMMANDS[t.pick(38)]
+        let command = COMMANDS[t.pick(56)]
         let text = file(mut t)
         t.show("command", command)
         t.show("file", text)

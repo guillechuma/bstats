@@ -15,7 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -38,7 +38,15 @@ PROGRAM = [
     "fit warp.csv --y breaks --counts --x wool --x tension --interaction tension,wool",
     "fit insurance.csv --y Claims --counts --per Holders --x Group --x District --at Group=1l,District=2",
     "fit cars.csv --y carb --counts --spread poisson --x wt --x hp --interaction wt,hp --at wt=3,hp=150",
+    "survival lung.csv --wait time --event status --is 2 --by sex --at 365", "survival veteran.csv --wait time --event status --by celltype --until 200",
+    "fit lung.csv --y time --event status --is 2 --x age --x sex --x ph.ecog --category sex --after 365 --at age=60,sex=1,ph.ecog=1",
+    "fit veteran.csv --y time --event status --x trt --x karno --category trt --interaction trt,karno",
     "resemble air.csv --value Wind", "resemble cars.csv --value carb --counts", "dist negative-binomial --successes 3 --mean 5 --at 4 --p 0.9",
+    "fit air.csv --y Ozone --x Temp --x Wind --curve Temp --at Temp=80,Wind=10",
+    "survival lung.csv --wait time --event status --is 2 --by sex --within ph.ecog",
+    "fit lung.csv --y time --event status --is 2 --x age --x sex --category sex --curve age --within ph.ecog --at age=60,sex=1,ph.ecog=1 --after 365",
+    "compare air.csv --value Wind --by Month --margin 2", "mean air.csv --value Wind --against 10 --margin 0.5",
+    "describe cars.csv --column mpg --by cyl --density", "power survival --hazard-ratio 1.5 --n 100 --happens 0.7",
 ]
 
 

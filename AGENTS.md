@@ -16,9 +16,9 @@ blood map --sig 'bstats.*'                               # every signature
 Each file uses only those above it.
 
 1. `error`, `sum`, `special`, `search`
-2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data
+2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data. `curve` and `density` use `order`
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that the next two share), `logistic`, `poisson`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
+4. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that `logistic`, `poisson` and `cox` share), `logistic`, `poisson`, `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `power`
 
 ## Rules
 

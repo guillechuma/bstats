@@ -499,3 +499,201 @@ test "logistic regression says the same as counts, and stops at a perfect split"
     assert (try LogisticRegression.fit([up.clone()], [true, true, true, true, true, true])) is .Err(.NoSpread) && (try LogisticRegression.fit([up.clone(), up.clone()], [false, true, false, true, false, true])) is .Err(.Redundant { at: 1 })
     assert (try LogisticRegression.fit([], [true])) is .Err(.TooFew { .. }) && (try LogisticRegression.fit([up.clone()], [true, false])) is .Err(.UnequalLengths { .. })
 }
+
+/// Waits with some open ones, and no ties.
+priv fn some_waits(seed: u64, n: u64, mean: f64) -> (Vec<f64>, Vec<bool>) {
+    let (times, seen) = (dist.draws(dist.Exponential { mean }, n, seed), dist.draws(dist.Uniform { low: 0.0, high: 3.0 * mean }, n, seed + 1000))
+    ([times[i].min(seen[i]) for i in 0..n], [times[i] <= seen[i] for i in 0..n])
+}
+
+test "without open waits, waits are ordinary numbers" (seed: u64) {
+    for n in [1u64, 2, 9, 20] {
+        let xs = dist.draws(dist.Exponential { mean: 7.0 }, n, seed + n)
+        let (w, s) = (Waits.from_lists(xs, [true for _ in xs])?, Sorted.from_slice(xs)?)
+        assert close(w.median()?.value ?? -1.0, s.median()) && w.events() == n && w.longest() == s.max()
+        // Those still waiting are a proportion, so its interval is the mid-p one of a binomial.
+        let left = n - s.count_below(s.median()) - 1
+        let e = w.waiting_at(s.as_slice()[n - left - 1])?
+        assert close(e.value, left.to_f64() / n.to_f64())
+        let (low, high) = (dist.Binomial { trials: n, p: e.interval.low }, dist.Binomial { trials: n, p: e.interval.high })
+        if left > 0 { assert (low.sf(left) + 0.5 * low.pmf(left) - 0.025).abs() < 1.0e-12 } else { assert e.interval.low == 0.0 }
+        if left < n { assert (high.cdf(left) - 0.5 * high.pmf(left) - 0.025).abs() < 1.0e-12 }
+        if n > 1 {
+            let (a, m) = (w.average_until(w.longest())?, Moments.from_slice(xs)?)
+            assert close(a.value, m.mean()) && close(a.error ?? 0.0, m.sd()? * ((n - 1).to_f64()).sqrt() / n.to_f64())
+        }
+    }
+}
+
+test "open waits count until they were last seen" {
+    // By hand: 6 waiting at 1, and 3 at 4, where the one last seen at 4 was still waiting.
+    let w = Waits.from_lists([4.0, 1.0, 2.0, 4.0, 3.0, 5.0], [false, true, false, true, false, false])?
+    assert w.steps == [WaitStep { at: 1.0, waiting: 6, events: 1, remaining: 5.0 / 6.0 }, WaitStep { at: 4.0, waiting: 3, events: 1, remaining: 5.0 / 6.0 * (2.0 / 3.0) }]
+    assert w.waiting_at(3.9)?.value == 5.0 / 6.0 && w.median()?.value is .None && w.median()?.interval.high == std.f64.INFINITY
+    // Before the first event it is not certain that nobody has it.
+    let start = w.waiting_at(0.5)?
+    assert start.value == 1.0 && start.interval.high == 1.0 && start.interval.low > 0.3 && start.interval.low < 0.9
+}
+
+test "comparing waits doesn't depend on order, direction or unit" (seed: u64) {
+    let ((a, x), (b, y)) = (some_waits(seed, 25, 10.0), some_waits(seed + 50, 18, 16.0))
+    let (one, two) = (Waits.from_lists(a, x)?, Waits.from_lists(b, y)?)
+    let (slow, also) = (Waits.from_lists([1024.0 * v for v in a], x)?, Waits.from_lists([1024.0 * v for v in b], y)?)
+    let (f, g) = (log_rank_test([one.clone(), two.clone()])?, log_rank_test([two.clone(), one.clone()])?)
+    assert close(f.p, g.p) && log_rank_test([slow.clone(), also.clone()])?.p == f.p
+    let expected = expected_events([one.clone(), two.clone()])?
+    assert close(expected[0] + expected[1], (one.events() + two.events()).to_f64())
+    let until = one.longest().min(two.longest())
+    let (d, e, h) = (average_wait_test(one, two, until)?, average_wait_test(two, one, until)?, average_wait_test(slow, also, 1024.0 * until)?)
+    assert d.estimate.value == -e.estimate.value && d.p == e.p && d.estimate.interval.low == -e.estimate.interval.high && h.p == d.p && h.estimate.value == 1024.0 * d.estimate.value
+
+    let (waits, happened, first, second) = (a.clone(), x.clone(), [1.0f64 for _ in a], [0.0f64 for _ in a])
+    for i in 0..b.len() { waits.push(b[i]); happened.push(y[i]); first.push(0.0); second.push(1.0) }
+    let (r, s) = (CoxRegression.fit([first.clone()], waits, happened)?, CoxRegression.fit([second.clone()], [1024.0 * v for v in waits], happened)?)
+    let (p, q) = (r.hazard_ratio_test(0)?, s.hazard_ratio_test(0)?)
+    assert close(p.p, q.p) && close(p.estimate.value * q.estimate.value, 1.0) && close(p.estimate.interval.low * q.estimate.interval.high, 1.0)
+    assert close(r.concordance, s.concordance) && close(r.steady_test([0])?.p, s.steady_test([0])?.p) && close(r.overall_test().p, p.p)
+    assert close(r.waiting_at(until, [1.0])?.value, s.waiting_at(1024.0 * until, [0.0])?.value)
+    // Someone who was only seen before the first event was never compared with anyone.
+    waits.push(0.0)
+    happened.push(false)
+    first.push(1.0)
+    let more = CoxRegression.fit([first.clone()], waits, happened)?
+    assert more.coefficients == r.coefficients && more.n == r.n + 1
+}
+
+test "waits without an answer fail with a reason" {
+    let (waits, yes, no): (Vec<f64>, Vec<bool>, Vec<bool>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [true, true, false, true, true, false], [false for _ in 0..6u64])
+    assert (try Waits.from_lists([], [])) is .Err(.TooFew { .. }) && (try Waits.from_lists([1.0], [])) is .Err(.UnequalLengths { .. }) && (try Waits.from_lists([-1.0], [true])) is .Err(.OutOfRange { .. })
+    assert (try Waits.from_lists([std.f64.NAN], [true])) is .Err(.NotFinite { at: 0 })
+    let (w, still) = (Waits.from_lists(waits, yes)?, Waits.from_lists(waits, no)?)
+    // Nobody was seen for longer than the longest wait, unless it ended with the event.
+    assert (try w.waiting_at(6.1)) is .Err(.OutOfRange { .. }) && (try w.average_until(6.1)) is .Err(.OutOfRange { .. }) && Waits.from_lists([1.0], [true])?.waiting_at(9.0)?.value == 0.0
+    assert (try w.waiting_at(-1.0)) is .Err(.OutOfRange { .. }) && (try w.quantile(1.0)) is .Err(.OutOfRange { .. }) && (try w.median(95.0)) is .Err(.OutOfRange { .. })
+    assert still.waiting_at(6.0)?.value == 1.0 && (try still.average_until(6.0)) is .Err(.NoSpread) && code_of_overall(try log_rank_test([still.clone(), still.clone()])) == "no_spread"
+    assert code_of_overall(try log_rank_test([w.clone()])) == "too_few"
+    // The first group is over before the other one has anyone with the event, and there is nobody else to compare with.
+    assert code_of_overall(try log_rank_test([Waits.from_lists([0.0], [false])?, w.clone()])) == "no_spread"
+
+    let x: Vec<f64> = [3.0, 1.0, 4.0, 1.0, 5.0, 2.0]
+    assert (try CoxRegression.fit([], waits, yes)) is .Err(.TooFew { .. }) && (try CoxRegression.fit([x.clone()], waits, no)) is .Err(.NoSpread) && (try CoxRegression.fit([[1.0, 2.0]], waits, yes)) is .Err(.UnequalLengths { .. })
+    assert (try CoxRegression.fit([[2.0 for _ in x]], waits, yes)) is .Err(.Redundant { at: 0 })
+    assert (try CoxRegression.fit([[-v for v in waits]], waits, yes)) is .Err(.Separated { at: 0 })
+    // Nobody in the group has the event.
+    assert (try CoxRegression.fit([x.clone(), [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]], waits, yes)) is .Err(.Separated { at: 1 })
+    let r = CoxRegression.fit([x.clone()], waits, yes)?
+    // Found by tools/properties: this far out, the hazard is too large to square.
+    for far in [1.0e3f64, -1.0e3, 1.0e6, -1.0e6, 1.0e60] { let e = r.waiting_at(3.0, [far])?; assert e.interval.low <= e.value && e.value <= e.interval.high && e.interval.low >= 0.0 && e.interval.high <= 1.0 }
+    assert (try r.steady_test([])) is .Err(.TooFew { .. }) && (try r.steady_test([1])) is .Err(.OutOfRange { .. }) && code_of(try r.hazard_ratio_test(1)) == "out_of_range"
+    assert (try r.waiting_at(0.5, [1.0])) is .Err(.OutOfRange { .. }) && (try r.waiting_at(6.5, [1.0])) is .Err(.OutOfRange { .. }) && (try r.waiting_at(3.0, [1.0, 2.0])) is .Err(.UnequalLengths { .. })
+}
+
+test "an effect is its name and size in JSON, and comes back" {
+    let f = welch_test([1.0, 2.0, 4.0], [2.0, 5.0, 9.0])?
+    let text = std.json.encode(f)
+    assert text.contains(r#""effect":{"hedges_g":-"#)
+    assert std.json.decode<Finding>(text)? == f
+    for e in [Effect.KendallsW(0.5), .McFaddenRSquared(0.25), .PartialOmegaSquared(0.0)] { assert std.json.decode<Effect>(std.json.encode(e))? == e }
+    assert (try std.json.decode<Effect>(r#"{"size":1}"#)) is .Err(_)
+}
+
+test "a curve is straight where the data is, and outside its knots" {
+    let xs: Vec<f64> = [i.to_f64() + (if i % 3 == 0 { 0.5 } else { 0.0 }) for i in 0..40u64]
+    let c = Curve.from_slice(xs)?
+    let noise: Vec<f64> = [(if i % 2 == 0 { 0.1 } else { -0.1 }) for i in 0..40u64]
+    let bent = Regression.fit(c.columns(xs), [(x - 20.0) * (x - 20.0) / 20.0 + noise[0] for x in xs])?
+    let line = Regression.fit(c.columns(xs), [3.0 + 2.0 * xs[i] + noise[i] for i in 0..40u64])?
+    assert bent.together_test(c.bends())?.p < 1.0e-20 && line.together_test(c.bends())?.p > 0.1
+    // The step from one place to another is the difference between what is predicted there.
+    let step = bent.weighted_test(c.step(5.0, 30.0))?
+    assert close(step.estimate.value, bent.at(c.row(30.0))? - bent.at(c.row(5.0))?)
+    let last = c.knots()[c.knots().len() - 1]
+    let (a, b, far) = (bent.at(c.row(last + 1.0))?, bent.at(c.row(last + 2.0))?, bent.at(c.row(last + 101.0))?)
+    assert close(far - a, 100.0 * (b - a))
+    // Another unit or place is the same curve.
+    let moved = [1024.0 * x + 4096.0 for x in xs]
+    let d = Curve.from_slice(moved)?
+    let same = Regression.fit(d.columns(moved), [(x - 20.0) * (x - 20.0) / 20.0 + noise[0] for x in xs])?
+    assert close(same.at(d.row(1024.0 * 7.0 + 4096.0))?, bent.at(c.row(7.0))?) && close(same.r_squared, bent.r_squared)
+    assert c.count() == 3 && c.bends() == [1, 2] && Curve.from_slice(xs, 7)?.count() == 6
+    assert (try Curve.from_slice([1.0, 1.0, 2.0, 2.0])) is .Err(.TooFew { need: 4, got: 2 }) && (try Curve.from_slice(xs, 2)) is .Err(.OutOfRange { .. }) && (try Curve.from_knots([1.0, 3.0, 2.0])) is .Err(.OutOfRange { .. }) && (try Curve.from_slice([1.0, std.f64.NAN, 2.0])) is .Err(.NotFinite { at: 1 })
+}
+
+test "groups are the same exactly when the interval is within the margin" {
+    let (a, b): (Vec<f64>, Vec<f64>) = ([5.1, 4.8, 5.6, 5.0, 5.3, 4.9, 5.2], [5.0, 5.2, 4.7, 5.5, 5.1, 5.4])
+    for level in [0.95f64, 0.8, 0.99] { for margin in [0.05f64, 0.2, 0.3, 0.4, 0.6, 2.0] {
+        let e = equivalence_test(margin, level) { o => welch_test(a, b, o)? }?
+        let i = e.estimate.interval
+        assert (e.p < 1.0 - level) == (i.low > -margin && i.high < margin)
+        // Which group is first doesn't matter, and neither does the unit.
+        assert close(equivalence_test(margin, level) { o => welch_test(b, a, o)? }?.p, e.p)
+        assert close(equivalence_test(1024.0 * margin, level) { o => welch_test([1024.0 * x for x in a], [1024.0 * x for x in b], o)? }?.p, e.p)
+        assert close(equivalence_test(margin, level, 5.0) { o => mean_test(a, o)? }?.p, equivalence_test(margin, level) { o => mean_test([x - 5.0 for x in a], o)? }?.p)
+    } }
+    // A difference as large as the margin is never shown to be smaller.
+    assert equivalence_test(0.5) { o => mean_test([0.4, 0.5, 0.6], o)? }?.p == 0.5
+    assert (try equivalence_test(0.0) { o => mean_test(a, o)? }) is .Err(.OutOfRange { .. }) && (try equivalence_test(1.0, 0.5) { o => mean_test(a, o)? }) is .Err(.OutOfRange { .. }) && (try equivalence_test(1.0) { o => mean_test([1.0], o)? }) is .Err(.TooFew { .. })
+}
+
+test "comparing within strata" {
+    let ((a, x), (b, y)) = (some_waits(3, 25, 10.0), some_waits(53, 18, 16.0))
+    let (waits, happened, first) = (a.clone(), x.clone(), [1.0f64 for _ in a])
+    for i in 0..b.len() { waits.push(b[i]); happened.push(y[i]); first.push(0.0) }
+    let n = waits.len()
+    let (one, two) = (Waits.from_lists(a, x)?, Waits.from_lists(b, y)?)
+    // One stratum is none, and what the strata are called doesn't matter.
+    assert log_rank_within_test([[.Some(one.clone()), .Some(two.clone())]])? == log_rank_test([one.clone(), two.clone()])?
+    let whole = CoxRegression.fit([first.clone()], waits, happened)?
+    assert CoxRegression.fit_within([first.clone()], waits, happened, [0u64 for _ in waits])? == whole
+    let half: Vec<u64> = [i % 2 for i in 0..n]
+    let (r, s) = (CoxRegression.fit_within([first.clone()], waits, happened, half)?, CoxRegression.fit_within([first.clone()], waits, happened, [1 - h for h in half])?)
+    assert close(r.hazard_ratio_test(0)?.p, s.hazard_ratio_test(0)?.p) && close(r.concordance, s.concordance) && close(r.steady_test([0])?.p, s.steady_test([0])?.p)
+    assert close(r.waiting_at(9.0, [1.0], 0.95, 1)?.value, s.waiting_at(9.0, [1.0], 0.95, 0)?.value)
+    // Waits in another unit in one stratum are never compared with the others, so nothing changes but whether ratios are steady.
+    let t = CoxRegression.fit_within([first.clone()], [if half[i] == 1 { 1024.0 * waits[i] } else { waits[i] } for i in 0..n], happened, half)?
+    assert close(t.hazard_ratio_test(0)?.p, r.hazard_ratio_test(0)?.p) && close(t.waiting_at(9.0 * 1024.0, [0.0], 0.95, 1)?.interval.low, r.waiting_at(9.0, [0.0], 0.95, 1)?.interval.low)
+    // A stratum with a single subject adds nothing.
+    let alone = [if i == 0 { 2 } else { half[i] } for i in 0..n]
+    let rest: Vec<u64> = [i for i in 1..n]
+    let (u, v) = (CoxRegression.fit_within([first.clone()], waits, happened, alone)?, CoxRegression.fit_within([[first[i] for i in rest]], [waits[i] for i in rest], [happened[i] for i in rest], [half[i] for i in rest])?)
+    assert close(u.coefficients[0], v.coefficients[0])
+    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths { .. }) && (try CoxRegression.fit_within([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange { .. })
+    // Nobody is ever compared with anyone.
+    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, 2)) is .Err(.OutOfRange { .. })
+    assert code_of_overall(try log_rank_within_test([])) == "too_few" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None, .Some(two.clone())]])) == "no_spread" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None]])) == "unequal_lengths"
+}
+
+test "planning for events" {
+    assert close(hazards_power(2.0, 80.0)?, hazards_power(0.5, 80.0)?) && close(hazards_power(1.0, 80.0)?, 0.05) && hazards_power(2.0, 100.0)? > hazards_power(2.0, 80.0)? && hazards_power(2.0, 80.0, 0.2)? < hazards_power(2.0, 80.0)?
+    // The textbook number: 66 events for a hazard ratio of 2.
+    assert smallest_n(0.8, 1) { d => hazards_power(2.0, d.to_f64())? }? == 66
+    assert (try smallest_n(0.8, 1) { d => hazards_power(1.0, d.to_f64())? }) is .Err(.Unreachable { .. }) && (try hazards_power(0.0, 10.0)) is .Err(.OutOfRange { .. }) && (try hazards_power(2.0, 0.5)) is .Err(.OutOfRange { .. }) && (try hazards_power(2.0, 10.0, 1.0)) is .Err(.OutOfRange { .. })
+}
+
+test "a smooth curve is around the values, with an area of 1" {
+    let xs: Vec<f64> = [3.1, 4.7, 5.0, 5.2, 6.9, 9.4, 5.5, 4.1]
+    let d = Density.from_slice(xs)?
+    let (low, high) = d.range()
+    let points = d.points(low - d.width * 6.0, high + d.width * 6.0, 4001)
+    let step = points[1].0 - points[0].0
+    // The trapezoid rule is nearly exact for smooth curves that start and end at 0.
+    assert (sum([y for (_, y) in points]) * step - 1.0).abs() < 1.0e-12
+    assert points.len() == 4001 && points[4000].0 == high + d.width * 6.0 && d.points(0.0, 1.0, 0).len() == 2
+    // Another unit or place moves the curve along, and the order of values doesn't matter.
+    let moved = Density.from_slice([4.0 * x + 1024.0 for x in xs])?
+    assert close(moved.width, 4.0 * d.width) && close(4.0 * moved.at(4.0 * 5.3 + 1024.0), d.at(5.3))
+    assert d.at(1.0e9) == 0.0 && d.at(std.f64.INFINITY) == 0.0
+    // One value alone is a normal distribution.
+    assert close(Density.with_width([2.0], 3.0)?.at(4.0), dist.Normal { mean: 2.0, sd: 3.0 }.pdf(4.0))
+    // Without a middle half, the standard deviation is left.
+    assert Density.from_slice([1.0, 1.0, 1.0, 1.0, 1.0, 9.0])?.width > 0.0
+    assert (try Density.from_slice([2.0, 2.0])) is .Err(.NoSpread) && (try Density.from_slice([2.0])) is .Err(.TooFew { .. }) && (try Density.with_width(xs, 0.0)) is .Err(.OutOfRange { .. }) && (try Density.with_width(xs, std.f64.NAN)) is .Err(.OutOfRange { .. })
+}
+
+test "the width of the middle half keeps its digits far from 0" {
+    let xs: Vec<f64> = [0.0, 0.25, 0.375, 0.75, 1.5, 1.75]
+    assert Sorted.from_slice([x + 1048576.0 for x in xs])?.iqr() == Sorted.from_slice(xs)?.iqr()
+    let s = Sorted.from_slice(xs)?
+    let (q1, q3) = s.quartiles()
+    assert close(s.iqr(), q3 - q1) && Sorted.from_slice([7.0])?.iqr() == 0.0
+}

@@ -10,7 +10,9 @@ pub struct Plan {
     n: u64
     total: u64
     power: f64
-    /// The differences or correlations closest to 0 that reach the power, when that was the question.
+    /// For `survival`: how many will have the event.
+    @std.Json(omit_empty) events: Option<f64> = .None
+    /// The differences or correlations closest to 0, or the hazard ratios closest to 1, that reach the power, when that was the question.
     @std.Json(omit_empty) detectable: Vec<f64>
     level: f64
     tail: bstats.dist.Tail
@@ -35,7 +37,7 @@ priv fn PowerArgs.asked(a: PowerArgs, has_effect: bool, effect: str) -> Asked fa
 
 /// Options that the command has no use for are mistakes.
 priv fn PowerArgs.only(a: PowerArgs, allowed: Vec<str>) fails { Problem } {
-    let given: Vec<(bool, str)> = [(a.difference is .Some(_), "--difference"), (a.sd is .Some(_), "--sd"), (a.mean.len() > 0, "--mean"), (a.proportion.len() > 0, "--proportion"), (a.r is .Some(_), "--r")]
+    let given: Vec<(bool, str)> = [(a.difference is .Some(_), "--difference"), (a.sd is .Some(_), "--sd"), (a.mean.len() > 0, "--mean"), (a.proportion.len() > 0, "--proportion"), (a.r is .Some(_), "--r"), (a.hazard_ratio is .Some(_), "--hazard-ratio"), (a.happens is .Some(_), "--happens")]
     for (there, name) in given {
         if there && !allowed.contains(name) { fail Problem { code: "conflicting_options", at: name.clone(), message: "this command doesn't use $name", suggest: "use ${std.text.join(allowed, ", ")}" } }
     }
@@ -63,6 +65,7 @@ priv fn power(a: PowerArgs) -> Report fails { Problem } {
         }
         .Proportion => a.two_proportions(mut r, o)?
         .Relate => a.correlation(mut r, o)?
+        .Survival => a.hazards(mut r, o)?
     }
     r
 }
@@ -75,7 +78,8 @@ priv fn PowerArgs.answer(a: PowerArgs, mut r: Report, asked: Asked, n: u64, powe
         .HowLikely { .. } => "With $size, the chance to find $what is ${percent(power)}"
         .HowSmall { power: wanted, .. } => {
             let ends: Vec<str> = [show(d) for d in detectable]
-            "With $size, the smallest $what found with a power of ${percent(wanted)} is ${std.text.join(ends, " or ")}"
+            let least = if a.command is .Survival { "$what closest to 1 that is" } else { "smallest $what" }
+            "With $size, the $least found with a power of ${percent(wanted)} is ${std.text.join(ends, " or ")}"
         }
     }
     let one_sided = if a.tail is .TwoSided { "" } else { ", one-sided" }
@@ -187,6 +191,42 @@ priv fn PowerArgs.correlation(a: PowerArgs, mut r: Report, o: bstats.TestOptions
     } catch { e => fail unplanned(e, "--r") }
     if r.plan is .Some(p) && p.n < 10 { r.note("approximate", "for fewer than 10 rows this is rough", "") }
 }
+
+/// Two groups that wait for the same event. Only the events count, so `--happens` says how many of the subjects that is.
+priv fn PowerArgs.hazards(a: PowerArgs, mut r: Report, o: bstats.TestOptions) fails { Problem } {
+    a.only(["--hazard-ratio", "--happens"])?
+    let happens = a.happens ?? 1.0
+    if !(happens > 0.0 && happens <= 1.0) { fail Problem { code: "out_of_range", at: "--happens", message: "${given(happens)} has to be above 0, and at most 1", suggest: "for 60% write 0.6" } }
+    let ratio = a.hazard_ratio ?? 1.0
+    if !(ratio > 0.0 && ratio.is_finite()) { fail Problem { code: "out_of_range", at: "--hazard-ratio", message: "${given(ratio)} has to be above 0", suggest: "1 is no difference, and 0.5 half as often at any moment" } }
+    let asked = a.asked(a.hazard_ratio is .Some(_), "--hazard-ratio")?
+    let what = if a.hazard_ratio is .Some(_) { "a hazard ratio of ${given(ratio)}" } else { "hazard ratio" }
+    let n: u64 = 0
+    try {
+        match asked {
+            .HowMany { .. } | .HowLikely { .. } => {
+                n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.hazards_power(ratio, events_of(n, happens), 0.5, o)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
+                a.answer(mut r, asked, n, bstats.hazards_power(ratio, events_of(n, happens), 0.5, o)?, 2, what, []) { x => short(x) }
+            }
+            .HowSmall { n: there, power } => {
+                n = there
+                let side = if o.tail is .Less { -1.0 } else { 1.0 }
+                let least = bstats.smallest_effect(power, 1000.0f64.ln()) { e => bstats.hazards_power((side * e).exp(), events_of(n, happens), 0.5, o)? }?
+                a.answer(mut r, asked, n, power, 2, what, if o.tail is .TwoSided { [least.exp(), (-least).exp()] } else { [(side * least).exp()] }) { x => short(x) }
+            }
+        }
+    } catch { e => fail unplanned(e, "--hazard-ratio") }
+    if r.plan.clone() is .Some(p) {
+        let events = events_of(n, happens)
+        r.plan = .Some(Plan { says: "${p.says}. That is with about ${given(events.round())} events", events: .Some(events), ..p })
+        if events < 20.0 { r.note("few_expected", "with fewer than 20 events this is rough", "") }
+    }
+    if a.happens is .None { r.note("everyone_has_it", "this takes everyone to have the event while they are seen. Those who don't add nothing", "--happens 0.6 when that is 60% of all subjects") }
+    r.note("assumes", "both groups are the same size, and the hazard ratio is the same all the time", "")
+}
+
+/// The events among `n` in each of two groups. Fewer than 1 tell as little as 1.
+priv fn events_of(n: u64, happens: f64) -> f64 { (2.0 * n.to_f64() * happens).max(1.0) }
 
 /// Without data, an error is about the options.
 priv fn unplanned(e: bstats.Error, at: str) -> Problem {

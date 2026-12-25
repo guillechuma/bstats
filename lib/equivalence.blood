@@ -1,0 +1,34 @@
+/// Whether a difference is too small to matter.
+namespace bstats
+
+/// Whether the true value is within `margin` of another one. A low p-value means that it is.
+@derive(Eq, Show, std.Json)
+pub struct Equivalence {
+    pub method: Method
+    pub measure: Measure
+    /// The value it should be close to, mostly 0 for no difference.
+    pub around: f64
+    pub margin: f64
+    pub estimate: Estimate
+    /// How often data at least this close to `around` would turn up if the true value were right at the margin.
+    pub p: f64
+    pub n: u64
+}
+
+/// Asks any test with a value to test against whether the true value is less than `margin` away from `around`, by testing that it
+/// is above the lower limit and below the upper one (two one-sided tests, or TOST):
+///
+///     bstats.equivalence_test(5.0) { o => bstats.welch_test(a, b, o)? }?.p
+///
+/// A high p-value of an ordinary test doesn't show that groups are the same, and this does. `level` is that of the answer. The
+/// interval that goes with it leaves out twice as much, so 90% for 0.95: it lies within the margin exactly when p is below 0.05, as
+/// long as p-value and interval of the test agree. The margin has to come from what matters, not from the data.
+pub fn equivalence_test(margin: f64, level: f64 = 0.95, around: f64 = 0.0, ask: TestOptions -> Finding fails E) -> Equivalence fails { Error, E } {
+    if !(margin > 0.0 && margin.is_finite()) { fail .OutOfRange { name: "margin", value: margin, low: 0.0, high: std.f64.INFINITY } }
+    if !(level > 0.5 && level < 1.0) { fail .OutOfRange { name: "level", value: level, low: 0.5, high: 1.0 } }
+    let above = ask(TestOptions { tail: .Greater, level, against: around - margin })?
+    let below = ask(TestOptions { tail: .Less, level, against: around + margin })?
+    // 0.9 for 0.95, and not 0.8999999999999999.
+    let f = ask(TestOptions { level: ((2.0 * level - 1.0) * 1.0e15).round() / 1.0e15, against: around })?
+    Equivalence { method: f.method, measure: f.measure, around, margin, estimate: f.estimate, p: above.p.max(below.p), n: f.n }
+}

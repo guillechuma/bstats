@@ -33,6 +33,22 @@ _Avoid_: Participant, sample, case
 One of several occasions on which the same subjects are measured.
 _Avoid_: Condition, level, group
 
+**Wait**:
+How long it takes a subject to have an event, or how long the subject was seen without having it.
+_Avoid_: Survival time, time to event, duration
+
+**Open**:
+Of a wait: the event had not happened when the subject was last seen, so the real wait is at least this long.
+_Avoid_: Censored, incomplete, missing
+
+**Within**:
+Only comparing subjects that share a value in another column, such as a hospital, because how soon things happen can be anything from one to the next.
+_Avoid_: Strata, blocks, taking into account, which is what a predictor does
+
+**Still waiting**:
+Not having had the event after a given time. The proportion that is still waiting starts at 1 and only goes down.
+_Avoid_: Survival, surviving
+
 **Predictor**:
 A column that y is worked out from, together with the others.
 _Avoid_: Independent variable, covariate, feature
@@ -40,6 +56,10 @@ _Avoid_: Independent variable, covariate, feature
 **Category**:
 A predictor that says which group a row is in, as opposed to a number.
 _Avoid_: Factor, dummy variable
+
+**Curve**:
+A smooth relation between a number and y that can bend, unlike a straight line. The places where it can bend are its **knots**.
+_Avoid_: Spline, nonlinear effect
 
 **Combination**:
 A group of one category together with a group of another, such as treated women.
@@ -68,11 +88,11 @@ How often something with these values of the predictors would be a yes, from 0 t
 _Avoid_: Risk, odds
 
 **Separated**:
-Predictors tell yes from no without a mistake, or set apart rows where nothing ever happens. The ratio that fits best is then 0 or infinite.
+Predictors tell yes from no without a mistake, or who has an event first, or set apart rows where nothing ever happens. The ratio that fits best is then 0 or infinite.
 _Avoid_: Perfect prediction, which sounds like good news
 
 **Concordance**:
-How often a random yes gets a higher chance than a random no. 0.5 is guessing and 1 is always.
+How often a random yes gets a higher chance than a random no, or the one of two subjects who has the event first a higher hazard. 0.5 is guessing and 1 is always.
 _Avoid_: AUC, c-statistic
 
 **Overall test**:
@@ -101,7 +121,7 @@ _Avoid_: Error alone, standard deviation
 
 **Interval**:
 A confidence interval: a range made by a method that catches the true value in a given share of samples, its level.
-_Avoid_: Range, error bar, margin
+_Avoid_: Range, error bar, margin, which is chosen beforehand
 
 **Level**:
 How often the method behind an interval catches the true value, such as 0.95.
@@ -142,6 +162,10 @@ _Avoid_: Percentile, which counts from 0 to 100
 **Spread**:
 How far values typically are from their middle. The standard deviation measures it.
 _Avoid_: Variability, scatter, and dispersion, which is about counts
+
+**Density**:
+How common values are around each place, as a smooth curve over the data itself. Its **width** is how far each value counts for its neighborhood.
+_Avoid_: Distribution, bandwidth
 
 **Distribution**:
 How likely each value is, as a rule with a few parameters such as a mean. The normal, binomial and gamma distributions are some.
@@ -195,6 +219,18 @@ _Avoid_: Using it for a proportion
 The rate in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
 _Avoid_: Relative risk, incidence rate ratio
 
+**Hazard**:
+How often an event happens at a moment, among those still waiting. It can go up and down over time.
+_Avoid_: Risk, rate, which is an average over all of the exposure
+
+**Hazard ratio**:
+The hazard in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference, and below 1 is a longer wait.
+_Avoid_: Relative risk, times as fast
+
+**Steady**:
+Of a hazard ratio: the same at every time. One that isn't is an average over the time that subjects were seen.
+_Avoid_: Proportional hazards
+
 **Dispersion**:
 How many times as much counts vary around what a model gives as independent events would. 1 is as much. More means that events come in clumps, or that a predictor is missing.
 _Avoid_: Overdispersion, which is only when it is above 1
@@ -212,6 +248,14 @@ _Avoid_: Significance, probability of being wrong
 **Tail**:
 The direction in which data counts as extreme: greater, less, or both.
 _Avoid_: Side, alternative
+
+**Margin**:
+The largest difference that doesn't matter. It comes from the subject, not from the data.
+_Avoid_: Tolerance, error margin
+
+**Equivalence**:
+The true difference is within the margin, so groups are the same for all that matters. A high p-value of an ordinary test doesn't show it.
+_Avoid_: No difference, not significant
 
 **Power**:
 How often a test would find a difference of a given size if it is really there. It belongs to a plan, not to finished data.

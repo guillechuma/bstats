@@ -11,6 +11,7 @@ priv fn Sides.says(s: Sides, i: u64) -> str { "${s.name}=${s.groups[i]}" }
 priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     if a.by.len() > 2 { fail Problem { code: "too_many_categories", at: "--by", message: "compare takes one or two categories, and this gives ${a.by.len()}", suggest: "`bstats fit` with --x for each one takes any number into account" } }
     if a.by[0] == a.by[1] { fail Problem { code: "repeated_column", at: "--by", message: "`${a.by[0]}` is there twice" } }
+    if a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "a margin is for one --by, where each pair of groups is one difference", suggest: "leave out --margin, or the second --by" } }
     if a.method is .MannWhitney { fail Problem { code: "conflicting_options", at: "--method", message: "ranks can't tell whether one difference depends on another", suggest: "--method welch, or a single --by" } }
     let values = t.numbers(t.find(a.value, "--value")?, "--value")?
     for g in a.group { let (name, _) = in_category(g)?; if !a.by.contains(name) { fail Problem { code: "unknown_column", at: "--group", message: "`$name` is not one of the --by columns", suggest: "--group ${a.by[0]}=GROUP" } } }

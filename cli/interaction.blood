@@ -12,10 +12,10 @@ fn Interaction.fill(i: Interaction, mut xs: Vec<f64>) {
 }
 
 /// The intercept where the predictors are 0, and not their products.
-priv fn at_zero(intercept: f64, coefficients: [f64], i: Option<Interaction>) -> f64 {
-    let both = i ?? return intercept
+priv fn at_zero(intercept: f64, coefficients: [f64], predictors: [Predictor], i: Option<Interaction>) -> f64 {
     let xs = Vec.filled<f64>(coefficients.len(), 0.0)
-    both.fill(mut xs)
+    for p in predictors { if !p.category { p.put(p.row(0.0), mut xs) } }
+    if i is .Some(both) { both.fill(mut xs) }
     let s = bstats.Sum.new()
     s.push(intercept)
     for j in 0..xs.len() { s.push_product(coefficients[j], xs[j]) }
@@ -48,6 +48,7 @@ priv fn around(p: Predictor, columns: [Vec<f64>]) -> (Vec<Vec<f64>>, f64) fails 
 priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predictor], mut columns: Vec<Vec<f64>>) -> Interaction fails { Problem } {
     let (at_a, at_b) = pair_of(text, a)?
     let (p, q) = (predictors[at_a].clone(), predictors[at_b].clone())
+    for x in [p.clone(), q.clone()] { if x.curve is .Some(_) { fail Problem { code: "conflicting_options", at: "--curve", message: "`${x.name}` is in --interaction, which is only for straight relations", suggest: "leave out --curve ${x.name}, or --interaction" } } }
     if p.category && q.category { check_combinations(mut r, p, q, columns)? }
     try {
         let ((left, middle_a), (right, middle_b)) = (around(p, columns)?, around(q, columns)?)

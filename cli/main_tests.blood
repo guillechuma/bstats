@@ -88,6 +88,113 @@ test "describe adds what it is asked for" {
     }
 }
 
+test "describe draws a smooth curve" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        let (code, out) = bstats_with(["describe", "d.csv", "--column", "mass", "--by", "sex", "--density"])?
+        assert code == 0 && out.contains(r#""density":{"width":"#) && out.contains(r#""height":["#)
+        // Far away values leave gaps between the places, also when nothing is left to draw.
+        std.sys.Fs.write("far.csv", std.bytes.of_str("x,same\n1.3,5\n2.1,5\n3.7,5\n4.4,5\n5.2,5\n90000,5\n"))?
+        assert bstats_with(["describe", "far.csv", "--density"])?.1.contains(r#""code":"narrow""#)
+        assert bstats_with(["describe", "far.csv", "--column", "same", "--density"])?.1.contains("no_curve")
+        assert describe(load("far.csv")?, DescribeArgs { file: "far.csv", column: ["x"], by: .None, quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false })?.to_text().contains("with a width of 0.0001")
+        let wrongs: Vec<(Vec<str>, str)> = [(["--width", "2"], "add --density"), (["--density", "--width", "0"], "out_of_range")]
+        for (wrong, want) in wrongs {
+            let args: Vec<str> = ["describe", "far.csv"]
+            for w in wrong { args.push(w.clone()) }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
+test "a margin asks whether groups are the same" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rows = "x,g,h,later\n"
+        for i in 0..60u64 { rows.push("${100 + (i * 7) % 11},${["a", "b", "c"][i % 3]},${i % 2},${100 + (i * 7) % 11 + i % 2}\n") }
+        std.sys.Fs.write("m.csv", std.bytes.of_str(rows))?
+        let (code, wide) = bstats_with(["compare", "m.csv", "--value", "x", "--by", "h", "--margin", "5"])?
+        assert code == 0 && wide.contains("It is less than 5 either way: p") && wide.contains(r#""equivalence":{"margin":5.0,"p":"#) && wide.contains(r#""level":0.9}"#) && !wide.contains(r#""equivalence":{"margin":5.0,"p":0.5"#)
+        let (_, narrow) = bstats_with(["compare", "m.csv", "--value", "x", "--by", "g", "--margin", "0.01"])?
+        assert narrow.contains("It isn't shown to be less than 0.01 either way") && narrow.contains("after the same correction")
+        assert bstats_with(["paired", "m.csv", "--before", "x", "--after", "later", "--margin", "2"])?.1.contains("It is less than 2 either way")
+        assert bstats_with(["mean", "m.csv", "--value", "x", "--against", "105", "--margin", "3"])?.1.contains("It is off by less than 3 either way")
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["compare", "m.csv", "--value", "x", "--by", "h", "--margin", "0"], "out_of_range"), (["compare", "m.csv", "--value", "x", "--by", "h", "--margin", "5", "--tail", "less"], "goes both ways")
+            (["compare", "m.csv", "--value", "x", "--by", "h", "--margin", "5", "--level", "0.5"], "above 0.5"), (["compare", "m.csv", "--value", "x", "--by", "h", "--by", "g", "--margin", "5"], "conflicting_options")
+            (["mean", "m.csv", "--value", "x", "--margin", "5"], "--against"), (["paired", "m.csv", "--before", "h", "--after", "g", "--is", "1", "--margin", "5"], "conflicting_options")
+        ]
+        for (args, want) in wrong {
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
+test "fit follows a curve" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rows = "y,x,line,few,sex,days,ok\n"
+        for i in 0..60u64 {
+            let x = i.to_f64()
+            rows.push("${(x - 30.0) * (x - 30.0) / 30.0 + ((i * 7) % 5).to_f64()},$i,${2 * i + (i * 7) % 5},${i % 2},${["f", "m"][(i * 3) % 7 % 2]},${1 + (i * 11) % 47},${if i % 6 == 0 { "0" } else { "1" }}\n")
+        }
+        std.sys.Fs.write("u.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["fit", "u.csv", "--y", "y", "--x", "x", "--x", "sex", "--curve", "x", "--at", "x=30,sex=f"])?
+        assert code == 0 && out.contains("Whether a curve of x fits better than a straight line, with the others equal: p < 0.0001") && out.contains(r#""curves":[{"says""#) && out.contains(r#""knots":["#) && out.contains("Any relation of y with x, with the others equal") && out.contains("predicted") && !out.contains("maybe_curved")
+        // Without the option, a note says so, and not for a straight relation.
+        assert bstats_with(["fit", "u.csv", "--y", "y", "--x", "x"])?.1.contains("--curve x") && !bstats_with(["fit", "u.csv", "--y", "line", "--x", "x"])?.1.contains("maybe_curved")
+        assert bstats_with(["fit", "u.csv", "--y", "days", "--event", "ok", "--x", "x", "--curve", "x"])?.1.contains("Hazard ratio")
+        for (args, want) in [(["--x", "few", "--curve", "few"], "few"), (["--x", "x", "--curve", "sex"], "--curve"), (["--x", "sex", "--curve", "sex"], "--curve")] {
+            let all: Vec<str> = ["fit", "u.csv", "--y", "y"]
+            for a in args { all.push(a.clone()) }
+            let (code, out) = bstats_with(all)?
+            assert code == 1 && out.contains(want)
+        }
+        let (stopped, why) = bstats_with(["fit", "u.csv", "--y", "y", "--x", "x", "--x", "sex", "--curve", "x", "--interaction", "sex,x"])?
+        assert stopped == 1 && why.contains("conflicting_options")
+    }
+}
+
+test "waits are compared inside each group of another column" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Everything takes three times as long in the second place.
+        let rows = "days,ok,group,place,age\n"
+        for i in 0..80u64 { rows.push("${(3 + (i * 7) % 23 + 8 * ((i + 1) % 2)) * (1 + i % 4 / 2 * 2)},${if i % 7 == 0 { "0" } else { "1" }},${if i % 2 == 0 { "a" } else { "b" }},${if i % 4 < 2 { "north" } else { "south" }},${30 + (i * 17) % 40}\n") }
+        rows.push("5,1,a,,40\n")
+        std.sys.Fs.write("w.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["survival", "w.csv", "--wait", "days", "--event", "ok", "--by", "group", "--within", "place"])?
+        assert code == 0 && out.contains("compared inside each place: p") && out.contains("Hazard ratio of ok inside each place, a against b: ") && out.contains("1 row had no `days`, no `place`")
+        let (_, model) = bstats_with(["fit", "w.csv", "--y", "days", "--event", "ok", "--x", "group", "--x", "age", "--within", "place", "--after", "20", "--at", "place=south,group=a,age=40"])?
+        assert model.contains("compared inside each place") && model.contains(r#""at":"place=south,group=a,age=40""#) && model.contains(r#""waiting":{"value":"#)
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["survival", "w.csv", "--wait", "days", "--event", "ok", "--within", "place"], "missing_option"), (["survival", "w.csv", "--wait", "days", "--event", "ok", "--by", "group", "--within", "place", "--until", "20"], "conflicting_options")
+            (["survival", "w.csv", "--wait", "days", "--event", "ok", "--by", "group", "--within", "group"], "same_column"), (["fit", "w.csv", "--y", "days", "--event", "ok", "--x", "group", "--within", "group"], "same_column")
+            (["fit", "w.csv", "--y", "days", "--x", "age", "--within", "place"], "conflicting_options"), (["fit", "w.csv", "--y", "days", "--event", "ok", "--x", "group", "--within", "place", "--after", "20", "--at", "group=a"], "has waits of its own")
+            (["fit", "w.csv", "--y", "days", "--event", "ok", "--x", "group", "--within", "place", "--after", "20", "--at", "group=a,place=west"], "has no group `west`")
+        ]
+        for (args, want) in wrong {
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
+test "power plans events" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (code, out) = bstats_with(["power", "survival", "--hazard-ratio", "2", "--happens", "0.5"])?
+        assert code == 0 && out.contains(r#""events":66.0"#) && !out.contains("everyone_has_it")
+        let (_, least) = bstats_with(["power", "survival", "--n", "40"])?
+        assert least.contains("the hazard ratio closest to 1 that is found") && least.contains("everyone_has_it") && least.contains(r#""detectable":["#)
+        let wrong: Vec<(Vec<str>, str)> = [(["--hazard-ratio", "1"], "--hazard-ratio"), (["--hazard-ratio", "-2"], "out_of_range"), (["--hazard-ratio", "2", "--happens", "60"], "for 60% write 0.6"), (["--hazard-ratio", "2", "--sd", "3"], "--sd")]
+        for (args, want) in wrong {
+            let all: Vec<str> = ["power", "survival"]
+            for a in args { all.push(a.clone()) }
+            let (code, out) = bstats_with(all)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
 test "compare takes two categories" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         // The drug helps b by 10 and a by nothing.
@@ -276,6 +383,54 @@ test "fit compares how often something happens" {
     }
 }
 
+test "survival tells how long until something happens" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Whoever has odd numbers waits longer, and the last of each are still waiting.
+        let rows = "days,healed,ok,group,age,odd\n"
+        for i in 1..41u64 { let left = i > 36; rows.push("${i + i % 2 * 9},${if left { "no" } else { "yes" }},${if left { "0" } else { "1" }},${if i % 2 == 0 { "a" } else { "b" }},${30 + (i * 17) % 40},${if i % 4 == 0 { "x" } else { "y" }}\n") }
+        rows.push(",yes,1,a,50,x\n")
+        std.sys.Fs.write("s.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["survival", "s.csv", "--wait", "days", "--event", "ok"])?
+        assert code == 0 && out.contains(r#""read":41,"used":40"#) && out.contains("ok happened to 36 of 40 while they were seen. Half had it by ") && out.contains("rows_left_out") && !out.contains("overall")
+        let (_, both) = bstats_with(["survival", "s.csv", "--wait", "days", "--event", "healed", "--is", "yes", "--by", "group", "--group", "b", "--group", "a", "--at", "10", "--at", "400", "--curve"])?
+        assert both.contains("Hazard ratio of healed=yes, b against a: 0.") && both.contains(r#""method":"log_rank""#) && both.contains(r#""measure":"hazard_ratio""#) && both.contains(r#""waiting":[{"after":10.0"#) && both.contains("not_seen_so_long") && both.contains(r#""curve":[{"at":"#)
+        let (_, average) = bstats_with(["survival", "s.csv", "--wait", "days", "--event", "ok", "--by", "group", "--until", "30"])?
+        assert average.contains("Difference in average days up to 30, b minus a: ") && average.contains(r#""method":"restricted_mean""#)
+        let (_, model) = bstats_with(["fit", "s.csv", "--y", "days", "--event", "ok", "--x", "group", "--x", "age", "--after", "20", "--at", "group=a,age=40"])?
+        assert model.contains("Hazard ratio of ok by group, a against b, with the others equal: ") && model.contains(r#""cox":{"events":36"#) && model.contains(r#""after":20.0"#) && model.contains(r#""waiting":{"value":"#)
+        assert bstats_with(["fit", "s.csv", "--y", "days", "--event", "ok", "--x", "group", "--x", "odd", "--x", "age", "--interaction", "group,age"])?.1.contains("Whether the hazard ratio of ok by group depends on age")
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["survival", "s.csv", "--wait", "days", "--event", "healed"], "unclear_event"), (["survival", "s.csv", "--wait", "days", "--event", "healed", "--is", "maybe"], "The most common values are")
+            (["survival", "s.csv", "--wait", "days", "--event", "ok", "--group", "a"], "missing_option"), (["survival", "s.csv", "--wait", "days", "--event", "ok", "--by", "group", "--until", "500"], "was seen for 500")
+            (["survival", "s.csv", "--wait", "days", "--event", "ok", "--level", "95"], "--level 0.95"), (["survival", "s.csv", "--wait", "days", "--event", "ok", "--at", "-1"], "has to be 0 or more")
+            (["survival", "s.csv", "--wait", "group", "--event", "ok"], "--wait"), (["fit", "s.csv", "--y", "days", "--x", "age", "--after", "3"], "add --event")
+            (["fit", "s.csv", "--y", "days", "--event", "ok", "--x", "age", "--at", "40"], "--after with a value"), (["fit", "s.csv", "--y", "days", "--event", "ok", "--x", "age", "--counts"], "conflicting_options")
+            (["fit", "s.csv", "--y", "days", "--event", "ok", "--x", "age", "--at", "40", "--after", "900"], "is outside the data"), (["fit", "s.csv", "--y", "days", "--event", "healed", "--is", "yes", "--x", "healed"], "same_column")
+        ]
+        for (args, want) in wrong {
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
+test "a hazard ratio that changes, or has no end, comes with a way out" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // All of `early` at first and then nobody, while `late` has them one after the other.
+        let rows = "t,e,g\n"
+        for i in 0..60u64 { rows.push("${if i < 40 { 1 + i % 9 } else { 60 + i }},${if i < 40 { "1" } else { "0" }},early\n${20 + i / 2},1,late\n") }
+        std.sys.Fs.write("c.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["survival", "c.csv", "--wait", "t", "--event", "e", "--by", "g"])?
+        assert code == 0 && out.contains("changing_ratio") && out.contains("--until")
+        assert bstats_with(["fit", "c.csv", "--y", "t", "--event", "e", "--x", "g"])?.1.contains("changing_ratio")
+        std.sys.Fs.write("n.csv", std.bytes.of_str("t,e,g\n1,1,a\n2,1,a\n3,1,a\n4,1,a\n5,0,b\n6,0,b\n7,0,b\n"))?
+        let (fine, none) = bstats_with(["survival", "n.csv", "--wait", "t", "--event", "e", "--by", "g"])?
+        assert fine == 0 && none.contains("no_pair") && none.contains("few_events") && none.contains(r#""method":"log_rank""#)
+        let (stopped, why) = bstats_with(["fit", "n.csv", "--y", "t", "--event", "e", "--x", "g"])?
+        assert stopped == 1 && why.contains("separated") && why.contains("bstats survival --by g")
+    }
+}
+
 test "fit asks whether one column's part depends on another" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let rows = "y,sex,site,\"age, now\",dose,hit\n"
@@ -319,7 +474,7 @@ test "fit takes several columns and categories" {
         let (_, sites) = bstats_with(["fit", "c.csv", "--x", "site", "--x", "kind", "--y", "y", "--category", "site", "--at", "kind=a, b,site=2"])?
         assert !sites.contains("maybe_category") && sites.contains("Any difference in y between the 3 groups of site, with the others equal: ") && sites.contains(r#""at":"kind=a, b,site=2""#)
         let wrong: Vec<(Vec<str>, str)> = [
-            (["--x", "site", "--x", "nope"], "unknown_column"), (["--x", "site", "--x", "site"], "repeated_column"), (["--x", "y"], "same_column"), (["--y", "y"], "missing_option")
+            (["--x", "site", "--x", "nope"], "unknown_column"), (["--x", "site,w"], "--x site --x w"), (["--x", "site", "--x", "site"], "repeated_column"), (["--x", "y"], "same_column"), (["--y", "y"], "missing_option")
             (["--x", "site", "--x", "w", "--at", "3"], "unreadable_option"), (["--x", "site", "--x", "w", "--at", "w=3"], "no value for `site`"), (["--x", "kind", "--at", "kind=d"], "unknown_group")
             (["--x", "kind", "--reference", "kind=d"], "unknown_group"), (["--x", "w", "--reference", "w=1"], "not a category"), (["--x", "w", "--category", "site"], "unknown_column"), (["--x", "w", "--at", "many"], "not_a_number")
         ]
@@ -543,7 +698,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 29
+        assert ran == 37
     }
 }
 

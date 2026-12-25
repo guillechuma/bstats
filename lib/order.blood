@@ -37,7 +37,19 @@ pub fn Sorted.median(s: Sorted) -> f64 { s.quantile(0.5) }
 pub fn Sorted.quartiles(s: Sorted) -> (f64, f64) { (s.quantile(0.25), s.quantile(0.75)) }
 
 /// The width of the middle half.
-pub fn Sorted.iqr(s: Sorted) -> f64 { let (low, high) = s.quartiles(); high - low }
+pub fn Sorted.iqr(s: Sorted) -> f64 {
+    // From differences between values, because quartiles are rounded, which shows when values are large and close together.
+    let ((i, low), (j, high)) = (s.past(0.25), s.past(0.75))
+    (s.values[j] - s.values[i]) + (high - low)
+}
+
+/// The place of the last value up to quantile `p`, and how far the quantile is above it.
+priv fn Sorted.past(s: Sorted, p: f64) -> (u64, f64) {
+    let last = s.values.len() - 1
+    let at = p * last.to_f64()
+    let i = at.floor().to_u64()
+    (i, if i == last { 0.0 } else { (at - i.to_f64()) * (s.values[i + 1] - s.values[i]) })
+}
 
 /// The median distance from the median. One wild value hardly moves it.
 pub fn Sorted.mad(s: Sorted) -> f64 {

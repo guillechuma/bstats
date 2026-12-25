@@ -1,0 +1,276 @@
+/// How long it takes until something happens, also when for some it hasn't happened yet.
+namespace bstats
+
+/// How long each of some subjects waited for an event. A wait is open when the event had not happened by the time the
+/// subject was last seen, so all it says is "at least this long". Leaving open waits out, or taking them as events,
+/// makes waits look shorter than they are.
+///
+///     let w = bstats.Waits.from_lists(days, healed)?
+///     w.median()                                    // the time by which half of them have healed
+///     w.waiting_at(30.0)?                           // the proportion still waiting after 30 days
+///
+/// This takes for granted that open waits end for reasons that say nothing about the event: someone who left because
+/// they got worse breaks it.
+@derive(Eq, Show)
+pub struct Waits {
+    /// All of them, in order.
+    priv lengths: Vec<f64>
+    priv happened: u64
+    /// One for each time with an event, in order.
+    pub steps: Vec<WaitStep>
+}
+
+/// What happened at one time.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WaitStep {
+    pub at: f64
+    /// How many were still waiting just before, and still seen.
+    pub waiting: u64
+    pub events: u64
+    /// The proportion that waits longer than this (Kaplan and Meier).
+    pub remaining: f64
+}
+
+/// The time by which a proportion `p` of the subjects have had the event.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WaitQuantile {
+    pub p: f64
+    /// Missing when so many didn't have it while they were seen.
+    @std.Json(omit_empty) pub value: Option<f64>
+    /// Infinite above when the data can't tell where it ends.
+    pub interval: Interval
+}
+
+/// `happened` says for each wait whether it ended with the event, or is open. Waits are 0 or longer.
+pub fn Waits.from_lists(lengths: [f64], happened: [bool]) -> Waits fails { Error } {
+    let order = wait_order(lengths, happened)?
+    let n = lengths.len()
+    let sorted = [lengths[i] for i in order]
+    let steps: Vec<WaitStep> = []
+    let (i, all, remaining): (u64, u64, f64) = (0, 0, 1.0)
+    while i < n {
+        let (next, events): (u64, u64) = (i, 0)
+        while next < n && sorted[next] == sorted[i] { if happened[order[next]] { events += 1 }; next += 1 }
+        if events > 0 {
+            remaining *= (n - i - events).to_f64() / (n - i).to_f64()
+            all += events
+            steps.push(WaitStep { at: sorted[i], waiting: n - i, events, remaining })
+        }
+        i = next
+    }
+    Waits { lengths: sorted, happened: all, steps }
+}
+
+/// The positions of waits from short to long, with events before the open ones that are as long: whoever was last seen at a
+/// time was still waiting then.
+priv fn wait_order(lengths: [f64], happened: [bool]) -> Vec<u64> fails { Error } {
+    if lengths.len() != happened.len() { fail .UnequalLengths { left: lengths.len(), right: happened.len() } }
+    check_to_square(lengths, 1)?
+    for x in lengths { if x < 0.0 { fail .OutOfRange { name: "wait", value: x, low: 0.0, high: TO_SQUARE } } }
+    let order: Vec<u64> = [i for i in 0..lengths.len()]
+    order.sort_by({ (i: u64, j: u64) -> std.Ordering => match lengths[i].cmp(lengths[j]) { .Equal => happened[j].cmp(happened[i]), other => other } })
+    order
+}
+
+pub fn Waits.count(w: Waits) -> u64 { w.lengths.len() }
+
+/// How many ended with the event. The other ones are open.
+pub fn Waits.events(w: Waits) -> u64 { w.happened }
+
+/// The longest wait. What comes after it is unknown, unless it ended with the event.
+pub fn Waits.longest(w: Waits) -> f64 { w.lengths[w.lengths.len() - 1] }
+
+/// Whether someone was still waiting when last seen, longer than anyone else.
+priv fn Waits.ends_open(w: Waits) -> bool { w.steps.len() == 0 || w.steps[w.steps.len() - 1].remaining > 0.0 }
+
+/// How many steps are at most `time`.
+priv fn Waits.steps_until(w: Waits, time: f64) -> u64 { first_where(w.steps.len()) { k => w.steps[k].at > time } }
+
+/// The first of `n` positions where something is true that stays true from there on, or `n`.
+priv fn first_where(n: u64, f: u64 -> bool) -> u64 {
+    let (from, to): (u64, u64) = (0, n)
+    while from < to { let mid = from + (to - from) / 2; if f(mid) { to = mid } else { from = mid + 1 } }
+    from
+}
+
+priv fn Waits.check_time(w: Waits, time: f64) fails { Error } {
+    if !(time >= 0.0) || (time > w.longest() && w.ends_open()) { fail .OutOfRange { name: "time", value: time, low: 0.0, high: w.longest() } }
+}
+
+/// The proportion that waits longer than `time`, with Fay's beta product interval in its mid-p form. That one is there from the
+/// first day to the last, and without open waits it is the mid-p binomial interval. Fails after the longest wait when that is
+/// open, since nobody was seen for that long.
+pub fn Waits.waiting_at(w: Waits, time: f64, level: f64 = 0.95) -> Estimate fails { Error } {
+    check_share("level", level)?
+    w.check_time(time)?
+    let k = w.steps_until(time)
+    let u = w.unsure_at(time)
+    let out = (1.0 - level) / 2.0
+    let interval = Interval { low: crossing(0.0, 1.0) { x => u.below(x) - out }, high: crossing(0.0, 1.0) { x => out - u.above(x) }, level }
+    // Halving stops next to the ends, never on them.
+    if u.fewest is .None { interval = Interval { low: 0.0, ..interval } }
+    if u.most is .None { interval = Interval { high: 1.0, ..interval } }
+    Estimate { value: if k > 0 { w.steps[k - 1].remaining } else { 1.0 }, error: .None, interval }
+}
+
+/// What the proportion that is still waiting could be: between a distribution that takes the next event to be about to
+/// happen and one that takes the last one to have just happened. Each is a product of beta distributions with a beta
+/// distribution of the same mean and variance in its place. Missing ones are 0 and 1 for certain.
+@derive(Copy)
+priv struct Unsure { fewest: Option<dist.Beta>, most: Option<dist.Beta> }
+
+priv fn Waits.unsure_at(w: Waits, time: f64) -> Unsure {
+    // The log of the mean, and of the mean square over the squared mean. Both only add up, so nothing cancels.
+    let (mean, wide) = (Sum.new(), Sum.new())
+    for s in w.steps.view_of()[0..w.steps_until(time)] {
+        let (d, left) = (s.events.to_f64(), (s.waiting - s.events).to_f64())
+        mean.push(std.f64.log1p(-d / (left + d + 1.0)))
+        wide.push(std.f64.log1p(d / ((left + 1.0) * (left + d + 2.0))))
+    }
+    let most = same_spread(mean.total(), wide.total())
+    let after = w.lengths.len() - first_where(w.lengths.len()) { i => w.lengths[i] > time }
+    if after == 0 { return Unsure { fewest: .None, most } }
+    let m = after.to_f64()
+    mean.push(-std.f64.log1p(1.0 / m))
+    wide.push(std.f64.log1p(1.0 / (m * (m + 2.0))))
+    Unsure { fewest: same_spread(mean.total(), wide.total()), most }
+}
+
+priv fn same_spread(mean: f64, wide: f64) -> Option<dist.Beta> {
+    if mean == 0.0 { return .None }
+    let size = -std.f64.expm1(mean + wide) / std.f64.expm1(wide)
+    .Some(dist.Beta { a: size, b: -std.f64.expm1(mean) * size / mean.exp() })
+}
+
+/// The probability that the proportion is below `x`, and above it, halfway between the two.
+priv fn Unsure.below(u: Unsure, x: f64) -> f64 { 0.5 * (match u.fewest { .Some(b) => b.cdf(x), .None => 1.0 }) + 0.5 * (match u.most { .Some(b) => b.cdf(x), .None => 0.0 }) }
+priv fn Unsure.above(u: Unsure, x: f64) -> f64 { 0.5 * (match u.fewest { .Some(b) => b.sf(x), .None => 0.0 }) + 0.5 * (match u.most { .Some(b) => b.sf(x), .None => 1.0 }) }
+
+/// The time by which a proportion `p` has had the event. When exactly that many have between two events, it is halfway
+/// between them, as for a median, and when nobody has it after that, it is the first of these times. The interval holds the times where the interval of [[Waits.waiting_at]] has `1 - p`.
+pub fn Waits.quantile(w: Waits, p: f64, level: f64 = 0.95) -> WaitQuantile fails { Error } {
+    check_share("p", p)?
+    check_share("level", level)?
+    let left = 1.0 - p
+    let k = first_where(w.steps.len()) { k => w.steps[k].remaining <= left + 1.0e-12 }
+    let value: Option<f64> = if k == w.steps.len() { .None } else if (w.steps[k].remaining - left).abs() <= 1.0e-12 && k + 1 < w.steps.len() { .Some(0.5 * w.steps[k].at + 0.5 * w.steps[k + 1].at) } else { .Some(w.steps[k].at) }
+    // A time that is exactly at the limit is inside, whatever rounding says.
+    let out = (1.0 - level) / 2.0 * (1.0 - 1.0e-12)
+    let low = first_where(w.lengths.len()) { i => w.unsure_at(w.lengths[i]).below(left) >= out }
+    let high = first_where(w.steps.len()) { i => w.unsure_at(w.steps[i].at).above(left) < out }
+    WaitQuantile { p, value, interval: Interval { low: w.lengths[std.num.min(low, w.lengths.len() - 1)], high: if high < w.steps.len() { w.steps[high].at } else { std.f64.INFINITY }, level } }
+}
+
+/// The time by which half of them have had the event.
+pub fn Waits.median(w: Waits, level: f64 = 0.95) -> WaitQuantile fails { Error } { w.quantile(0.5, level)? }
+
+/// The average wait when every wait is cut off at `until` (restricted mean). It uses open waits too, and has an answer where
+/// the median has none.
+pub fn Waits.average_until(w: Waits, until: f64, level: f64 = 0.95) -> Estimate fails { Error } {
+    let (value, error) = w.average_and_error(until)?
+    judge(value, error, dist.Normal {}, TestOptions { level })?.estimate
+}
+
+priv fn Waits.average_and_error(w: Waits, until: f64) -> (f64, f64) fails { Error } {
+    w.check_time(until)?
+    let k = w.steps_until(until)
+    // From the last step back, so that `after` is the area that each event takes a part of.
+    let (after, unsure) = (Sum.new(), Sum.new())
+    let end = until
+    for back in 0..k {
+        let s = w.steps[k - 1 - back]
+        after.push_product(s.remaining, end - s.at)
+        end = s.at
+        if s.events < s.waiting { unsure.push(after.total() * after.total() * (s.events.to_f64() / s.waiting.to_f64() / (s.waiting - s.events).to_f64())) }
+    }
+    after.push(end)
+    (after.total(), unsure.total().sqrt())
+}
+
+/// How much longer `a` waits on average than `b`, with every wait cut off at `until`. It needs no hazard ratio that stays
+/// the same over time. Rough for groups with few events.
+pub fn average_wait_test(a: Waits, b: Waits, until: f64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let (one, first) = a.average_and_error(until)?
+    let (two, second) = b.average_and_error(until)?
+    judge(one - two, (first * first + second * second).sqrt(), dist.Normal {}, o)?.finding(.RestrictedMean, .MeanDifference, o, .None, .None, a.count() + b.count())
+}
+
+/// How many events each group would have if all of them had the same hazard, with as many waiting at each time as there were.
+pub fn expected_events(groups: [Waits]) -> Vec<f64> fails { Error } { compare_waits([together(groups)])?.0 }
+
+/// The same when only subjects of the same stratum are compared, as in [[log_rank_within_test]].
+pub fn expected_events_within(strata: [Vec<Option<Waits>>]) -> Vec<f64> fails { Error } { compare_waits(strata)?.0 }
+
+priv fn together(groups: [Waits]) -> Vec<Option<Waits>> { [.Some(g.clone()) for g in groups] }
+
+/// Whether waits differ between groups at all (log-rank). It finds differences best when one group has a higher hazard all the
+/// time, and can miss groups whose curves cross. Rough for few events, above all in small groups.
+pub fn log_rank_test(groups: [Waits]) -> Overall fails { Error } { log_rank_within_test([together(groups)])? }
+
+/// The same when only subjects of the same stratum are compared, such as patients of one hospital, because hazards can be
+/// anything from one to the next. There is a list for each stratum, with the waits of every group, or `.None` for a group that it
+/// has nobody of.
+pub fn log_rank_within_test(strata: [Vec<Option<Waits>>]) -> Overall fails { Error } {
+    let (expected, shared) = compare_waits(strata)?
+    let (n, events, happened): (u64, u64, Vec<u64>) = (0, 0, Vec.filled<u64>(expected.len(), 0))
+    for groups in strata { for i in 0..groups.len() { if groups[i] is .Some(g) { n += g.count(); events += g.happened; happened[i] += g.happened } } }
+    if events == 0 { fail .NoSpread }
+    // Whoever was only seen before the first event has no part in this.
+    let part: Vec<u64> = [i for i in 0..expected.len() if expected[i] > 0.0]
+    if part.len() < 2 { fail .NoSpread }
+    // The last group follows from the other ones.
+    let kept = part.view_of()[0..part.len() - 1]
+    for i in kept { if !(shared[i][i] > 0.0) { fail .NoSpread } }
+    let bends = Bends.from_matrix([[shared[i][j] / (shared[i][i] * shared[j][j]).sqrt() for j in kept if j <= i] for i in kept])
+    // Groups that never wait at the same time can't be compared.
+    for i in 0..kept.len() { if bends.down[i][i] < 1.0e-7 { fail .NoSpread } }
+    let statistic = squares(bends.solve_down([(happened[i].to_f64() - expected[i]) / shared[i][i].sqrt() for i in kept]))
+    let df = kept.len().to_f64()
+    Overall { method: .LogRank, p: dist.ChiSquared { df }.sf(statistic), statistic, df, df2: .None, effect: .EventRSquared(-std.f64.expm1(-statistic / events.to_f64())), n }
+}
+
+/// The expected events of each group, and how the differences from them vary together.
+priv fn compare_waits(strata: [Vec<Option<Waits>>]) -> (Vec<f64>, Vec<Vec<f64>>) fails { Error } {
+    if strata.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    let many = strata[0].len()
+    if many < 2 { fail .TooFew { need: 2, got: many } }
+    let expected = Vec.filled<Sum>(many, Sum.new())
+    let shared = Vec.filled<Vec<Sum>>(many, Vec.filled<Sum>(many, Sum.new()))
+    for groups in strata {
+        if groups.len() != many { fail .UnequalLengths { left: groups.len(), right: many } }
+        let places: Vec<u64> = [i for i in 0..many if groups[i] is .Some(_)]
+        let there: Vec<Waits> = []
+        for g in groups { if g is .Some(w) { there.push(w.clone()) } }
+        add_waits(there, places, mut expected, mut shared)
+    }
+    ([e.total() for e in expected], [[shared[g][h].total() for h in 0..=g] for g in 0..many])
+}
+
+/// Adds those of one stratum, whose groups have these places among all of them, in order.
+priv fn add_waits(groups: [Waits], places: [u64], mut expected: Vec<Sum>, mut shared: Vec<Vec<Sum>>) {
+    let many = groups.len()
+    let times: Vec<f64> = []
+    for g in groups { for s in g.steps { times.push(s.at) } }
+    times.sort_by({ (x: f64, y: f64) -> std.Ordering => x.cmp(y) })
+    let (next, seen) = (Vec.filled<u64>(many, 0), Vec.filled<u64>(many, 0))
+    let last: Option<f64> = .None
+    for at in times {
+        if last == .Some(at) { continue }
+        last = .Some(at)
+        let (events, all): (u64, u64) = (0, 0)
+        let waiting: Vec<f64> = []
+        for g in 0..many {
+            let w = groups[g].lengths.view_of()
+            while seen[g] < w.len() && w[seen[g]] < at { seen[g] += 1 }
+            waiting.push((w.len() - seen[g]).to_f64())
+            all += w.len() - seen[g]
+            let steps = groups[g].steps.view_of()
+            if next[g] < steps.len() && steps[next[g]].at == at { events += steps[next[g]].events; next[g] += 1 }
+        }
+        let (d, n) = (events.to_f64(), all.to_f64())
+        for g in 0..many { expected[places[g]].push(d * waiting[g] / n) }
+        if all < 2 { continue }
+        let each = d * (n - d) / (n - 1.0) / n
+        for g in 0..many { for h in 0..=g { shared[places[g]][places[h]].push(if g == h { each * waiting[g] * (n - waiting[g]) / n } else { -each * waiting[g] * waiting[h] / n }) } }
+    }
+}

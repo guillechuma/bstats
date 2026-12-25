@@ -80,6 +80,17 @@ pub fn correlation_power(r: f64, n: u64, o: TestOptions = TestOptions {}) -> f64
     beyond(dist.Normal {}, dist.Normal { mean: 0.5 * (std.f64.log1p(r) - std.f64.log1p(-r)) * (n - 3).to_f64().sqrt() }, o)
 }
 
+/// The power of [[log_rank_test]] for two groups, or of a hazard ratio in [[CoxRegression]], when the true hazard ratio is `ratio` and
+/// there will be this many `events`. Subjects without the event don't count, however many there are. `share` is the part of
+/// the subjects that is in the first group. It is Schoenfeld's formula, which is a few percent off for ratios beyond 3 or 1/3.
+pub fn hazards_power(ratio: f64, events: f64, share: f64 = 0.5, o: TestOptions = TestOptions {}) -> f64 fails { Error } {
+    if !(ratio > 0.0 && ratio.is_finite()) { fail .OutOfRange { name: "ratio", value: ratio, low: 0.0, high: std.f64.INFINITY } }
+    check_plan("log of the ratio", ratio.ln(), LARGEST, o)?
+    check_share("share", share)?
+    if !(events >= 1.0 && events.is_finite()) { fail .OutOfRange { name: "events", value: events, low: 1.0, high: std.f64.INFINITY } }
+    beyond(dist.Normal {}, dist.Normal { mean: ratio.ln() * (events * share * (1.0 - share)).sqrt() }, o)
+}
+
 /// More than this is as good as never.
 priv const MOST: u64 = 1000000000000
 

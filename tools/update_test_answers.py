@@ -15,7 +15,9 @@ import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
 from likelihood import logistic, poisson
+import survival
 from statsmodels.api import GLM, OLS, Logit, add_constant, families
+from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table, mcnemar
@@ -592,6 +594,115 @@ def sums():
 
 
 data["sums"] = sums()
+
+
+def waited(n, mean, seen, whole=True):
+    """Waits, and whether each ended with the event before the subject was last seen."""
+    pairs = [(r.weibullvariate(mean, 1.2), r.uniform(0, seen) if seen else math.inf) for _ in range(n)]
+    return [float(math.ceil(min(t, c))) if whole else min(t, c) for t, c in pairs], [t <= c for t, c in pairs]
+
+
+def wait_case(name, groups, level=0.95, tail="two_sided"):
+    """For each group the proportion still waiting at some times, two quantiles and an average, and then all of them compared."""
+    out = {"name": name, "groups": [{"lengths": w, "happened": e} for w, e in groups], "level": level, "tail": tail, "still": [], "quantiles": [], "averages": []}
+    until = 0.8 * min(max(w) for w, _ in groups)
+    for w, e in groups:
+        s = SurvfuncRight(np.array(w), np.array(e, int))
+        assert np.allclose(s.surv_prob, [float(x[3]) for x in survival.steps(w, e)]), name
+        out["still"].append([[t, *(float(x) if not isinstance(x, Fraction) else float(x) for x in survival.waiting(w, e, t, level))] for t in (0.0, 0.3 * max(w), 0.7 * max(w), max(w))])
+        out["quantiles"].append([[p, *(None if v is None or math.isinf(v) else float(v) for v in survival.quantile(w, e, p, level))] for p in (0.25, 0.5)])
+        out["averages"].append([until, *(float(v) for v in survival.average(w, e, until, level))])
+    expected, found = survival.log_rank(groups)
+    chi, p = survdiff(np.concatenate([w for w, _ in groups]), np.concatenate([e for _, e in groups]).astype(int), np.concatenate([[i] * len(w) for i, (w, _) in enumerate(groups)]))
+    assert np.isclose(chi, found[0]) and np.isclose(p, found[2]), name
+    out["expected"], out["rank"] = [float(v) for v in expected], [found[0], found[2], found[3]]
+    (a, one, *_), (b, two, *_) = [survival.average(w, e, until, level) for w, e in groups[:2]]
+    error, (left, right) = mpmath.sqrt(one**2 + two**2), ends(tail, level)
+    z, value = float((a - b) / error), float(a - b)
+    out["apart"] = want(value, [value - float(error) * stats.norm.isf(left) if left else -math.inf, value + float(error) * stats.norm.isf(right) if right else math.inf],
+                        {"two_sided": 2 * stats.norm.sf(abs(z)), "less": stats.norm.cdf(z), "greater": stats.norm.sf(z)}[tail], z)
+    return out
+
+
+def hazard_case(name, columns, effects, seen, tail="two_sided", level=0.95, whole=True, within=None):
+    middle = [sum(c) / len(c) for c in columns]
+    rows = [waited(1, 20 * math.exp(-sum(e * (v - m) for e, v, m in zip(effects, row, middle))), seen, whole) for row in zip(*columns)]
+    waits, happened = [w[0] for w, _ in rows], [e[0] for _, e in rows]
+    k, q, weights = len(columns), [m + 0.5 for m in middle], [1.0] + [-0.5] * (len(columns) - 1)
+    time = sorted(t for i, (t, e) in enumerate(rows) for t, e in zip(t, e) if e and not (within and within[i]))
+    time = time[len(time) // 2]
+    w = survival.cox(columns, waits, happened, level, tail, q, [k - 2, k - 1], weights, time, within)
+    fit = PHReg(waits, np.array(columns).T - middle, status=np.array(happened, int), ties="efron", strata=None if within is None else np.array(within)).fit(disp=0)
+    assert np.allclose(fit.params, [w[f"x{j}.log"] for j in range(k)], rtol=1e-6) and abs(fit.llf - w["log"]) < 1e-7, name
+    return {"name": name, "columns": columns, "waits": waits, "happened": happened, "within": within or [], "tail": tail, "level": level, "q": q, "time": time, "weights": weights,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"), "whole": [w["r2"], w["log"], w["concordance"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]],
+            "at": [w["at.value"], w["at.low"], w["at.high"]], "steady": [[w[f"steady{j}.stat"], w[f"steady{j}.p"]] for j in [*range(k), "all"]]}
+
+
+# The two groups of Freireich's trial of 1963, weeks until leukemia came back, which many textbooks use.
+FREIREICH = [([6, 6, 6, 6, 7, 9, 10, 10, 11, 13, 16, 17, 19, 20, 22, 23, 25, 32, 32, 34, 35], [v == 1 for v in [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]]),
+             ([1, 1, 2, 2, 3, 4, 4, 5, 5, 8, 8, 8, 8, 11, 11, 12, 12, 15, 17, 22, 23], [True] * 21)]
+data["waits"] = [
+    wait_case("leukemia", [([float(v) for v in w], e) for w, e in FREIREICH]),
+    wait_case("many ties", [waited(60, 5, 9), waited(25, 8, 12), waited(40, 4, 9)], 0.9, "greater"),
+    wait_case("no ties", [waited(30, 10, 25, False), waited(12, 14, 30, False)], 0.99, "less"),
+    wait_case("everyone seen to the end", [waited(20, 10, 0), waited(15, 15, 0)], 0.8),
+    wait_case("mostly open", [waited(50, 90, 20, False), waited(40, 60, 20, False), waited(6, 30, 20, False)]),
+]
+data["hazards"] = [
+    hazard_case("two numbers", [draw(50, 0, 1), draw(50, 60, 9)], [0.6, -0.04], 60),
+    hazard_case("a category and a number", [draw(90, 20, 4), *three_groups(90)], [0.1, 0.7, -0.5], 50, "greater", 0.9),
+    hazard_case("many ties", [draw(80, 5, 2, 0), draw(80, 0, 1, 1)], [0.2, 0.5], 40, "less"),
+    hazard_case("no ties, all seen", [draw(40, 0, 1), draw(40, 0, 1)], [1, 0], 0, level=0.99, whole=False),
+    hazard_case("few events", [draw(40, 0, 1), draw(40, 0, 1)], [0.5, -0.5], 7, level=0.8, whole=False),
+]
+centers = [i % 3 + (i > 70) for i in range(90)]
+data["hazards"] += [
+    hazard_case("compared within centers", [[v + 0.3 * c for v, c in zip(draw(90, 0, 1), centers)], [float(r.randrange(2)) for _ in range(90)]], [0.4, 0.8], 45, within=centers),
+    hazard_case("within small groups", [draw(40, 0, 1), draw(40, 5, 1)], [0.7, -0.3], 30, "greater", 0.9, whole=False, within=[i // 4 for i in range(40)]),
+]
+
+
+def within_case(name, strata):
+    """The log-rank test when groups are only compared inside each stratum."""
+    expected, found = survival.log_rank(*strata)
+    rows = [(w, e, g, s) for s, groups in enumerate(strata) for g, (ws, es) in enumerate(groups) for w, e in zip(ws, es)]
+    chi, p = survdiff(*(np.array(v) for v in ([x[0] for x in rows], [int(x[1]) for x in rows], [x[2] for x in rows])), strata=np.array([x[3] for x in rows]))
+    assert np.isclose(chi, found[0]) and np.isclose(p, found[2]), name
+    return {"name": name, "strata": [[{"lengths": w, "happened": e} for w, e in groups] for groups in strata], "expected": [float(v) for v in expected], "rank": [found[0], found[2], found[3]]}
+
+
+data["within"] = [
+    within_case("three centers", [[waited(20, 5 * c, 30), waited(14, 8 * c, 30)] for c in (1, 2, 4)]),
+    within_case("a group that is missing", [[waited(12, 5, 20), waited(9, 9, 20), waited(8, 7, 20)], [waited(15, 9, 20), ([], []), waited(10, 4, 20)]]),
+]
+
+
+def curved(name, xs, shares, at):
+    """The natural spline in Harrell's form, from fractions of the numbers as they are stored."""
+    knots = [float(np.quantile(xs, p)) for p in shares]
+    t = [Fraction(k) for k in knots]
+    cube = lambda v: max(v, Fraction(0)) ** 3
+    def row(x):
+        x = Fraction(x)
+        return [float(x)] + [float((cube(x - k) - cube(x - t[-2]) * (t[-1] - k) / (t[-1] - t[-2]) + cube(x - t[-1]) * (t[-2] - k) / (t[-1] - t[-2])) / (t[-1] - t[0]) ** 2) for k in t[:-2]]
+    return {"name": name, "xs": xs, "count": len(shares), "knots": knots, "at": at, "rows": [row(x) for x in at]}
+
+
+SPANS = {3: [0.1, 0.5, 0.9], 4: [0.05, 0.35, 0.65, 0.95], 5: [0.05, 0.275, 0.5, 0.725, 0.95], 6: [0.05, 0.23, 0.41, 0.59, 0.77, 0.95], 7: [0.025, 0.1833, 0.3417, 0.5, 0.6583, 0.8167, 0.975]}
+data["curves"] = [curved(f"{k} knots", xs, SPANS[k], [min(xs) - 5.0, *(float(np.quantile(xs, p)) for p in (0, 0.07, 0.3, 0.5, 0.8, 0.96, 1)), max(xs) + 1000.0]) for k, xs in ((k, draw(50, 40, 12, 1)) for k in SPANS)]
+
+
+def event_power(ratio, events, share, tail, level):
+    """Schoenfeld's formula, with 30 digits."""
+    m = mpmath.mp.clone(); m.dps = 30
+    z = lambda out: m.sqrt(2) * m.erfinv(1 - 2 * m.mpf(out))
+    left, right = [m.mpf(v) for v in ((1 - m.mpf(str(level))) / 2,) * 2] if tail == "two_sided" else ((0, 1 - m.mpf(str(level))) if tail == "greater" else (1 - m.mpf(str(level)), 0))
+    mean = m.log(m.mpf(ratio)) * m.sqrt(m.mpf(events) * m.mpf(share) * (1 - m.mpf(share)))
+    return {"kind": "hazards", "of": [ratio, events, share], "tail": tail, "level": level, "power": float((m.ncdf(mean - z(right)) if right else 0) + (m.ncdf(-z(left) - mean) if left else 0))}
+
+
+data["powers"] += [event_power(2.0, 65.0, 0.5, "two_sided", 0.95), event_power(0.7, 200.5, 0.25, "less", 0.9), event_power(1.1, 30.0, 0.5, "greater", 0.99), event_power(0.5, 20.0, 0.5, "two_sided", 0.95)]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

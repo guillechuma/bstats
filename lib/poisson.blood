@@ -30,7 +30,7 @@ pub struct PoissonRegression {
     /// The log of the rate over all rows.
     priv level: f64
     priv spread: CountSpread
-    priv model: Likelihood<Count>
+    priv model: Likelihood<Each<Count>>
 }
 
 /// How much counts vary around their averages.
@@ -77,7 +77,7 @@ pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f
     let whole = if exposure.len() > 0 { sum(exposure) } else { n.to_f64() }
     if !(events > 0.0) { fail .NoSpread }
     let level = (events / whole).ln()
-    let model = Likelihood.fit(columns, ys, level, sum([y.row(level).surprise for y in ys]))?
+    let model = Likelihood.fit(columns, Each { ys: ys.clone() }, level, sum([y.row(level).surprise for y in ys]))?
     let df = (n - columns.len() - 1).to_f64()
     let means = [(model.best.logs[i] + ys[i].log_exposure).exp() for i in 0..n]
     let off = sum([(ys[i].events - means[i]) / means[i] * (ys[i].events - means[i]) for i in 0..n if means[i] > 0.0])
@@ -110,7 +110,7 @@ pub fn PoissonRegression.weighted_test(r: PoissonRegression, weights: [f64], o: 
 /// Whether the rate depends on any of the predictors at all.
 pub fn PoissonRegression.overall_test(r: PoissonRegression) -> Overall fails { Error } {
     if r.model.dispersion <= 0.0 { fail .NoSpread }
-    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x => Effect.DevianceRSquared(x) }
+    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x, _ => Effect.DevianceRSquared(x) }
 }
 
 /// Whether the rate depends on any of the predictors at these positions, when the others stay equal. This is how to
@@ -118,7 +118,7 @@ pub fn PoissonRegression.overall_test(r: PoissonRegression) -> Overall fails { E
 pub fn PoissonRegression.together_test(r: PoissonRegression, at: [u64]) -> Overall fails { Error } {
     if r.model.dispersion <= 0.0 { fail .NoSpread }
     let (surprise, df) = r.model.without(at, r.level)?
-    r.model.compared(surprise, df, r.method()) { x => Effect.DevianceRSquared(x) }
+    r.model.compared(surprise, df, r.method()) { x, _ => Effect.DevianceRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
@@ -126,7 +126,7 @@ pub fn PoissonRegression.together_test(r: PoissonRegression, at: [u64]) -> Overa
 pub fn PoissonRegression.widening(r: PoissonRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
 
 /// The average that the model gives for the count of each row, to see which ones are far from it.
-pub fn PoissonRegression.expected(r: PoissonRegression) -> Vec<f64> { [(r.model.best.logs[i] + r.model.ys[i].log_exposure).exp() for i in 0..r.n] }
+pub fn PoissonRegression.expected(r: PoissonRegression) -> Vec<f64> { [(r.model.best.logs[i] + r.model.outcomes.ys[i].log_exposure).exp() for i in 0..r.n] }
 
 /// The average count for an exposure of 1 where the predictors have these values, with its interval.
 pub fn PoissonRegression.rate_at(r: PoissonRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {

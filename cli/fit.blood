@@ -5,10 +5,17 @@ namespace bstats_cli
 priv const ROWS_EACH: u64 = 10
 
 /// A column to predict from. A category has its reference group first, and a column of 0 and 1 for each of
-/// the others. `first` is where its columns start.
-struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64 }
+/// the others. A number that y follows along a curve has the columns of that, and `quartiles` to compare y between.
+/// `first` is where its columns start.
+struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64, curve: Option<bstats.Curve> = .None, quartiles: Vec<f64> = [] }
 
-fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else { 1 } }
+fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else if p.curve is .Some(c) { c.count() } else { 1 } }
+
+/// Puts these in the place of its columns.
+fn Predictor.put(p: Predictor, own: [f64], mut all: Vec<f64>) { for k in 0..own.len() { all[p.first + k] = own[k] } }
+
+/// What the columns of a number have where it is `x`.
+fn Predictor.row(p: Predictor, x: f64) -> Vec<f64> { if p.curve is .Some(c) { c.row(x) } else { [x] } }
 
 priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
     if a.x.len() == 0 { fail Problem { code: "missing_option", at: "--x", message: "say which column to predict from", suggest: "--x with one of ${listed(t.names)}" } }
@@ -17,11 +24,23 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         for j in 0..i { if a.x[i] == a.x[j] { fail Problem { code: "repeated_column", at: "--x", message: "`${a.x[i]}` is there twice" } } }
     }
     for name in a.category { if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--category", message: "`$name` is not one of the --x columns", suggest: "add --x $name" } } }
+    for name in a.curve {
+        if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--curve", message: "`$name` is not one of the --x columns", suggest: "add --x $name" } }
+        if a.category.contains(name) || !t.any_number(t.find(name, "--curve")?) { fail Problem { code: "conflicting_options", at: "--curve", message: "`$name` has names of groups, and a curve needs numbers", suggest: "leave out --curve $name" } }
+    }
     if a.r#is is .Some(_) && a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "--is is about a yes or no, and --counts about how often something happened", suggest: "leave out one of them" } }
     if !a.counts && a.per is .Some(_) { fail Problem { code: "conflicting_options", at: "--per", message: "only counts are for a time or an amount", suggest: "add --counts if `${a.y}` says how often something happened" } }
     if !a.counts && a.spread is .Poisson { fail Problem { code: "conflicting_options", at: "--spread", message: "this is only for counts", suggest: "add --counts if `${a.y}` says how often something happened" } }
-    let places = [t.find(name, "--x")? for name in a.x]
-    if a.r#is is .None && !a.counts && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.event is .Some(event) {
+        if a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "with --event, `${a.y}` says how long until something happened, and with --counts how often it did", suggest: "leave out one of them" } }
+        if event == a.y || a.x.contains(event) { fail Problem { code: "same_column", at: "--event", message: "`$event` is there twice" } }
+        if a.at.len() > 0 && a.after.len() == 0 { fail Problem { code: "missing_option", at: "--after", message: "say after how long to predict who is still waiting", suggest: "--after with a value of `${a.y}`" } }
+        if a.after.len() > 0 && a.at.len() == 0 { fail Problem { code: "missing_option", at: "--at", message: "say where the --x columns are for that", suggest: "--at \"${a.x[0]}=...\"" } }
+        if a.within is .Some(name) { if name == a.y || name == event || a.x.contains(name) { fail Problem { code: "same_column", at: "--within", message: "`$name` is there twice", suggest: "leave it out of --x to compare inside each one, or out of --within to see what it does" } } }
+    } else if a.within is .Some(name) { fail Problem { code: "conflicting_options", at: "--within", message: "this is only for how long until something happens", suggest: "add --x $name to take it into account" }
+    } else if a.after.len() > 0 { fail Problem { code: "conflicting_options", at: "--after", message: "this is only for how long until something happens", suggest: "add --event with the column that says if it did" } }
+    let places = t.find_each(a.x, "--x")?
+    if a.event is .None && a.r#is is .None && !a.counts && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places)?
 }
 
@@ -36,6 +55,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
     r.line = .Some(l)
     r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
+    note_curved(mut r, [Predictor { name: x.clone(), place: 0, category: false, groups: [], first: 0 }], .None, [b.x.clone()]) { columns => (try bstats.Regression.fit(columns, b.y)).ok() }
     for text in a.at {
         let named = if text.starts_with("$x=") { std.text.splitn(text, "=", 2)[1].clone() } else { text.clone() }
         let at = number_in(named.trim()) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$text` is not a value of `$x`", suggest: "--at 40" }
@@ -65,9 +85,14 @@ priv fn note_outside(mut r: Report, name: str, x: f64) {
 /// Categories, or several predictors at once.
 priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
     let place = t.find(a.y, "--y")?
-    let y = if a.r#is is .Some(yes) { hits(t, place, yes) } else { numbers_or_words(t, place, "--y", CHANCE)? }
+    // With --event, --is says when that one happened.
+    let chosen: Option<str> = if a.event is .Some(_) { .None } else { a.r#is.clone() }
+    let r = Report.new()
+    let ends: Option<Endings> = if a.event is .Some(event) { .Some(endings(mut r, t, event, a.r#is)?) } else { .None }
+    let y = if chosen is .Some(yes) { hits(t, place, yes) } else if ends is .Some(_) { t.numbers(place, "--y")? } else { numbers_or_words(t, place, "--y", CHANCE)? }
     let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else { [] }
-    if a.r#is is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
+    if chosen is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
+    let inside: Option<u64> = if a.within is .Some(name) { .Some(t.find(name, "--within")?) } else { .None }
     let numbers: Vec<Vec<Option<f64>>> = []
     let predictors: Vec<Predictor> = []
     for i in 0..places.len() {
@@ -82,10 +107,11 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
         let whole = y[row] is .Some(_)
         for i in 0..places.len() { if is_missing(t.cell(row, places[i])) { whole = false } }
         if per.len() > 0 && per[row] is .None { whole = false }
+        if inside is .Some(c) && is_missing(t.cell(row, c)) { whole = false }
+        if ends is .Some(e) && e.happened[row] is .None { whole = false }
         if whole { used.push(row) }
     }
     if used.len() == 0 { fail Problem { code: "no_rows", at: "--x", message: "no row has a value for all of these columns", suggest: "leave out the one with most missing. `bstats describe FILE` counts them" } }
-    let r = Report.new()
     r.rows = .Some(Rows { read: t.rows, used: used.len() })
     note_missing(mut r, t.rows - used.len(), "had no value for ${listed_or(a)}")
 
@@ -98,13 +124,14 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
             if s.min == s.max { fail Problem { code: "no_spread", at: "--x", message: "`${a.x[i]}` is ${given(s.min)} in every row that is used, so there is no telling what it adds", suggest: "leave it out" } }
             r.numbers.push(move s)
             note_codes(mut r, a.x[i], values)
-            columns.push(move values)
+            if a.curve.contains(a.x[i]) { add_curve(mut predictors[i], values, mut columns)? } else { columns.push(move values) }
         }
     }
     for w in a.reference { let (name, _) = reference_of(w)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x $name, and --category $name if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
     let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
-    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
+    if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
+    if ends is .Some(e) { hazards(mut r, a, e, predictors, i, columns, ys, [e.happened[row] ?? false for row in used], a.strata(t, used, inside))?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
     if a.counts { rates(mut r, a, predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, used)?; return r }
     note_kind(mut r, a.y, ys)
@@ -119,13 +146,21 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
         let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
         r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. R² ${share(m.r_squared)}, or ${share(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
     }
-    r.model = .Some(Model { intercept: at_zero(m.intercept, m.coefficients, i), residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })
+    r.model = .Some(Model { intercept: at_zero(m.intercept, m.coefficients, predictors, i), residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })
     if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
     note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.Regression.fit(all, ys)).ok() }
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), next: .Some(m.next_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
     }
     r
+}
+
+priv fn FitArgs.strata(a: FitArgs, t: Table, used: [u64], column: Option<u64>) -> Option<Strata> {
+    let c = column ?? return .None
+    let (names, places): (Vec<str>, Map<str, u64>) = ([], Map.new())
+    let of = [place_of(mut names, mut places, t.cell(row, c)) for row in used]
+    .Some(Strata { name: (a.within ?? "").clone(), groups: names, of })
 }
 
 priv fn note_not_corrected(mut r: Report) {
@@ -166,10 +201,11 @@ priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i:
     answer(mut r, a, m, says, predictors, i)?
     let found = m.overall_test()
     r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}. A row with $what gets higher odds than one without in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
-    r.logistic = .Some(LogisticModel { yes: m.yes, n: m.n, intercept: at_zero(m.intercept, m.coefficients, i), r_squared: m.r_squared, concordance: m.concordance })
+    r.logistic = .Some(LogisticModel { yes: m.yes, n: m.n, intercept: at_zero(m.intercept, m.coefficients, predictors, i), r_squared: m.r_squared, concordance: m.concordance })
     let fewer = std.num.min(hits, n - hits)
     if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_rows", "there are only $fewer rows ${if hits * 2 <= n { "with" } else { "without" }} $what for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns") }
     note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.LogisticRegression.fit(all, [y > 0.5 for y in ys])).ok() }
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), chance: .Some(m.chance_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
     }
@@ -197,12 +233,13 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
     let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
     let many = "Counts vary ${short(m.dispersion)} times as much as independent events would"
     r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. ${effect_text(found.effect)}. $many", found: move found })
-    r.poisson = .Some(PoissonModel { events: m.events, n: m.n, per: unit.clone(), intercept: at_zero(m.intercept, m.coefficients, i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
+    r.poisson = .Some(PoissonModel { events: m.events, n: m.n, per: unit.clone(), intercept: at_zero(m.intercept, m.coefficients, predictors, i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
     if a.spread is .Poisson && m.dispersion > 1.0 && bstats.dist.p_value(bstats.dist.ChiSquared { df: m.df }, m.dispersion * m.df, .Greater) < 0.05 { r.note("more_spread", "counts vary ${short(m.dispersion)} times as much as --spread poisson takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
     note_one_row(mut r, a.y, m, ys, used)
     if m.events < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only ${counted(m.events, "event")} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better", "use fewer --x columns") }
     if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
     note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.PoissonRegression.fit(all, [y.to_u64() for y in ys], per, a.spread)).ok() }
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), rate: .Some(m.rate_at(xs, a.level)?), of: "${a.y}${if unit != "" { " for each 1 of $unit" } else { "" }}" } } catch { e => fail explained(e, "--at") })
     }
@@ -244,6 +281,8 @@ priv fn listed_or(a: FitArgs) -> str {
     let names = a.x.clone()
     names.push(a.y.clone())
     if a.per is .Some(unit) { names.push(unit.clone()) }
+    if a.event is .Some(event) { names.push(event.clone()) }
+    if a.within is .Some(name) { names.push(name.clone()) }
     if names.len() == 2 { "`${names[0]}` or for `${names[1]}`" } else { "one or more of ${listed(names)}" }
 }
 
@@ -321,6 +360,13 @@ impl Fitted for bstats.PoissonRegression {
     fn many(m: bstats.PoissonRegression) -> u64 { m.coefficients.len() }
 }
 
+impl Fitted for bstats.CoxRegression {
+    fn change(m: bstats.CoxRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.CoxRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.CoxRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.CoxRegression) -> u64 { m.coefficients.len() }
+}
+
 /// How answers of a kind of model are said: `number` and `groups` go before the name of a column, `to` between two
 /// groups, and `of` is what the model is about. `ratio` is empty when changes are differences.
 struct Wording { number: str, groups: str, to: str, any: str, of: str, ratio: str }
@@ -344,12 +390,82 @@ priv fn answer<M: Fitted>(mut r: Report, a: FitArgs, m: M, says: Wording, predic
             continue
         }
         let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
+        if p.curve is .Some(c) {
+            along(mut r, a, m, says, p, c, columns, equal)?
+            continue
+        }
         for k in 0..columns.len() { r.answers.push(one(says, p, k, change_in(m, [if c == columns[k] { 1.0 } else { 0.0 } for c in 0..m.many()], a.level, says, [p.clone()])?, "", equal)) }
         if columns.len() > 1 && predictors.len() > 1 {
             let found = told(try m.part(columns))?
             r.categories.push(CategoryAnswer { says: "${says.any} between the ${p.groups.len()} groups of ${p.name}$equal: ${p_text(found.p)}${if says.ratio == "" { ". ${effect_text(found.effect)}" } else { "" }}", category: p.name.clone(), found: move found })
         }
         note_overlap(mut r, p, told(try m.wider(columns))?)
+    }
+}
+
+/// Adds the columns of a curve through these values.
+priv fn add_curve(mut p: Predictor, values: [f64], mut columns: Vec<Vec<f64>>) fails { Problem } {
+    let c = try { bstats.Curve.from_slice(values)? } catch {
+        bstats.Error.TooFew { .. } => fail Problem { code: "too_few", at: "--curve", message: "`${p.name}` has too few different values to tell a curve from a straight line", suggest: "leave out --curve ${p.name}, or --category ${p.name} to compare its values as groups" }
+        e => fail explained(e, "--curve")
+    }
+    for x in c.columns(values) { columns.push(x.clone()) }
+    p.quartiles = try { quarters(bstats.Sorted.from_slice(values)?) } catch { e => fail explained(e, "--curve") }
+    p.curve = .Some(move c)
+}
+
+/// The quartiles and the median, without repeats.
+priv fn quarters(s: bstats.Sorted) -> Vec<f64> {
+    let (q1, q3) = s.quartiles()
+    let out: Vec<f64> = []
+    for x in [q1, s.median(), q3] { if !out.contains(x) { out.push(x) } }
+    // Half or more can have the same value.
+    if out.len() < 2 { out = [s.min(), s.max()] }
+    out
+}
+
+/// What y does along a curve: whether it changes at all, whether it takes a curve to say how, and how much it changes from
+/// one quartile to the next.
+priv fn along<M: Fitted>(mut r: Report, a: FitArgs, m: M, says: Wording, p: Predictor, c: bstats.Curve, columns: [u64], equal: str) fails { Problem } {
+    for k in 1..p.quartiles.len() {
+        let (from, to) = (p.quartiles[k - 1], p.quartiles[k])
+        let weights = Vec.filled<f64>(m.many(), 0.0)
+        p.put(c.step(from, to), mut weights)
+        let f = change_in(m, weights, a.level, says, [p.clone()])?
+        let (this, that) = (given(to), given(from))
+        let text = sentence("${says.groups} ${p.name}, $this ${says.to} $that$equal", f, .None, true)
+        r.answers.push(Answer { says: text, a: this, b: that, by: p.name.clone(), finding: if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }, p_adjusted: .None })
+    }
+    if equal != "" {
+        let found = told(try m.part(columns))?
+        r.categories.push(CategoryAnswer { says: "Any relation of ${says.of} with ${p.name}$equal: ${p_text(found.p)}", category: p.name.clone(), found: move found })
+    }
+    let bent = told(try m.part([p.first + j for j in c.bends()]))?
+    r.curves.push(CurveAnswer { says: "Whether a curve of ${p.name} fits better than a straight line$equal: ${p_text(bent.p)}", column: p.name.clone(), knots: c.knots().to_vec(), found: move bent })
+    note_overlap(mut r, p, told(try m.wider(columns))?)
+}
+
+/// A curve that explains less than this of what is left is not worth a note, however sure it is.
+priv const LEAST_BEND: f64 = 0.01
+
+/// Says which numbers y seems to follow along a curve, when the model takes them to be straight. `refit` fits the same
+/// model to more columns.
+priv fn note_curved<M: Fitted>(mut r: Report, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) {
+    let all = columns.to_vec()
+    let bends: Vec<(str, Vec<u64>)> = []
+    for at in 0..predictors.len() {
+        let p = predictors[at].clone()
+        if p.category || p.curve is .Some(_) || (i is .Some(both) && (at == both.a || at == both.b)) { continue }
+        let c = (try bstats.Curve.from_slice(columns[p.first])).ok() ?? continue
+        let own = c.columns(columns[p.first])
+        bends.push((p.name.clone(), [all.len() + k for k in 0..own.len() - 1]))
+        for k in 1..own.len() { all.push(own[k].clone()) }
+    }
+    if bends.len() == 0 { return }
+    let m = refit(all) ?? return
+    for (name, at) in bends {
+        let found = (try m.part(at)).ok() ?? continue
+        if found.p < 0.05 / bends.len().to_f64() && found.effect.named().1 >= LEAST_BEND { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(found.p)})", "--curve $name") }
     }
 }
 
@@ -412,8 +528,9 @@ priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
             given[which] = true
             let p = predictors[which].clone()
             if !p.category {
-                xs[p.first] = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`", suggest: "--at \"$example\"" }
-                note_outside(mut r, name, xs[p.first])
+                let x = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`", suggest: "--at \"$example\"" }
+                p.put(p.row(x), mut xs)
+                note_outside(mut r, name, x)
                 continue
             }
             let g = p.groups.find_index({ n => n == value }) ?? fail Problem { code: "unknown_group", at: "--at", message: "`$name` has no group `$value`. It has ${listed(p.groups)}", suggest: "--at \"$example\"" }

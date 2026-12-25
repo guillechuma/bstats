@@ -150,6 +150,125 @@ test "regression of counts" {
     }
 }
 
+test "waits" {
+    verify.property(seed: 24, trials: 3000) { mut t =>
+        let o = options(mut t)
+        let lengths: Vec<Vec<f64>> = [{ let n = t.pick(9); [x.abs() for x in numbers(mut t, n)] } for _ in 0..t.pick(4) + 1]
+        let happened: Vec<Vec<bool>> = [[t.pick(3) > 0 for _ in l] for l in lengths]
+        t.show("lengths", lengths)
+        t.show("happened", happened)
+        t.show("options", o)
+        let all: Vec<bstats.Waits> = []
+        for g in 0..lengths.len() { all.push((try bstats.Waits.from_lists(lengths[g], happened[g])).ok() ?? return true) }
+        let until = { let g = t.pick(all.len()); let row = t.pick(lengths[g].len()); lengths[g][row] }
+        t.show("until", until)
+        for w in all {
+            let last = 1.0
+            for s in w.steps { if !(s.remaining >= 0.0 && s.remaining < last && s.events > 0 && s.waiting >= s.events) { return false }; last = s.remaining }
+            for p in [0.25f64, 0.5] { if (try w.quantile(p, o.level)) is .Ok(q) && !(q.interval.low <= q.interval.high && q.interval.low.is_finite() && (q.value ?? 0.0).is_finite()) { return false } }
+            if (try w.waiting_at(until, o.level)) is .Ok(e) && !(sane(e) && e.interval.low >= 0.0 && e.interval.high <= 1.0) { return false }
+            if (try w.average_until(until, o.level)) is .Ok(e) && !(sane(e) && e.value >= 0.0 && e.value <= until * (1.0 + 1.0e-12)) { return false }
+        }
+        overall(try bstats.log_rank_test(all)) && (all.len() < 2 || finding(try bstats.average_wait_test(all[0], all[1], until, o)))
+    }
+}
+
+test "waits within strata" {
+    verify.property(seed: 26, trials: 2500) { mut t =>
+        let n = t.pick(16)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let waits = [x.abs() for x in numbers(mut t, n)]
+        let happened = [t.pick(4) > 0 for _ in 0..n]
+        let within = [t.pick(3) for _ in 0..n]
+        t.show("columns", columns)
+        t.show("waits", waits)
+        t.show("happened", happened)
+        t.show("within", within)
+        t.show("options", o)
+        // The first half against the second one.
+        let strata: Vec<Vec<Option<bstats.Waits>>> = [[{
+            let rows = [i for i in 0..n if within[i] == s && (2 * i < n) == (g == 0)]
+            (try bstats.Waits.from_lists([waits[i] for i in rows], [happened[i] for i in rows])).ok()
+        } for g in 0..2u64] for s in 0..3u64]
+        if !overall(try bstats.log_rank_within_test(strata)) { return false }
+        let r = (try bstats.CoxRegression.fit_within(columns, waits, happened, within)).ok() ?? return true
+        let (at, time, group) = (numbers(mut t, columns.len()), waits[t.pick(n)], t.pick(3))
+        t.show("at", at)
+        t.show("time and group", (time, group))
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && agreeing(try r.hazard_ratio_test(0, o))
+            && match (try r.waiting_at(time, at, o.level, group)) { .Ok(e) => sane(e) && e.interval.low >= 0.0 && e.interval.high <= 1.0, .Err(_) => true }
+            && match (try r.steady_test([0])) { .Ok(s) => s.p >= 0.0 && s.p <= 1.0 && s.statistic >= 0.0, .Err(_) => true }
+    }
+}
+
+test "curves" {
+    verify.property(seed: 27, trials: 3000) { mut t =>
+        let n = t.pick(16)
+        let (xs, y, o) = (numbers(mut t, n), numbers(mut t, n), options(mut t))
+        t.show("xs", xs)
+        t.show("y", y)
+        let c = (try bstats.Curve.from_slice(xs, t.pick(5) + 3)).ok() ?? return true
+        let columns = c.columns(xs)
+        if !columns.all({ x => x.all({ v => v.is_finite() }) }) { return false }
+        let far = { let family = t.pick(8); number(mut t, family) }
+        t.show("far", far)
+        let line = match (try bstats.Regression.fit(columns, y)) { .Ok(r) => agreeing(try r.weighted_test(c.step(xs[0], xs[n - 1]), o)) && overall(try r.together_test(c.bends())) && match (try r.next_at(c.row(far), o.level)) { .Ok(e) => sane(e), .Err(_) => true }, .Err(_) => true }
+        line && match (try bstats.LogisticRegression.fit(columns, [v > 0.0 for v in y])) { .Ok(r) => agreeing(try r.weighted_test(c.step(xs[0], xs[n - 1]), o)) && overall(try r.together_test(c.bends())), .Err(_) => true }
+    }
+}
+
+test "smooth curves" {
+    verify.property(seed: 29, trials: 3000) { mut t =>
+        let n = t.pick(10)
+        let xs = numbers(mut t, n)
+        let (at, width) = ({ let family = t.pick(9); number(mut t, family) }, { let family = t.pick(9); number(mut t, family) })
+        t.show("xs", xs)
+        t.show("at and width", (at, width))
+        let all: Vec<Result<bstats.Density, bstats.Error>> = [try bstats.Density.from_slice(xs), try bstats.Density.with_width(xs, width)]
+        all.all({ r => match r {
+            .Ok(d) => { let (low, high) = d.range(); d.width > 0.0 && d.at(at).is_finite() && d.at(at) >= 0.0 && low <= high && d.points(low, high, 9).all({ q => q.0.is_finite() && q.1.is_finite() && q.1 >= 0.0 }) }
+            .Err(_) => true
+        } })
+    }
+}
+
+test "the same within a margin" {
+    verify.property(seed: 28, trials: 3000) { mut t =>
+        let (n, m, o) = (t.pick(9), t.pick(9), options(mut t))
+        let (a, b) = (numbers(mut t, n), numbers(mut t, m))
+        let margin = { let family = t.pick(9); number(mut t, family) }
+        t.show("a", a)
+        t.show("b", b)
+        t.show("margin and level", (margin, o.level))
+        let all: Vec<Result<bstats.Equivalence, bstats.Error>> = [
+            try bstats.equivalence_test(margin, o.level) { o => bstats.welch_test(a, b, o)? }, try bstats.equivalence_test(margin, o.level) { o => bstats.mann_whitney_test(a, b, o)? }
+            try bstats.equivalence_test(margin, o.level, margin) { o => bstats.mean_test(a, o)? }
+        ]
+        all.all({ r => match r { .Ok(e) => sane(e.estimate) && e.p >= 0.0 && e.p <= 1.0, .Err(_) => true } })
+    }
+}
+
+test "regression of hazards" {
+    verify.property(seed: 25, trials: 2000) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let waits = [x.abs() for x in numbers(mut t, n)]
+        let happened = [t.pick(4) > 0 for _ in 0..n]
+        t.show("columns", columns)
+        t.show("waits", waits)
+        t.show("happened", happened)
+        t.show("options", o)
+        let r = (try bstats.CoxRegression.fit(columns, waits, happened)).ok() ?? return true
+        let (at, weights, time) = (numbers(mut t, columns.len()), numbers(mut t, columns.len()), waits[t.pick(n)])
+        t.show("at", at)
+        t.show("weights", weights)
+        t.show("time", time)
+        r.concordance >= 0.0 && r.concordance <= 1.0 && r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.hazard_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
+            && match (try r.waiting_at(time, at, o.level)) { .Ok(e) => sane(e) && e.interval.low >= 0.0 && e.interval.high <= 1.0, .Err(_) => true }
+            && match (try r.steady_test([0])) { .Ok(s) => s.p >= 0.0 && s.p <= 1.0 && s.statistic >= 0.0, .Err(_) => true }
+    }
+}
+
 test "interactions" {
     verify.property(seed: 22, trials: 2000) { mut t =>
         let n = t.pick(14)
@@ -191,6 +310,7 @@ test "plans and corrections" {
         let powers: Vec<Result<f64, bstats.Error>> = [
             try bstats.means_power(effect, n, m, o), try bstats.mean_power(effect, n, o), try bstats.groups_power(means, effect, n, o.level)
             try bstats.proportions_power(effect, 0.3, n, m, o), try bstats.correlation_power(effect, n, o)
+            try bstats.hazards_power(effect, m.to_f64(), 0.5, o), try bstats.hazards_power(2.0, m.to_f64(), effect, o)
         ]
         let ps = [t.pick(101).to_f64() / 100.0 for _ in 0..k]
         let corrected = [bstats.Adjustment.Holm, .Bonferroni, .None].all({ how => match (try bstats.adjust(ps, how)) { .Ok(q) => (for i in 0..k { if q[i] < ps[i] || q[i] > 1.0 { break false } } else { true }), .Err(_) => true } })

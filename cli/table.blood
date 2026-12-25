@@ -62,6 +62,18 @@ priv fn text_of(data: [u8], span: csv.FieldSpan) -> str {
 
 pub fn Table.cell(t: Table, row: u64, column: u64) -> view str { t.cells[row * t.names.len() + column] }
 
+/// The positions of columns for an option that is repeated for each one.
+fn Table.find_each(t: Table, names: [str], at: str) -> Vec<u64> fails { Problem } {
+    for name in names {
+        let parts: Vec<str> = [part.trim() for part in name.split(",")]
+        if parts.len() > 1 && !t.names.contains(name) && parts.all({ part => t.names.contains(part) }) {
+            let each: Vec<str> = ["$at $part" for part in parts]
+            fail Problem { code: "unknown_column", at: at.clone(), message: "`$name` is ${parts.len()} columns, and $at takes one each time", suggest: std.text.join(each, " ") }
+        }
+    }
+    [t.find(name, at)? for name in names]
+}
+
 /// The position of a column. `at` is the option that named it.
 pub fn Table.find(t: Table, name: str, at: str) -> u64 fails { Problem } {
     for i in 0..t.names.len() { if t.names[i] == name { return i } }

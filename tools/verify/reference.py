@@ -140,8 +140,18 @@ def run(c):
             v={"means":lambda:smw.TTestIndPower().power(q[0],q[1],al,q[2]/q[1],alternative=s),"mean":lambda:smw.TTestPower().power(q[0],q[1],al,alternative=s),
                "groups":lambda:smw.FTestAnovaPower().power(np.std(q[2:])/q[0],q[1]*len(q[2:]),al,len(q[2:])),
                "props":lambda:smp.power_proportions_2indep(q[0]-q[1],q[1],q[2],q[3]/q[2],al,alternative=s,return_results=False),
+               "hazards":lambda:smw.NormalIndPower(ddof=0).power(math.log(q[0]),q[1]*q[2]*(1-q[2]),al,ratio=0,alternative=s),
                "corr":lambda:smw.NormalIndPower(ddof=3).power(math.atanh(q[0]),q[1],al,ratio=0,alternative=s)}[n](); o["statsmodels|power "+n]=float(v)
         go(d)
+    elif k=="same":
+        a,b,more=[np.array(g) for g in c["groups"]]; d=c["against"]
+        def tost():
+            put("statsmodels",same__welch__p=sm.stats.ttost_ind(a,b,-d,d,usevar="unequal")[0],same__pooled__p=sm.stats.ttost_ind(a,b,-d,d)[0],same__paired__p=sm.stats.ttost_paired(more,a,-d,d)[0],same__t__p=sm.stats.DescrStatsW(a).ttost_mean(.25-d,.25+d)[0])
+        go(tost)
+    elif k=="density":
+        def kde():
+            h=c["q"][3]/a.std(ddof=1); f=stats.gaussian_kde(a,bw_method=h); put("scipy",**{f"density__own{j}":f(u)[0] for j,u in enumerate(c["q"][:3])})
+        go(kde)
     elif k=="fitted":
         def d():
             for name,D,fixed,names in (("normal",stats.norm,{},(None,"mean","sd")),("exp",stats.expon,{"floc":0},(None,"mean")),("lnorm",stats.lognorm,{"floc":0},("sd",None,"mean")),("gamma",stats.gamma,{"floc":0},("shape",None,"scale")),("weibull",stats.weibull_min,{"floc":0},("shape",None,"scale"))):

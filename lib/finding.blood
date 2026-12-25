@@ -20,15 +20,15 @@ pub struct Estimate {
 /// What an estimate is about.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, RateRatio }
+pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, RateRatio, HazardRatio }
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, McNemarExact, ShapiroWilk, Levene }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, McNemarExact, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
-@derive(Copy, Eq, Show, std.Json)
-@std.Json(rename_all: "snake_case")
+/// In JSON it is its name with its size, such as `{"hedges_g":0.52}`.
+@derive(Copy, Eq, Show)
 pub enum Effect {
     /// The difference in standard deviations, corrected for small samples (Hedges' g).
     HedgesG(f64)
@@ -43,6 +43,9 @@ pub enum Effect {
     McFaddenRSquared(f64)
     /// The share of the deviance of counts that the predictors take away.
     DevianceRSquared(f64)
+    /// About the share of the variation in hazards that the groups or predictors account for, as the events show it
+    /// (O'Quigley, Xu and Stare).
+    EventRSquared(f64)
     /// The share of the variation that the groups account for, without the part that chance adds.
     OmegaSquared(f64)
     /// The share of the variation left by the other category that this one accounts for, without the part that
@@ -56,6 +59,50 @@ pub enum Effect {
     PartialEtaSquared(f64)
     /// How much subjects agree on the order of the times, from 0 to 1.
     KendallsW(f64)
+}
+
+/// What it is called in JSON, and its size.
+pub fn Effect.named(e: Effect) -> (str, f64) {
+    match e {
+        .HedgesG(x) => ("hedges_g", x)
+        .Superiority(x) => ("superiority", x)
+        .RSquared(x) => ("r_squared", x)
+        .PartialRSquared(x) => ("partial_r_squared", x)
+        .McFaddenRSquared(x) => ("mc_fadden_r_squared", x)
+        .DevianceRSquared(x) => ("deviance_r_squared", x)
+        .EventRSquared(x) => ("event_r_squared", x)
+        .OmegaSquared(x) => ("omega_squared", x)
+        .PartialOmegaSquared(x) => ("partial_omega_squared", x)
+        .EpsilonSquared(x) => ("epsilon_squared", x)
+        .CramersV(x) => ("cramers_v", x)
+        .PartialEtaSquared(x) => ("partial_eta_squared", x)
+        .KendallsW(x) => ("kendalls_w", x)
+    }
+}
+
+/// The effect with a name that [[Effect.named]] gives.
+priv fn effect_named(name: str, x: f64) -> Option<Effect> {
+    for e in [Effect.HedgesG(x), .Superiority(x), .RSquared(x), .PartialRSquared(x), .McFaddenRSquared(x), .DevianceRSquared(x), .EventRSquared(x), .OmegaSquared(x), .PartialOmegaSquared(x), .EpsilonSquared(x), .CramersV(x), .PartialEtaSquared(x), .KendallsW(x)] {
+        if e.named().0 == name { return .Some(e) }
+    }
+    .None
+}
+
+impl std.Json for Effect {
+    fn to_json(e: Effect, mut out: [u8], mut at: u64) {
+        let (name, x) = e.named()
+        let one: Map<str, f64> = Map.new()
+        one.insert(move name, x)
+        std.Json.to_json(one, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Effect fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Effect fails { std.json.Bad } {
+        let start = at
+        let one: Map<str, f64> = std.Json.from_json_at(bytes, mut at, depth)?
+        if one.len() == 1 && effect_named(one.keys_view()[0], one.values_view()[0]) is .Some(e) { return e }
+        fail std.json.Bad { at: start, expected: "the name of one effect with its size", found: .Other }
+    }
+    fn absent() -> Effect fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an effect", found: .Missing } }
 }
 
 /// The answer of a test: what was estimated, how sure it is, how large, and how surprising.

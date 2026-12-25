@@ -1,0 +1,58 @@
+/// The shape of numbers as a smooth curve.
+namespace bstats
+
+/// How common values are along the number line: each value counts for its neighborhood too, less so further away (a kernel density
+/// estimate with a normal kernel). The area under the curve between two places is about the share of values there.
+///
+///     let d = bstats.Density.from_slice(mass)?
+///     d.at(3500.0)
+///     let (low, high) = d.range()
+///     for (x, y) in d.points(low, high, 101) { .. }
+@derive(Eq, Show)
+pub struct Density {
+    priv values: Sorted
+    /// The standard deviation of the neighborhood of each value, or bandwidth. A smaller one shows more detail, and more accidents.
+    pub width: f64
+}
+
+/// A curve with a width that suits how many values there are and how far apart, by Silverman's rule: 0.9 times the smaller of the
+/// standard deviation and the interquartile range / 1.34, divided by the fifth root of n. That is made for a single peak, and
+/// flattens several. Fails with `.NoSpread` when all values are equal.
+pub fn Density.from_slice(xs: [f64]) -> Density fails { Error } {
+    check_to_square(xs, 2)?
+    let s = Sorted.from_slice(xs)?
+    if s.min() == s.max() { fail .NoSpread }
+    let sd = sd(xs)?
+    let middle = s.iqr() / 1.34
+    let spread = if middle > 0.0 { sd.min(middle) } else { sd }
+    Density.with_width(xs, 0.9 * spread * xs.len().to_f64().pow(-0.2))?
+}
+
+/// A curve where each value counts for this neighborhood.
+pub fn Density.with_width(xs: [f64], width: f64) -> Density fails { Error } {
+    check_to_square(xs, 1)?
+    if !(width >= 1.0 / TO_SQUARE && width <= TO_SQUARE) { fail .OutOfRange { name: "width", value: width, low: 1.0 / TO_SQUARE, high: TO_SQUARE } }
+    Density { values: Sorted.from_slice(xs)?, width }
+}
+
+/// How high the curve is at `x`.
+pub fn Density.at(d: Density, x: f64) -> f64 {
+    let xs = d.values.as_slice()
+    // What is further away than this adds less than the smallest number there is.
+    let near = 39.0 * d.width
+    let total = Sum.new()
+    for i in d.values.count_below(x - near)..d.values.count_at_most(x + near) {
+        let u = (x - xs[i]) / d.width
+        total.push((-0.5 * u * u).exp())
+    }
+    total.total() / (xs.len().to_f64() * d.width * (2.0 * std.f64.PI).sqrt())
+}
+
+/// From where to where there is something to see: 3 widths below the lowest value and above the highest one.
+pub fn Density.range(d: Density) -> (f64, f64) { (d.values.min() - 3.0 * d.width, d.values.max() + 3.0 * d.width) }
+
+/// `n` places at equal distances from `low` to `high`, and how high the curve is there. Use the same ones for curves to compare.
+pub fn Density.points(d: Density, low: f64, high: f64, n: u64) -> Vec<(f64, f64)> {
+    let last = std.num.max(n, 2) - 1
+    [{ let x = if i == last { high } else { low + (high - low) * (i.to_f64() / last.to_f64()) }; (x, d.at(x)) } for i in 0..last + 1]
+}

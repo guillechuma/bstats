@@ -30,6 +30,21 @@ pub struct Numbers {
     @std.Json(omit_empty) quantiles: Vec<Quantile> = []
     @std.Json(omit_empty) geometric: Option<bstats.Geometric> = .None
     @std.Json(omit_empty) histogram: Option<Histogram> = .None
+    @std.Json(omit_empty) density: Option<Shape> = .None
+}
+
+/// A smooth curve: `height[i]` is how common values are around `at[i]`, and the area under all of it is 1.
+@derive(std.Json)
+pub struct Shape { width: f64, at: Vec<f64>, height: Vec<f64> }
+
+/// One mark for each place, from low to high.
+priv fn Shape.drawn(s: Shape) -> str {
+    let marks = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+    let top: f64 = 0.0
+    for h in s.height { top = top.max(h) }
+    // Every value can lie between two places.
+    if top == 0.0 { return std.text.join([" " for _ in s.height], "") }
+    std.text.join([marks[(8.0 * h / top).round().to_u64()].clone() for h in s.height], "")
 }
 
 @derive(Copy, std.Json)
@@ -87,7 +102,13 @@ pub struct Answer {
     @std.Json(omit_empty) within: str = ""
     @std.Json(flatten) finding: bstats.Finding
     @std.Json(omit_empty) p_adjusted: Option<f64>
+    /// Whether the difference is too small to matter, when a margin was given.
+    @std.Json(omit_empty) equivalence: Option<Same> = .None
 }
+
+/// Whether the true value is within `margin` of what is tested against.
+@derive(Copy, std.Json)
+pub struct Same { margin: f64, p: f64, @std.Json(omit_empty) p_adjusted: Option<f64> = .None, interval: bstats.Interval }
 
 /// An answer about several groups at once.
 @derive(std.Json)
@@ -102,6 +123,10 @@ pub struct CategoryAnswer {
     /// The first group minus the second on average over the other category, when `compare` finds just two.
     @std.Json(omit_empty) difference: Option<bstats.Finding> = .None
 }
+
+/// Whether y follows a number along a curve. `knots` are where its pieces meet.
+@derive(std.Json)
+pub struct CurveAnswer { says: str, column: str, knots: Vec<f64>, @std.Json(flatten) found: bstats.Overall }
 
 /// Whether the difference one category makes depends on the other.
 @derive(std.Json)
@@ -122,6 +147,34 @@ pub struct LogisticModel { yes: u64, n: u64, intercept: f64, r_squared: f64, con
 @derive(std.Json)
 pub struct PoissonModel { events: u64, n: u64, @std.Json(omit_empty) per: str, intercept: f64, r_squared: f64, dispersion: f64, df: f64 }
 
+/// How well several predictors together say who has an event first.
+@derive(Copy, std.Json)
+pub struct CoxModel { events: u64, n: u64, r_squared: f64, concordance: f64 }
+
+/// How long a group, or everyone, waited for an event.
+@derive(std.Json)
+pub struct WaitSummary {
+    says: str
+    @std.Json(omit_empty) group: str
+    n: u64
+    /// How many had the event while they were seen.
+    events: u64
+    /// How many there would be if all groups had the same hazard.
+    @std.Json(omit_empty) expected: Option<f64>
+    longest: f64
+    /// The time by which half had it. Missing when fewer did.
+    median: Option<f64>
+    median_interval: bstats.Interval
+    @std.Json(omit_empty) waiting: Vec<StillWaiting>
+    /// The average wait when each is cut off at `--until`.
+    @std.Json(omit_empty) average: Option<bstats.Estimate>
+    @std.Json(omit_empty) curve: Vec<bstats.WaitStep>
+}
+
+/// The proportion that waits longer than this.
+@derive(Copy, std.Json)
+pub struct StillWaiting { after: f64, proportion: bstats.Estimate }
+
 /// How well several predictors together give y.
 @derive(Copy, std.Json)
 pub struct Model { intercept: f64, residual_sd: f64, r_squared: f64, adjusted_r_squared: f64, n: u64, df: f64 }
@@ -139,7 +192,7 @@ pub struct Counts {
 }
 
 @derive(std.Json)
-pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) of: str = "" }
+pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) waiting: Option<bstats.Estimate> = .None, @std.Json(omit_empty) after: Option<f64> = .None, @std.Json(omit_empty) of: str = "" }
 
 /// Whether the values of a group, or all of them, look normally distributed.
 @derive(std.Json)
@@ -155,6 +208,7 @@ pub struct Report {
     @std.Json(omit_empty) rows: Option<Rows>
     @std.Json(omit_empty) numbers: Vec<Numbers>
     @std.Json(omit_empty) words: Vec<Words>
+    @std.Json(omit_empty) waits: Vec<WaitSummary> = []
     @std.Json(omit_empty) crosstab: Option<Counts>
     @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
@@ -169,7 +223,9 @@ pub struct Report {
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
+    @std.Json(omit_empty) cox: Option<CoxModel> = .None
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
+    @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
     /// Distributions fitted to a column, from the best to the worst.
@@ -252,6 +308,7 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .McFaddenRSquared(r) => "McFadden's R² ${share(r)}"
         .DevianceRSquared(r) => "Deviance R² ${share(r)}"
         .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation left by the others"
+        .EventRSquared(r) => "This accounts for about ${percent(r)} of the variation in hazards"
         .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
         .PartialOmegaSquared(w) => "It accounts for about ${percent(w)} of the variation left by the rest"
         .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
@@ -315,6 +372,7 @@ priv fn Numbers.more(c: Numbers, mut parts: Vec<str>) {
         }
         parts.push("  $name:\n${std.text.join(bars, "\n")}")
     }
+    if c.density is .Some(s) { parts.push("  $name, from ${within(s.at[0], wide)} to ${within(s.at[s.at.len() - 1], wide)} with a width of ${short(s.width)}:\n  |${s.drawn()}|") }
 }
 
 fn Report.to_text(r: Report) -> str {
@@ -345,6 +403,16 @@ fn Report.to_text(r: Report) -> str {
         let gaps = if w.missing > 0 { ", ${w.missing} missing" } else { "" }
         parts.push("  ${w.column}: ${std.text.join(common, ", ")}$more$gaps")
     }
+    for w in r.waits {
+        parts.push(w.says.clone())
+        for s in w.waiting { let wide = width_of(s.proportion); parts.push("  ${percent_within(s.proportion.value, wide)} still waiting after ${given(s.after)} ${interval_text(s.proportion.interval) { x => percent_within(x, wide) }}") }
+        if w.average is .Some(e) { let wide = width_of(e); parts.push("  ${within(e.value, wide)} on average, with waits cut off at that time ${interval_text(e.interval) { x => within(x, wide) }}") }
+        if w.curve.len() > 0 {
+            let table: Vec<Vec<str>> = [["time", "waiting before", "events", "waiting after"]]
+            for s in w.curve { table.push([given(s.at), "${s.waiting}", "${s.events}", percent(s.remaining)]) }
+            parts.push(aligned(table, 0))
+        }
+    }
     if r.crosstab is .Some(t) {
         let table: Vec<Vec<str>> = [[""]]
         for c in t.columns { table[0].push(c.clone()) }
@@ -371,10 +439,12 @@ fn Report.to_text(r: Report) -> str {
     if r.interaction is .Some(i) { parts.push(i.says.clone()); for c in r.categories { parts.push(c.says.clone()) } }
     for a in r.answers { parts.push(a.says.clone()) }
     if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }
+    for c in r.curves { parts.push(c.says.clone()) }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
     for p in r.predicted {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
+        if p.waiting is .Some(e) { let wide = width_of(e); parts.push("At ${p.at}: ${percent_within(e.value, wide)} still without ${p.of} after ${given(p.after ?? 0.0)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }
         let place = if p.x is .Some(x) { given(x) } else { p.at.clone() }
         if p.chance is .Some(c) { let wide = width_of(c); parts.push("At $place: a chance of ${percent_within(c.value, wide)} ${interval_text(c.interval) { x => percent_within(x, wide) }}") }
         let (m, n) = (p.mean ?? continue, p.next ?? continue)

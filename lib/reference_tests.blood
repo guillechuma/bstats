@@ -43,8 +43,22 @@ struct TwoWayCase { name: str, groups: Vec<Vec<Vec<f64>>>, welch: Vec<Vec<f64>>,
 struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: f64 }
 @derive(std.Json)
 struct RegressionCase { name: str, columns: Vec<Vec<f64>>, y: Vec<f64>, level: f64, each: Vec<Vec<f64>>, whole: Vec<f64>, some: Vec<f64>, at: Vec<f64> }
+/// `still` has a time, the proportion and its interval for each of some times, `quantiles` a proportion, the time and its interval, and
+/// `averages` a time, the average, its error and its interval.
 @derive(std.Json)
-struct Answers { counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct WaitCase { name: str, groups: Vec<WaitGroup>, level: f64, tail: dist.Tail, still: Vec<Vec<Vec<f64>>>, quantiles: Vec<Vec<Vec<Option<f64>>>>, averages: Vec<Vec<f64>>, expected: Vec<f64>, rank: Vec<f64>, apart: Want }
+@derive(std.Json)
+struct WaitGroup { lengths: Vec<f64>, happened: Vec<bool> }
+@derive(std.Json)
+struct HazardCase { name: str, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, within: Vec<u64> = [], tail: dist.Tail, level: f64, q: Vec<f64>, time: f64, weights: Vec<f64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64>, steady: Vec<Vec<f64>> }
+/// Each stratum has all groups, and one without subjects is empty.
+@derive(std.Json)
+struct WithinCase { name: str, strata: Vec<Vec<WaitGroup>>, expected: Vec<f64>, rank: Vec<f64> }
+/// `rows` has the columns at each of `at`.
+@derive(std.Json)
+struct CurveCase { name: str, xs: Vec<f64>, count: u64, knots: Vec<f64>, at: Vec<f64>, rows: Vec<Vec<f64>> }
+@derive(std.Json)
+struct Answers { within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -127,7 +141,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -209,6 +223,7 @@ test "power matches 30-digit integrals and statsmodels" {
             "means" => means_power(of[0], of[1].to_u64(), of[2].to_u64(), o)?
             "proportions" => proportions_power(of[0], of[1], of[2].to_u64(), of[3].to_u64(), o)?
             "correlation" => correlation_power(of[0], of[1].to_u64(), o)?
+            "hazards" => hazards_power(of[0], of[1], of[2], o)?
             _ => groups_power(of[2..], of[0], of[1].to_u64(), c.level)?
         }
         assert near("${c.kind} ${of[0]} p", got, c.power)
@@ -236,6 +251,67 @@ test "regressions of counts match a solver with more digits" {
         let (all, some, at) = (r.overall_test()?, r.together_test([k - 2, k - 1])?, r.rate_at(c.q, c.level)?)
         let got = [r.intercept, r.r_squared, r.dispersion, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 5 || i == 7 { " p" } else { "" }}", got[i], if i < 8 { c.whole[i] } else { c.at[i - 8] }) }
+    }
+}
+
+test "waits match exact fractions and statsmodels" {
+    for c in answers()?.waits {
+        let all = [Waits.from_lists(g.lengths, g.happened)? for g in c.groups]
+        for g in 0..all.len() {
+            for s in c.still[g] {
+                let e = all[g].waiting_at(s[0], c.level)?
+                let got = [e.value, e.interval.low, e.interval.high]
+                for i in 0..3 { assert near("${c.name} group $g after ${s[0]}, $i", got[i], s[i + 1]) }
+            }
+            for s in c.quantiles[g] {
+                let q = all[g].quantile(s[0] ?? 0.5, c.level)?
+                assert q.value == s[1] && q.interval.low == (s[2] ?? std.f64.NAN) && q.interval.high == (s[3] ?? std.f64.INFINITY)
+            }
+            let (want, e) = (c.averages[g].view_of(), all[g].average_until(c.averages[g][0], c.level)?)
+            let got = [e.value, e.error ?? 0.0, e.interval.low, e.interval.high]
+            for i in 0..4 { assert near("${c.name} average of $g, $i", got[i], want[i + 1]) }
+            assert near("${c.name} expected $g", expected_events(all)?[g], c.expected[g])
+        }
+        let f = log_rank_test(all)?
+        assert near("${c.name} rank", f.statistic, c.rank[0]) && near("${c.name} rank p", f.p, c.rank[1]) && f.effect is .EventRSquared(x) && near("${c.name} effect", x, c.rank[2])
+        assert matches("${c.name} apart", average_wait_test(all[0], all[1], c.averages[0][0], TestOptions { tail: c.tail, level: c.level })?, c.apart)
+    }
+}
+
+test "waits compared within strata match exact fractions and statsmodels" {
+    for c in answers()?.within {
+        let strata: Vec<Vec<Option<Waits>>> = [[if g.lengths.len() > 0 { .Some(Waits.from_lists(g.lengths, g.happened)?) } else { .None } for g in groups] for groups in c.strata]
+        let (f, expected) = (log_rank_within_test(strata)?, expected_events_within(strata)?)
+        assert near("${c.name} rank", f.statistic, c.rank[0]) && near("${c.name} rank p", f.p, c.rank[1]) && f.effect is .EventRSquared(x) && near("${c.name} effect", x, c.rank[2])
+        for g in 0..expected.len() { assert near("${c.name} expected $g", expected[g], c.expected[g]) }
+    }
+}
+
+test "curves match exact fractions" {
+    for c in answers()?.curves {
+        let curve = Curve.from_slice(c.xs, c.count)?
+        for i in 0..c.knots.len() { assert near("${c.name} knot $i", curve.knots()[i], c.knots[i]) }
+        let columns = curve.columns(c.at)
+        for i in 0..c.at.len() { for j in 0..columns.len() { assert near("${c.name} column $j at ${c.at[i]}", columns[j][i], c.rows[i][j]) && curve.row(c.at[i])[j] == columns[j][i] } }
+    }
+}
+
+test "regressions of hazards match a solver with more digits" {
+    for c in answers()?.hazards {
+        let r = CoxRegression.fit_within(c.columns, c.waits, c.happened, c.within)?
+        let k = c.columns.len()
+        let o = TestOptions { tail: c.tail, level: c.level }
+        for i in 0..k {
+            assert matches("${c.name} predictor $i", r.hazard_ratio_test(i, o)?, c.each[i])
+            let s = r.steady_test([i])?
+            assert near("${c.name} steady $i", s.statistic, c.steady[i][0]) && near("${c.name} steady $i p", s.p, c.steady[i][1])
+        }
+        assert matches("${c.name} sum", r.weighted_test(c.weights, o)?, c.sum)
+        let steady = r.steady_test([i for i in 0..k])?
+        assert near("${c.name} steady", steady.statistic, c.steady[k][0]) && near("${c.name} steady p", steady.p, c.steady[k][1])
+        let (all, some, at) = (r.overall_test(), r.together_test([k - 2, k - 1])?, r.waiting_at(c.time, c.q, c.level)?)
+        let got = [r.r_squared, r.log_likelihood, r.concordance, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
+        for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
     }
 }
 

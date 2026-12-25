@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -186,6 +186,106 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             let k = c.groups.len()
             if k > 1 { o.overall("cnt.some", try r.together_test([k - 2, k - 1])) }
         }
+        // `groups` has the waits of each group, and `counts` 1 for the ones that ended with the event. `q` has shares of the
+        // longest wait, and then two proportions.
+        "waits" => {
+            let all = [bstats.Waits.from_lists(c.groups[g], [x == 1 for x in c.counts[g]])? for g in 0..c.groups.len()]
+            let least = std.f64.INFINITY
+            for g in 0..all.len() {
+                least = least.min(all[g].longest())
+                for i in 0..4u64 {
+                    let e = all[g].waiting_at(q[i] * all[g].longest(), c.level)?
+                    o.put("km$g.$i.value", e.value)
+                    o.put("km$g.$i.low", e.interval.low)
+                    o.put("km$g.$i.high", e.interval.high)
+                }
+                for i in 4..6u64 {
+                    let w = all[g].quantile(q[i], c.level)?
+                    o.put("wait$g.$i.value", w.value ?? std.f64.INFINITY)
+                    o.put("wait$g.$i.low", w.interval.low)
+                    o.put("wait$g.$i.high", w.interval.high)
+                }
+                if (try all[g].average_until(0.9 * all[g].longest(), c.level)) is .Ok(e) {
+                    o.put("mean$g.value", e.value)
+                    o.put("mean$g.se", e.error ?? 0.0)
+                    o.put("mean$g.low", e.interval.low)
+                    o.put("mean$g.high", e.interval.high)
+                }
+            }
+            let expected = bstats.expected_events(all)?
+            for g in 0..all.len() { o.put("expected$g", expected[g]) }
+            if (try bstats.log_rank_test(all)) is .Ok(f) { o.overall("logrank", .Ok(f)) }
+            if (try bstats.average_wait_test(all[0], all[1], least, t)) is .Ok(f) { o.finding("meandiff", .Ok(f)) }
+        }
+        // `counts` has whether the event happened for each group, and then the stratum of everyone in it.
+        "strata" => {
+            let k = c.groups.len()
+            let strata: Vec<Vec<Option<bstats.Waits>>> = [[{
+                let own = [i for i in 0..c.groups[g].len() if c.counts[k + g][i] == s]
+                (try bstats.Waits.from_lists([c.groups[g][i] for i in own], [c.counts[g][i] == 1 for i in own])).ok()
+            } for g in 0..k] for s in 0..4u64]
+            let expected = bstats.expected_events_within(strata)?
+            for g in 0..k { o.put("expected$g", expected[g]) }
+            // In some, nobody is ever compared.
+            if (try bstats.log_rank_within_test(strata)) is .Ok(f) { o.overall("logrank", .Ok(f)) }
+        }
+        // `a` follows `b` along a curve with this many knots. `q` has three places.
+        "curve" => {
+            let curve = bstats.Curve.from_slice(c.b, c.counts[0][0])?
+            let r = bstats.Regression.fit(curve.columns(c.b), c.a)?
+            for i in 0..curve.knots().len() { o.put("curve.knot$i", curve.knots()[i]) }
+            o.put("curve.r2", r.r_squared)
+            o.overall("curve.bends", try r.together_test(curve.bends()))
+            o.finding("curve.step", try r.weighted_test(curve.step(q[0], q[1]), t))
+            for i in 0..3u64 {
+                let e = r.mean_at(curve.row(q[i]), c.level)?
+                o.put("curve.at$i.value", e.value)
+                o.put("curve.at$i.low", e.interval.low)
+                o.put("curve.at$i.high", e.interval.high)
+            }
+        }
+        // `groups` has two groups, and the first one measured again. `against` is the margin.
+        "same" => {
+            let (a, b, more) = (c.groups[0].view_of(), c.groups[1].view_of(), c.groups[2].view_of())
+            for (k, e) in [
+                ("welch", bstats.equivalence_test(c.against, c.level) { o => bstats.welch_test(a, b, o)? }?), ("pooled", bstats.equivalence_test(c.against, c.level) { o => bstats.pooled_test(a, b, o)? }?)
+                ("paired", bstats.equivalence_test(c.against, c.level) { o => bstats.paired_test(a, more, o)? }?), ("mw", bstats.equivalence_test(c.against, c.level) { o => bstats.mann_whitney_test(a, b, o)? }?)
+                ("t", bstats.equivalence_test(c.against, c.level, 0.25) { o => bstats.mean_test(a, o)? }?), ("signed", bstats.equivalence_test(c.against, c.level) { o => bstats.signed_rank_test(a, more, o)? }?)
+            ] {
+                o.put("same.$k.p", e.p)
+                o.put("same.$k.low", e.estimate.interval.low)
+                o.put("same.$k.high", e.estimate.interval.high)
+            }
+        }
+        // `q` has three places, and a width.
+        "density" => {
+            let (d, own) = (bstats.Density.from_slice(c.a)?, bstats.Density.with_width(c.a, q[3])?)
+            o.put("density.width", d.width)
+            for i in 0..3u64 { o.put("density.at$i", d.at(q[i])); o.put("density.own$i", own.at(q[i])) }
+        }
+        // `groups` has the predictors, `a` the waits, `b` the weights of a sum, `q` where the predictors are and `against` when.
+        // The second list in `counts`, if there is one, has the strata, and the prediction is for stratum 0.
+        "hazards" => {
+            let within: Vec<u64> = if c.counts.len() > 1 { c.counts[1].clone() } else { [] }
+            let r = match (try bstats.CoxRegression.fit_within(c.groups, c.a, [x == 1 for x in c.counts[0]], within)) { .Ok(r) => r, .Err(e) => { o.errors.push("hazards ${e.code()}"); return } }
+            let k = c.groups.len()
+            o.put("cox.r2", r.r_squared)
+            o.put("cox.log", r.log_likelihood)
+            o.put("cox.concordance", r.concordance)
+            o.overall("cox.all", .Ok(r.overall_test()))
+            for i in 0..k {
+                o.put("cox.x$i.log", r.coefficients[i])
+                o.finding("cox.x$i", try r.hazard_ratio_test(i, t))
+                if (try r.steady_test([i])) is .Ok(s) { o.put("cox.steady$i.stat", s.statistic); o.put("cox.steady$i.p", s.p) }
+            }
+            if (try r.steady_test([i for i in 0..k])) is .Ok(s) { o.put("cox.steadyall.stat", s.statistic); o.put("cox.steadyall.p", s.p) }
+            o.finding("cox.sum", try r.weighted_test(c.b, t))
+            let e = r.waiting_at(c.against, c.q, c.level)?
+            o.put("cox.at.value", e.value)
+            o.put("cox.at.low", e.interval.low)
+            o.put("cox.at.high", e.interval.high)
+            if k > 1 { o.overall("cox.some", try r.together_test([k - 2, k - 1])) }
+        }
         "regress" => {
             let r = bstats.Regression.fit(c.groups, c.a)?
             o.put("reg.intercept", r.intercept)
@@ -252,6 +352,7 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             "mean" => bstats.mean_power(q[0], q[1].to_u64(), t)?
             "groups" => bstats.groups_power(q[2..], q[0], q[1].to_u64(), c.level)?
             "props" => bstats.proportions_power(q[0], q[1], q[2].to_u64(), q[3].to_u64(), t)?
+            "hazards" => bstats.hazards_power(q[0], q[1], q[2], t)?
             _ => bstats.correlation_power(q[0], q[1].to_u64(), t)?
         })
         _ => {

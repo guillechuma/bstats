@@ -46,8 +46,18 @@ writes that sentence, because it is what people copy into reports.
 | A geometric distribution counts failures | As in R. The others from 0 do as well, so they can be compared on the same counts |
 | Counts measure their own spread | Events come in clumps. With counts that vary 2 to 5 times as much as independent events, plain Poisson regression had p < 0.05 in 11% to 39% of simulations without a difference. This had about 5%, and 7.7% at worst, with averages of 0.5. With independent events it still had 5% |
 | Student's t and F for counts, and no lowest dispersion | With 6 values in each group, the normal distribution had p < 0.05 in up to 10% of simulations without a difference, and taking the dispersion to be at least 1 in 1.9% |
+| The interval around a curve of waits is Fay's beta product, in its mid-p form | The usual one (log-log) doesn't exist before the first event or after the last, which was up to half of small samples, and one from likelihoods missed the truth 13% of the time before anything had happened. In 27 simulated settings this one always existed, was about as wide, and missed at most 3.6% on each side, where 2.5% was asked for |
+| Hazard ratios by Cox regression, also for two groups | The ratio of the log-rank test's own numbers is too close to 1 for strong differences |
+| A hazard ratio that changes over time gets a note, not another method | It is still an average. `--until` compares average waits, which need no steady ratio, but choosing it because of a test would be a method that switches itself |
+| Which value means that it happened has to be said, unless it is 1 | Files use 1 and 2, or 0 and 1, and guessing wrong turns the answer around |
+| Events at the same time by Efron's method | Breslow's pulls ratios toward 1 when there are many ties |
 | An interaction is asked for, one at a time | Trying them all finds some by chance, and with two of them no single place describes what a column does |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
+| A curve is asked for, and a note says when it would fit better | Bending by itself because of a test would be a method that switches itself. The note needs p < 0.05 after correction and at least 1% more of the variation, because with many rows every relation bends a little |
+| Curves with 4 knots at fixed quantiles | Choosing the number of knots by how well they fit makes the answer look surer than it is. Straight ends keep the few values there from swinging the curve |
+| No loess | `--curve` gives a smooth relation as well, with an interval, a test, and room for other columns |
+| `--margin` needs a number, without a default | What difference matters depends on the subject. A default such as 0.2 standard deviations would be a choice nobody sees |
+| Silverman's rule for the width of a density | It is a formula that anyone can check, and R's default. It flattens several peaks, so there is `--width` |
 | Fixed seed for resampling | The same data gives the same answer |
 
 ## Numbers
@@ -61,7 +71,7 @@ On NIST's eight harder sets every coefficient has at least 14 digits of the exac
 On the hardest, a polynomial of degree 10, R's `lm` gets 7 and statsmodels none. The errors of its coefficients
 have 8 digits, because they are not solved for again.
 
-`tools/verify` compares about 3,000 cases with R, Python and NIST's certified data. Where they disagree, exact
+`tools/verify` compares about 4,000 cases with R, Python and NIST's certified data. Where they disagree, exact
 fractions or long integrals decide. Two differences have no exact answer, and were settled by simulation:
 
 - **Welch's omega squared** uses the number of observations. R's `effectsize` uses the second degrees of freedom,
@@ -78,12 +88,16 @@ The ends of a likelihood interval are searched for, and version 0.4.0 could stop
 intervals of odds ratios from random files with 12 to 100 rows had one wrong end. A property now asks that an
 interval leaves out 1 exactly when p is low enough, and the search halves its range when Newton's method jumps about.
 
+For Cox regression it found that the interval of a prediction far outside the data was not a number, and for smooth curves that a
+width near the largest number there is gave a range without end.
+
 Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
 fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), density curves and loess, curved relations in `fit`,
-two categories by ranks, times until something happens (survival), fitting beta and uniform distributions, and
-uncertainty for the parameters of a fitted one. Another regression that compares likelihoods
-needs an `Outcome` for `lib/likelihood.blood`: how surprising a value is, and how that changes.
+Repeated measurements in groups or with gaps (mixed models), two categories by ranks, fitting beta and uniform distributions,
+uncertainty for the parameters of a fitted one, equivalence of proportions, and interactions with a curve. For waits: subjects that are seen from
+later on, predictors that change over time, and several kinds of event.
+Another regression that compares likelihoods needs an `Outcome` for `lib/likelihood.blood`, which says how surprising a
+value is and how that changes, or `Outcomes` when rows depend on each other, as in Cox regression.

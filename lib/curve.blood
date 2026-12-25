@@ -1,0 +1,85 @@
+/// Relations that bend, for any regression.
+namespace bstats
+
+/// Lets y follow a number along a smooth curve instead of a straight line. It is a cubic between places called knots, and
+/// straight before the first and after the last one, where there is little data (a natural, or restricted, cubic spline).
+///
+///     let c = bstats.Curve.from_slice(age)?
+///     let r = bstats.Regression.fit(c.columns(age), score)?
+///     r.together_test(c.bends())?.p                         // low when a straight line isn't enough
+///     r.mean_at(c.row(40.0))?
+///     r.weighted_test(c.step(40.0, 60.0))?                  // y at 60 minus y at 40
+///
+/// The first column is the number itself, and the ones after it are what it takes to bend. With other predictors next to
+/// them, the positions and weights are those of the curve's own columns.
+@derive(Eq, Show)
+pub struct Curve { priv knots: Vec<f64> }
+
+/// A curve with its knots where these values have a certain share of the others below them, as Harrell advises. With 3 it can
+/// bend one way or the other, and with 4 also flatten out or turn back. Knots at the same value count once. Fails with
+/// `.TooFew` when fewer than 3 are left, or when there are fewer different values than knots.
+pub fn Curve.from_slice(xs: [f64], knots: u64 = 4) -> Curve fails { Error } {
+    let shares: Vec<f64> = match knots {
+        3 => [0.1, 0.5, 0.9]
+        4 => [0.05, 0.35, 0.65, 0.95]
+        5 => [0.05, 0.275, 0.5, 0.725, 0.95]
+        6 => [0.05, 0.23, 0.41, 0.59, 0.77, 0.95]
+        7 => [0.025, 0.1833, 0.3417, 0.5, 0.6583, 0.8167, 0.975]
+        _ => fail .OutOfRange { name: "knots", value: knots.to_f64(), low: 3.0, high: 7.0 }
+    }
+    check_to_square(xs, 3)?
+    let s = Sorted.from_slice(xs)?
+    let out: Vec<f64> = []
+    for p in shares { let x = s.quantile(p); if out.len() == 0 || x > out[out.len() - 1] { out.push(x) } }
+    // With fewer different values, some bends can't be told from the others.
+    let (seen, last): (u64, f64) = (0, std.f64.NAN)
+    for x in s.as_slice() { if x != last { seen += 1; last = x }; if seen >= out.len() { break } }
+    if seen < out.len() { fail .TooFew { need: out.len(), got: seen } }
+    Curve.from_knots(out)?
+}
+
+/// A curve with its knots at these places. They have to go up, and there have to be 3 or more.
+pub fn Curve.from_knots(knots: [f64]) -> Curve fails { Error } {
+    check_to_square(knots, 3)?
+    for i in 1..knots.len() { if !(knots[i] > knots[i - 1]) { fail .OutOfRange { name: "knot", value: knots[i], low: knots[i - 1], high: std.f64.INFINITY } } }
+    Curve { knots: knots.to_vec() }
+}
+
+pub fn Curve.knots(c: Curve) -> [f64] { c.knots.view_of() }
+
+/// How many columns it takes.
+pub fn Curve.count(c: Curve) -> u64 { c.knots.len() - 1 }
+
+/// The positions of the columns that are 0 for a straight line.
+pub fn Curve.bends(c: Curve) -> Vec<u64> { [j for j in 1..c.count()] }
+
+/// The columns for a regression.
+pub fn Curve.columns(c: Curve, xs: [f64]) -> Vec<Vec<f64>> { [[if j == 0 { x } else { c.bend(j - 1, x) } for x in xs] for j in 0..c.count()] }
+
+/// What the columns have where the number is `x`.
+pub fn Curve.row(c: Curve, x: f64) -> Vec<f64> { [if j == 0 { x } else { c.bend(j - 1, x) } for j in 0..c.count()] }
+
+/// The weights that ask for y at `to` minus y at `from`.
+pub fn Curve.step(c: Curve, from: f64, to: f64) -> Vec<f64> {
+    let (a, b) = (c.row(from), c.row(to))
+    [b[j] - a[j] for j in 0..a.len()]
+}
+
+/// 0 up to knot `j`, then a cubic, and straight after the last knot. In units of all the knots together, so that it is about
+/// as large as the number itself.
+priv fn Curve.bend(c: Curve, j: u64, x: f64) -> f64 {
+    let k = c.knots.len()
+    let (first, before, last) = (c.knots[0], c.knots[k - 2], c.knots[k - 1])
+    let whole = last - first
+    if x <= c.knots[j] { return 0.0 }
+    let (start, end) = ((last - c.knots[j]) / whole, (last - before) / whole)
+    if x > last {
+        // The cubics cancel out here, which would leave only rounding far away.
+        let rest = start * (before - c.knots[j]) / whole
+        return whole * rest * (start + end) + 3.0 * rest * (x - last)
+    }
+    let u = (x - c.knots[j]) / whole
+    let bent = u * u * u
+    if x > before { let v = (x - before) / whole; bent -= v * v * v * start / end }
+    whole * bent
+}

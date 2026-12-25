@@ -1,0 +1,251 @@
+/// `survival`: how long until something happens, when for some it hasn't happened yet. `fit --event` does it with several
+/// columns.
+namespace bstats_cli
+
+/// Fewer expected events than this in a group, and the log-rank test is rough.
+priv const EVENTS_EACH: f64 = 5.0
+
+/// Whether each wait ended with the event, and what the event is called.
+struct Endings { happened: Vec<Option<bool>>, what: str }
+
+priv fn endings(mut r: Report, t: Table, column: str, yes: Option<str>) -> Endings fails { Problem } {
+    let place = t.find(column, "--event")?
+    if yes is .Some(word) {
+        let found = hits(t, place, word)
+        if !found.contains(Option.Some(1.0f64)) { fail not_there(t, place, word) }
+        note_other_outcomes(mut r, t, place, word)
+        return Endings { happened: [if x is .Some(v) { .Some(v > 0.5) } else { .None } for x in found], what: "$column=$word" }
+    }
+    let happened: Vec<Option<bool>> = []
+    for row in 0..t.rows {
+        let cell = t.cell(row, place)
+        if is_missing(cell) { happened.push(.None); continue }
+        let x = number_in(cell)
+        if x != .Some(0.0) && x != .Some(1.0) {
+            let seen: Vec<str> = [c.value.clone() for c in words(t, place).common]
+            fail Problem { code: "unclear_event", at: "--event", message: "`$column` has ${listed(seen)}, so there is no telling which one means that it happened", suggest: "--is with the one that does" }
+        }
+        happened.push(.Some(x == .Some(1.0)))
+    }
+    if !happened.contains(Option.Some(true)) { fail Problem { code: "no_spread", at: "--event", message: "`$column` is never 1, so it didn't happen to anyone while they were seen", suggest: "check that this is the right column" } }
+    Endings { happened, what: column.clone() }
+}
+
+priv fn check_waits(name: str, at: str, waits: [f64]) fails { Problem } {
+    for x in waits { if x < 0.0 { fail Problem { code: "out_of_range", at: at.clone(), message: "`$name` has ${given(x)}, and nobody waits less than 0", suggest: "check how it was worked out, or empty those cells to leave the rows out" } } }
+}
+
+/// The waits of a group, and whether each one ended with the event. `within` has the number of the stratum of each, if there are any.
+struct Waited { name: str, lengths: Vec<f64>, happened: Vec<bool>, within: Vec<u64> = [] }
+
+fn Waited.whole(w: Waited) -> bstats.Waits fails { Problem } { try { bstats.Waits.from_lists(w.lengths, w.happened)? } catch { e => fail explained(e, "--wait") } }
+
+priv fn survival(t: Table, a: SurvivalArgs) -> Report fails { Problem } {
+    let r = Report.new()
+    if a.group.len() > 0 && a.by is .None { fail Problem { code: "missing_option", at: "--by", message: "--group chooses from the groups of a column", suggest: "--by COLUMN" } }
+    if a.within is .Some(name) {
+        if a.by is .None { fail Problem { code: "missing_option", at: "--by", message: "--within compares groups inside each `$name`", suggest: "--by COLUMN" } }
+        if a.until is .Some(_) { fail Problem { code: "conflicting_options", at: "--until", message: "average waits are compared over all rows, and --within only compares rows of the same `$name`", suggest: "leave out one of them" } }
+        if name == a.wait || name == a.event || Option.Some(name.clone()) == a.by { fail Problem { code: "same_column", at: "--within", message: "`$name` is there twice" } }
+    }
+    if !(a.level > 0.0 && a.level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(a.level)} has to be between 0 and 1", suggest: "--level 0.95" } }
+    let lengths = t.numbers(t.find(a.wait, "--wait")?, "--wait")?
+    let e = endings(mut r, t, a.event, a.r#is)?
+    let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
+    let (groups, used) = waited(t, a, lengths, e.happened, by)?
+    let inside = if a.within is .Some(name) { ", compared inside each $name" } else { "" }
+    r.rows = .Some(Rows { read: t.rows, used })
+    note_missing(mut r, t.rows - used, "had no `${a.wait}`${if a.by is .Some(name) { "${if a.within is .Some(place) { ", no `$place`" } else { "" }}, no `${a.event}` or no `$name`" } else { " or no `${a.event}`" }}${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
+    for g in groups { check_waits(a.wait, "--wait", g.lengths)? }
+    let all = [g.whole()? for g in groups]
+    let events: u64 = 0
+    for w in all { events += w.events() }
+    if events == 0 { fail Problem { code: "no_spread", at: "--event", message: "${e.what} never happens in the rows that are used", suggest: "check --event, or leave out the option that leaves most rows out" } }
+    let strata = if a.within is .Some(_) && all.len() > 1 { strata_of(groups)? } else { [] }
+    let expected = if all.len() > 1 { try { if strata.len() > 0 { bstats.expected_events_within(strata)? } else { bstats.expected_events(all)? } } catch { e => fail explained(e, "--by") } } else { [] }
+    let asked = WaitDetails { level: a.level, at: a.at.clone(), until: a.until, curve: a.curve }
+    for i in 0..all.len() { r.waits.push(described(mut r, asked, e.what, groups[i].name, all[i], if expected.len() > 0 { .Some(expected[i]) } else { .None })?) }
+    if all.len() < 2 { return r }
+
+    match (try { if strata.len() > 0 { bstats.log_rank_within_test(strata)? } else { bstats.log_rank_test(all)? } }) {
+        .Ok(found) => {
+            r.overall = .Some(OverallAnswer { says: overall_sentence("Any difference in how soon ${e.what} happens between the ${all.len()} groups$inside", found), found: move found })
+            let few: Vec<str> = [groups[i].name.clone() for i in 0..all.len() if expected[i] < EVENTS_EACH]
+            if few.len() > 0 { r.note("few_events", "the p-value for all groups at once is rough, because fewer than ${given(EVENTS_EACH)} events were to be expected in ${listed(few)}", "") }
+        }
+        .Err(_) => r.note("no_overall", "the groups can't be compared, because at every event only one of them was still waiting", "")
+    }
+    pairs_of_waits(mut r, a, e.what, groups, all)?
+    r
+}
+
+/// The waits of each group in the order asked for, and how many rows that is.
+priv fn waited(t: Table, a: SurvivalArgs, lengths: Vec<Option<f64>>, happened: Vec<Option<bool>>, by: Option<u64>) -> (Vec<Waited>, u64) fails { Problem } {
+    let places: Map<str, u64> = Map.new()
+    let all: Vec<Waited> = []
+    let inside: Option<u64> = if a.within is .Some(name) { .Some(t.find(name, "--within")?) } else { .None }
+    let (strata, strata_at): (Vec<str>, Map<str, u64>) = ([], Map.new())
+    for row in 0..t.rows {
+        let (x, h) = (lengths[row] ?? continue, happened[row] ?? continue)
+        let name = if by is .Some(b) { t.cell(row, b).to_owned() } else { "" }
+        if by is .Some(_) && is_missing(name) { continue }
+        if inside is .Some(c) && is_missing(t.cell(row, c)) { continue }
+        let at = places.lookup(name) ?? all.len()
+        if at == all.len() { places.insert(name.clone(), at); all.push(Waited { name: name.clone(), lengths: [], happened: [] }) }
+        all[at].lengths.push(x)
+        all[at].happened.push(h)
+        if inside is .Some(c) { all[at].within.push(place_of(mut strata, mut strata_at, t.cell(row, c))) }
+    }
+    if all.len() == 0 { fail Problem { code: "no_rows", at: "--wait", message: "no row has a value for all of these columns", suggest: "`bstats describe FILE` counts what is missing" } }
+    if by is .Some(_) {
+        // The same checks of --group as `compare` has.
+        let order = chosen_groups([Group { name: g.name.clone(), values: [], missing: 0 } for g in all], a.group, a.by ?? "", "")?
+        all = [{ let g = all[places.lookup(o.name) ?? 0]; Waited { name: g.name.clone(), lengths: g.lengths.clone(), happened: g.happened.clone(), within: g.within.clone() } } for o in order]
+    }
+    let used: u64 = 0
+    for g in all { used += g.lengths.len() }
+    (all, used)
+}
+
+/// The waits of every group in each stratum.
+priv fn strata_of(groups: [Waited]) -> Vec<Vec<Option<bstats.Waits>>> fails { Problem } {
+    let many: u64 = 0
+    for g in groups { for s in g.within { many = std.num.max(many, s + 1) } }
+    let parts: Vec<Vec<Waited>> = [[Waited { name: "", lengths: [], happened: [] } for _ in groups] for _ in 0..many]
+    for g in 0..groups.len() { for i in 0..groups[g].lengths.len() {
+        let s = groups[g].within[i]
+        parts[s][g].lengths.push(groups[g].lengths[i])
+        parts[s][g].happened.push(groups[g].happened[i])
+    } }
+    [[if g.lengths.len() > 0 { .Some(g.whole()?) } else { .None } for g in row] for row in parts]
+}
+
+/// What to tell about the waits of a group, besides when half had it.
+struct WaitDetails { level: f64, at: Vec<f64> = [], until: Option<f64> = .None, curve: bool = false }
+
+/// What is known about the waits of one group.
+priv fn described(mut r: Report, a: WaitDetails, what: str, name: str, w: bstats.Waits, expected: Option<f64>) -> WaitSummary fails { Problem } {
+    let median = try { w.median(a.level)? } catch { e => fail explained(e, "--level") }
+    let who = if name != "" { "$name: " } else { "" }
+    let waiting: Vec<StillWaiting> = []
+    for at in a.at {
+        if !(at >= 0.0) { fail Problem { code: "out_of_range", at: "--at", message: "${given(at)} has to be 0 or more" } }
+        if (try w.waiting_at(at, a.level)) is .Ok(e) { waiting.push(StillWaiting { after: at, proportion: e }) } else { r.note("not_seen_so_long", "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(at)}, so how many still wait then is unknown", "--at ${given(w.longest())} at most") }
+    }
+    let average: Option<bstats.Estimate> = .None
+    if a.until is .Some(until) {
+        if !(until > 0.0) { fail Problem { code: "out_of_range", at: "--until", message: "${given(until)} has to be above 0" } }
+        match (try w.average_until(until, a.level)) {
+            .Ok(e) => average = .Some(e)
+            .Err(.OutOfRange { .. }) => fail Problem { code: "out_of_range", at: "--until", message: "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(until)}, so the average up to then is unknown", suggest: "--until ${given(w.longest())}" }
+            .Err(_) => r.note("no_average", "${if name != "" { "`$name` has" } else { "there is" }} no interval for the average wait, because ${what} never happens before ${given(until)}", "")
+        }
+    }
+    WaitSummary {
+        says: "$who$what happened to ${w.events()} of ${w.count()} while they were seen. ${half_by(median)}", group: name.clone(), n: w.count(), events: w.events(), expected, longest: w.longest()
+        median: median.value, median_interval: median.interval, waiting, average, curve: if a.curve { w.steps.clone() } else { [] }
+    }
+}
+
+/// When half have had it, or what is known about that.
+priv fn half_by(q: bstats.WaitQuantile) -> str {
+    let (low, high) = (q.interval.low, q.interval.high)
+    let level = percent(q.interval.level)
+    let wide = if high.is_finite() { high - low } else { std.f64.INFINITY }
+    let there = if high.is_finite() { "($level interval ${within(low, wide)} to ${within(high, wide)})" } else { "($level interval: at least ${within(low, wide)})" }
+    if q.value is .Some(x) { "Half had it by ${within(x, wide)} $there" } else { "Fewer than half had it, so the time for half is unknown $there" }
+}
+
+/// Every pair of groups: how many times higher the hazard is, or how much longer the average wait up to some time.
+priv fn pairs_of_waits(mut r: Report, a: SurvivalArgs, what: str, groups: [Waited], all: [bstats.Waits]) fails { Problem } {
+    let pairs = all.len() * (all.len() - 1) / 2
+    if all.len() > MOST_GROUPS { r.note("too_many_pairs", "with ${all.len()} groups there are $pairs pairs, so they were not compared one by one", "choose up to $MOST_GROUPS groups with --group"); return }
+    for i in 0..all.len() { for j in i + 1..all.len() {
+        let (x, y) = (groups[i].name.clone(), groups[j].name.clone())
+        let f = if a.until is .Some(until) {
+            (try bstats.average_wait_test(all[i], all[j], until, level: a.level)).ok() ?? { r.note("no_pair", "`$x` and `$y` can't be compared, because $what never happens before ${given(until)} in either", ""); continue }
+        } else {
+            let (lengths, happened, first) = (groups[i].lengths.clone(), groups[i].happened.clone(), [1.0f64 for _ in groups[i].lengths])
+            let within = groups[i].within.clone()
+            for s in groups[j].within { within.push(s) }
+            for k in 0..groups[j].lengths.len() { lengths.push(groups[j].lengths[k]); happened.push(groups[j].happened[k]); first.push(0.0) }
+            let m = (try bstats.CoxRegression.fit_within([first], lengths, happened, numbered(within))).ok() ?? { r.note("no_pair", "`$x` against `$y` has no hazard ratio that is a number, because one of them had all its events before the other had any, or had none at all${if a.within is .Some(w) { ", or they were never together in the same `$w`" } else { "" }}", "--until with a time, to compare average waits"); continue }
+            if (try m.steady_test([0])) is .Ok(s) && s.p < 0.05 / pairs.to_f64() { note_changing(mut r, "`$x` against `$y`", s.p, "--at with a few times, or --until with one, to see how they differ") }
+            try { m.hazard_ratio_test(0, level: a.level)? } catch { e => fail explained(e, "--wait") }
+        }
+        r.answers.push(Answer { says: "", a: x, b: y, finding: move f, p_adjusted: .None })
+    } }
+    if r.answers.len() == 0 { return }
+    if a.until is .Some(until) { finish_pairs(mut r, "Difference in average ${a.wait} up to ${given(until)}", a.adjust)? } else { finish_pairs(mut r, "Hazard ratio of $what${if a.within is .Some(w) { " inside each $w" } else { "" }}", a.adjust, "against")? }
+}
+
+/// The same strata with numbers from 0 on and none left out.
+priv fn numbered(within: [u64]) -> Vec<u64> {
+    let places: Map<u64, u64> = Map.new()
+    [{ let at = places.lookup(s) ?? places.len(); if at == places.len() { places.insert(s, at) }; at } for s in within]
+}
+
+/// The column of --within for the rows that are used: its groups, and the place of each row's among them.
+struct Strata { name: str, groups: Vec<str>, of: Vec<u64> }
+
+priv fn note_changing(mut r: Report, who: str, p: f64, suggest: str) {
+    r.note("changing_ratio", "the hazard ratio of $who seems to change over time (${p_text(p)}), so the one here is an average over the time they were seen", suggest)
+}
+
+/// How soon something happens from the columns, by Cox regression.
+priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, strata: Option<Strata>) fails { Problem } {
+    check_waits(a.y, "--y", waits)?
+    let what = ends.what.clone()
+    if !happened.contains(true) { fail Problem { code: "no_spread", at: "--event", message: "$what never happens in the rows that are used, so there is nothing to compare", suggest: "check --event, or leave out the --x with most missing" } }
+    let within: Vec<u64> = if strata is .Some(s) { s.of.clone() } else { [] }
+    let m = try { bstats.CoxRegression.fit_within(columns, waits, happened, within)? } catch {
+        bstats.Error.Separated { at } => {
+            let (who, p) = blamed(predictors, i, at)
+            fail Problem { code: "separated", at: "--x", message: "in some rows these columns tell for whom $what happens first without a mistake, or that it never does. $who does most of it, so its hazard ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats survival --by ${p.name}` shows the events of each" } else { "leave it out" } }
+        }
+        bstats.Error.NoSpread => fail Problem { code: "no_spread", at: "--y", message: "nobody${if strata is .Some(s) { " of the same `${s.name}`" } else { "" }} was still waiting when $what happened to someone, so there is nobody to compare with", suggest: "check that `${a.y}` says how long, and not when" }
+        bstats.Error.Redundant { at } => fail not_fitted(bstats.Error.Redundant { at }, predictors, i, columns.len())
+        e => fail not_fitted(e, predictors, i, columns.len())
+    }
+    r.waits.push(described(mut r, WaitDetails { level: a.level }, what, "", Waited { name: "", lengths: waits.clone(), happened: happened.clone() }.whole()?, .None)?)
+    let says = Wording { number: "Hazard ratio of $what for each 1 more of", groups: "Hazard ratio of $what by", to: "against", any: "Any difference in how soon $what happens", of: what.clone(), ratio: "hazard ratio" }
+    answer(mut r, a, m, says, predictors, i)?
+    let found = m.overall_test()
+    r.overall = .Some(OverallAnswer { says: "Any relation of how soon $what happens with ${together(predictors)}${if strata is .Some(s) { ", compared inside each ${s.name}" } else { "" }}: ${p_text(found.p)}. The one with the higher hazard has it first in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
+    r.cox = .Some(CoxModel { events: m.events, n: m.n, r_squared: m.r_squared, concordance: m.concordance })
+    for p in predictors {
+        if (try m.steady_test([c for c in p.first..p.first + p.columns()])) is .Ok(s) && s.p < 0.05 / predictors.len().to_f64() { note_changing(mut r, "`${p.name}`", s.p, if p.category { "`bstats survival --by ${p.name}` with --at a few times, to see how it does" } else { "" }) }
+    }
+    if m.events < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only ${counted(m.events, "event")} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because ratios come out too strong with fewer", "use fewer --x columns") }
+    note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.CoxRegression.fit_within(all, waits, happened, within)).ok() }
+    // Each stratum has its own hazard, so a prediction is for one of them.
+    let (places, rest) = strata_asked(a, predictors, strata)?
+    let places_at = asked(mut r, FitArgs { at: move rest, ..a.clone() }, predictors, i, m.coefficients.len())?
+    for at in 0..places_at.len() { for after in a.after {
+        let (text, xs) = (a.at[at].clone(), places_at[at].1.view_of())
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), waiting: .Some(m.waiting_at(after, xs, a.level, places[at])?), after: .Some(after), of: what.clone() } } catch {
+            bstats.Error.OutOfRange { low, high, .. } => fail Problem { code: "out_of_range", at: "--after", message: "${given(after)} is outside the data, where $what is first seen after ${given(low)} and nobody was seen for longer than ${given(high)}", suggest: "--after with a time between those" }
+            e => fail explained(e, "--at")
+        })
+    } }
+}
+
+/// The stratum that each `--at` is for, and what it says about the predictors.
+priv fn strata_asked(a: FitArgs, predictors: [Predictor], strata: Option<Strata>) -> (Vec<u64>, Vec<str>) fails { Problem } {
+    let s = strata ?? return ([0u64 for _ in a.at], a.at.clone())
+    let (places, rest): (Vec<u64>, Vec<str>) = ([], [])
+    let example = "--at \"${s.name}=${s.groups[0]},${predictors[0].name}=...\""
+    for text in a.at {
+        let own: Option<u64> = .None
+        let others: Vec<str> = []
+        for piece in parted(text, predictors) {
+            if !piece.trim_start().starts_with("${s.name}=") { others.push(piece.clone()); continue }
+            let value = std.text.splitn(piece, "=", 2)[1].trim()
+            own = .Some(s.groups.find_index({ g => g == value }) ?? fail Problem { code: "unknown_group", at: "--at", message: "`${s.name}` has no group `$value`. It has ${listed(s.groups)}", suggest: example })
+        }
+        places.push(own ?? fail Problem { code: "missing_option", at: "--at", message: "each `${s.name}` has waits of its own, so say which one this is for", suggest: example })
+        rest.push(std.text.join(others, ","))
+    }
+    (places, rest)
+}

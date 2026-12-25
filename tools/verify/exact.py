@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import logistic, poisson
+import survival
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
 m.mp.dps=50
@@ -25,8 +26,37 @@ def assumed(c):
     if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
     if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); return dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}
     return {"change."+k:v for k,v in change(*c["counts"][0],c["tail"],c["level"]).items()}
+def waited(c):
+    o,q,lv={},c["q"],c["level"]; groups=list(zip(c["groups"],c["counts"])); root_=lambda v:float(survival.real(v)) if isinstance(v,F) else float(v)
+    def put(k,names,vs): o.update({f"{k}.{n}":root_(v) for n,v in zip(names,vs) if v is not None})
+    for g,(w,e) in enumerate(groups):
+        for i in range(4): put(f"km{g}.{i}",("value","low","high"),survival.waiting(w,e,q[i]*max(w),lv))
+        for i in (4,5): put(f"wait{g}.{i}",("value","low","high"),survival.quantile(w,e,q[i],lv))
+        v=survival.average(w,e,.9*max(w),lv)
+        if v[1]: put(f"mean{g}",("value","se","low","high"),v)
+    until=min(max(w) for w,_ in groups); (one,u,*_),(two,v,*_)=[survival.average(w,e,until,lv) for w,e in groups[:2]]; s=m.sqrt(u*u+v*v)
+    if s:
+        z=(one-two)/s; t=c["tail"]; h=m.sqrt(2)*m.erfinv(1-2*((1-m.mpf(lv))/(2 if t=="two_sided" else 1)))*s
+        put("meandiff",("value","stat","p","low","high"),(one-two,z,{"two_sided":m.erfc(abs(z)/m.sqrt(2)),"less":m.ncdf(z),"greater":m.ncdf(-z)}[t],-m.inf if t=="less" else one-two-h,m.inf if t=="greater" else one-two+h))
+    E,f=survival.log_rank(groups); o.update({f"expected{g}":root_(v) for g,v in enumerate(E)})
+    if f: put("logrank",("stat","df","p","effect"),f)
+    return o
+def ordered(c):
+    # Without an end when some direction puts everyone who has the event at least as high as all who were waiting then.
+    w,e=np.array(c["a"]),np.array(c["counts"][0],bool); X=np.array(c["groups"]).T; X=(X-X.mean(0))/X.std(0); P=c["counts"][1] if len(c["counts"])>1 else None; D=[X[i]-X[j] for i in np.where(e)[0] for j in np.where(w>=w[i])[0] if (P is None or P[i]==P[j]) and (X[i]!=X[j]).any()]
+    split=linprog(-np.sum(D,0),A_ub=np.vstack([-np.array(D),D]),b_ub=np.r_[np.zeros(len(D)),np.ones(len(D))],bounds=(None,None)).fun<-1e-6; k=X.shape[1]
+    return split,{} if split else survival.cox(c["groups"],c["a"],c["counts"][0],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"],c["against"],**({} if P is None else {"within":P}))
+def stratified(c):
+    k=len(c["groups"]); parts=[[([w for w,p in zip(c["groups"][g],c["counts"][k+g]) if p==s],[e for e,p in zip(c["counts"][g],c["counts"][k+g]) if p==s]) for g in range(k)] for s in range(4)]
+    E,f=survival.log_rank(*parts); return {**{f"expected{g}":float(v) for g,v in enumerate(E)},**(dict(zip(("logrank.stat","logrank.df","logrank.p","logrank.effect"),map(float,f))) if f else {})}
+def smooth(c):
+    # Silverman's rule and the sum, with 50 digits.
+    x=[m.mpf(v) for v in c["a"]]; n=len(x); a=sum(x)/n; sd=m.sqrt(sum((v-a)**2 for v in x)/(n-1)); s=sorted(x); at=lambda p:(lambda h:s[int(h)]+(h-int(h))*(s[min(int(h)+1,n-1)]-s[int(h)]))(m.mpf(p)*(n-1)); i=(at(.75)-at(.25))/m.mpf("1.34"); w=m.mpf("0.9")*(min(sd,i) if i>0 else sd)*m.mpf(n)**m.mpf("-0.2")
+    f=lambda u,h:sum(m.exp(-((u-v)/h)**2/2) for v in x)/(n*h*m.sqrt(2*m.pi)); return {"density.width":float(w),**{f"density.at{j}":float(f(m.mpf(u),w)) for j,u in enumerate(c["q"][:3])},**{f"density.own{j}":float(f(m.mpf(u),m.mpf(c["q"][3]))) for j,u in enumerate(c["q"][:3])}}
 several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
+watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
+layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
 others=[c for c in C.values() if c["kind"] in("shape","several","change")]; assumptions=pool.map(assumed,others,chunksize=4)
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
@@ -134,9 +164,9 @@ for i,c in C.items():
         g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep)
         if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
-for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]:
+for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]:
     i=c["id"]; assert split==(not B[i]),f"{i}: bstats {'has an answer' if B[i] else 'says separated'}, and linear programming disagrees"
     for k,x in v.items(): judge(i,name+k,x)
-for c,v in zip(others,assumptions):
+for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*zip(shapes,smoothed)]:
     for k,x in v.items(): judge(c["id"],k,x)
 json.dump(out,open("exact.json","w"))

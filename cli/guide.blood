@@ -38,13 +38,14 @@ priv const CHOOSE: str = """
 |---|---|
 | What is in this file? | `describe FILE` |
 | What is typical for each group? | `describe FILE --column mass --by sex` |
-| What do its values look like? What are the lowest 5%? | add `--histogram`, or `--quantile 0.05` |
+| What do its values look like? What are the lowest 5%? | add `--histogram`, `--density` for a smooth curve, or `--quantile 0.05` |
 | What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
 | Does a number differ between groups? | `compare FILE --value mass --by sex` |
 | Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
 | Does the treatment work differently for men and women? | `compare FILE --value score --by treatment --by sex` |
 | Does it work differently with age, or with other columns taken into account? | `fit FILE --y score --x treatment --x age --interaction treatment,age` |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
+| Are two groups the same, give or take 5? | `compare FILE --value mass --by sex --margin 5`. `paired` and `mean --against` take `--margin` too |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
 | Do more of the same subjects pass, or say yes, than before? | `paired FILE --before first --after second --is yes` |
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
@@ -59,11 +60,19 @@ priv const CHOOSE: str = """
 | Which of my numbers go together? | `relate FILE`, or with `--column` for each one |
 | How much does y go up with x? What is y at 40? | `fit FILE --x age --y income --at 40` |
 | Does the treatment still matter when age and sex are taken into account? | `fit FILE --y score --x treatment --x age --x sex` |
+| Does y go up and then down with x, or level off? | add `--curve x`, to any `fit` |
 | What goes with a yes or no, such as recovering? | `fit FILE --y recovered --is yes --x age --x treatment` |
 | What is the chance of a yes at 40? | the same with `--at age=40,treatment=a` |
 | How often does something happen, such as falls, and what goes with it? | `fit FILE --y falls --counts --x age --x treatment` |
 | The same, when some were watched for longer? | add `--per days`, the column with how long or how much |
+| How long until something happens, such as healing or a failure, when for some it hasn't yet? | `survival FILE --wait days --event healed`, with `--is yes` when the column doesn't say 1 |
+| Does it happen sooner in one group? | add `--by treatment` |
+| The same, when some hospitals are quicker than others? | add `--within hospital`, also to `fit --event` |
+| How many are still waiting after 30 days? | add `--at 30` |
+| How soon does it happen with age and other columns taken into account? | `fit FILE --y days --event healed --x age --x treatment` |
+| The same for one patient: what is the chance of no healing within 30 days? | add `--at age=40,treatment=a --after 30` |
 | How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
+| How many, when the question is how soon something happens? | `power survival --hazard-ratio 1.5 --happens 0.6`, when 60% will have it while they are seen |
 | What can 30 per group show? | `power compare --sd 10 --n 30` |
 | Which distribution do waiting times, or other numbers, look like? | `resemble FILE --value wait`, or with `--counts` for how often something happened |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
@@ -97,6 +106,14 @@ Watch out for:
   for each event.
 - **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
   when the chances are higher to begin with. Compare `--at` for each combination before saying that something works better.
+- **Waits that are not over are not missing.** Someone who had not healed after 60 days waited at least 60. Leaving them out, or
+  using `compare` on the days, makes waits look shorter than they are. Give the time they were last seen, and an `--event` that says
+  it hadn't happened. This only works when they were lost for reasons that say nothing about the event.
+- **A hazard ratio of 2 is not half the wait.** It is how much more often it happens at any moment, among those still waiting. Below 1
+  is a longer wait: good for a relapse, bad for healing. Say what it means with `--at`. When a note says that it changes over time, one
+  number hides that, and `--until` compares average waits instead.
+- **Groups have to be known from the start.** Those who got a second treatment had to wait long enough to get it, so
+  comparing them with the rest makes that treatment look good whatever it does.
 - **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
   third thing is.
 - **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
@@ -104,7 +121,10 @@ Watch out for:
 - **Taking something into account can also hide an effect.** Leave out of `fit` what the treatment itself
   changes, such as blood pressure when asking whether a pressure drug prevents strokes.
 - **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
-  would matter, the data can't tell.
+  would matter, the data can't tell. To show that there is none that matters, give the largest one that doesn't with `--margin`,
+  and read `equivalence`. Choose it before looking at the data, from what matters.
+- **A curve has no single slope.** Read whether there is any relation, whether it bends, and the differences between the
+  quartiles, or use `--at` for several places. Near the lowest and highest values it is the least sure.
 - **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
 """
 
@@ -115,7 +135,7 @@ priv const REPORTS: str = """
 |---|---|
 | `rows` | How many were `read` and `used` |
 | `numbers` | A summary of each group or column that was used |
-| `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram` | From `describe`. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
+| `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram`, `density` | From `describe`. `density` has the `height` of the smooth curve at each place in `at`, the same places for every group. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
 | `interaction` | From `compare` with two categories, or `fit --interaction`: whether what one does depends on the other. `difference` says by how much when that is one number. Read it first |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
@@ -129,19 +149,23 @@ priv const REPORTS: str = """
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
 | `answers[].p` | How often chance alone gives a result at least this extreme, if the true value is `against` |
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
-| `answers[].effect` | The size without units, see below |
+| `answers[].effect` | The size without units, as its name and value, such as `{"hedges_g":0.93}`. See below |
+| `answers[].equivalence` | With `--margin`: a low `p` means that the difference is smaller than the `margin` either way. Use its `p_adjusted` when it is there. `interval` is the one that has to lie within the margin |
 | `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the group, or the value, of the other one that it is about |
 | `line` | From `fit` with one column of numbers |
+| `curves` | From `fit --curve`: whether a curve fits better than a straight line, and its `knots`. Whether there is any relation is in `categories`, or in `overall` when it is the only column. `answers` has the differences between the quartiles |
 | `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
 | `logistic` | From `fit --is`. How many are `yes`, and `concordance`: how often a yes gets a higher chance than a no, with 0.5 for guessing |
 | `poisson` | From `fit --counts`. How many `events`, what each count is `per`, and `dispersion`: how many times as much counts vary as independent events would |
-| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. With `--is` there is `chance`, and with `--counts` the average count as `rate` |
-| `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power |
+| `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
+| `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
+| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. With `--is` there is `chance`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
+| `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power. `events` is how many events `survival` expects |
 | `notes` | What was left out, and what could mislead |
 
 An end of an interval that is `null` is open: a one-sided test only limits one side, and an odds ratio has no
-upper limit when a count is 0. An odds ratio is for the first column, first row against second. For odds
-ratios and rate ratios 1 is no difference.
+upper limit when a count is 0. The time for half has none when it could still be later than anyone was seen. An odds ratio is for the first column, first row against second. For odds
+ratios, rate ratios and hazard ratios 1 is no difference.
 
 - `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
   large, but what matters depends on the subject.
@@ -150,6 +174,7 @@ ratios and rate ratios 1 is no difference.
   every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
 - `mc_fadden_r_squared`: how much less surprising the columns make yes and no. 0.2 to 0.4 is already strong.
 - `deviance_r_squared`: how much closer the columns bring the counts, out of all there is to come closer.
+- `event_r_squared`: about the share of the variation in hazards that the groups, or the columns, account for.
 - `partial_r_squared`: the share of the variation left by the other columns that this one accounts for.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
@@ -170,6 +195,10 @@ priv const METHODS: str = """
   the width of the middle half away from it.
 - **Histograms** have round edges, with more bins for more values (the narrower of Sturges's and Freedman and
   Diaconis's widths). Groups share the same edges, and scores get a bin each. The **geometric mean** is the mean of the logs, turned back.
+- **Smooth curves** in `describe` have a normal kernel, with a width by Silverman's rule as R does by default. That flattens
+  several peaks, and a smaller `--width` brings them out.
+- **--margin** has two one-sided tests (TOST) with the method of the command. The interval that goes with it is a 90% one for a
+  level of 95%. Several pairs are corrected like the other p-values.
 - **welch** doesn't take the groups to have the same spread. **pooled** does, and is there to
   reproduce older results.
 - **paired** and **repeated** treat changes that differ only by rounding as equal, such as 0.9 - 0.2 and 0.8 - 0.1.
@@ -193,22 +222,33 @@ priv const METHODS: str = """
   Smirnov's distance. It gets no p-value, because the usual one is wrong once the data chose the parameters.
 - **dist** counts failures, not tries, for `geometric` and `negative-binomial`. The same `--seed` always draws the same values.
 - **power** is exact for t-tests and analysis of variance with equal spreads (noncentral t and F). For
-  proportions and correlations it uses the normal distribution, and a note says when that is rough.
+  proportions and correlations it uses the normal distribution, and a note says when that is rough. For `survival` it is
+  Schoenfeld's formula, where only the number of events counts.
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright). For ranks of up to 12 rows the p-value
   counts every possible order, also with ties. Above that it comes from Student's t, as in SciPy.
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
-  is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight,
+  is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight without `--curve`,
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
 - **fit --interaction** adds the products of two columns. The answers are about the first one, inside each group of the
   second, or at its quartiles when it has numbers. All rows count for each of them, so they are not the same as fitting parts of the file.
+- **fit --curve** is a natural cubic spline with 4 knots at the places Harrell advises, so it is straight at both ends. Without it, a note
+  says when a curve would fit clearly better.
 - **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
   programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
 - **fit --counts** is Poisson regression that measures how much counts vary (quasi-Poisson), with Student's t and F. It
   compares likelihoods as well. `--spread poisson` takes events to be independent, which they seldom are, and then
   p-values are too low. Groups without any event have no rate ratio, and are an error.
+- **survival** has Kaplan and Meier's curve, with Fay's beta product interval in its mid-p form. It exists from the first day to
+  the last, also in small groups, and differs a little from the log-log or plain ones of other programs. The median and its interval
+  come from the same curve. All groups at once get the log-rank test, and pairs the hazard ratio of a Cox regression on those two.
+  With `--until`, pairs get the difference between average waits up to then (restricted means), with a normal interval.
+- **fit --event** is Cox regression with Efron's method for ties. It compares likelihoods as well. It takes hazard ratios to be
+  the same all the time, and Grambsch and Therneau's test adds a note when they don't seem to be.
+- **--within** gives every group of that column a hazard of its own (strata), and takes hazard ratios to be the same in all of them.
+  In `survival` it makes the log-rank test a stratified one.
 - **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
 - Nothing switches methods because of a test on the data. Notes point out what to check.
 """
@@ -228,6 +268,7 @@ The parts the tests are made of are there to build with:
 | Part | For |
 |---|---|
 | `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
+| `Density` | How common values are at any place, as a smooth curve |
 | `changes` | After minus before, with ties that rounding would hide |
 | `Sorted`, `Ranks` | Quantiles, medians, outliers, counts between edges, and ranks with ties |
 | `normal_scores` | Where sorted values are expected on a normal distribution, for a Q-Q plot |
@@ -244,14 +285,19 @@ The parts the tests are made of are there to build with:
 | `proportion_change_test` | Yes or no before and after (McNemar) |
 | `shapiro_wilk_test`, `levene_test` | Whether values look normally distributed, and whether groups have the same spread |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
-| `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power` | The chance that a test finds a difference |
+| `equivalence_test` | Whether the true value is within a margin, by any test with a value to test against |
+| `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power`, `hazards_power` | The chance that a test finds a difference |
 | `smallest_n`, `smallest_effect` | Plan with any of those, or with your own function |
 | `Crosstab`, `chi_squared_test`, `fisher_test` | Counts of categories, what was expected, and tests of them |
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
 | `Regression` | The same from several columns, with tests of one, of some, and of all |
+| `Curve` | Columns that let any of the regressions follow a curve, with the weights for the difference between two places |
 | `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
 | `PoissonRegression` | How often something happens from several columns, with rate ratios, an exposure and the same tests. `expected` has the average of each row |
+| `Waits` | How long until an event, also when it hasn't happened to some: the curve, `waiting_at`, `median`, `quantile` and `average_until` |
+| `log_rank_test`, `average_wait_test`, `expected_events` | Compare waits between groups. `log_rank_within_test` and `expected_events_within` do so inside each stratum |
+| `CoxRegression` | How soon it happens from several columns, with hazard ratios and the same tests, `waiting_at` for the chance of still waiting, and `steady_test` for whether ratios change over time. `fit_within` gives each stratum a hazard of its own |
 | `products` | Columns that let one predictor depend on another. `weighted_test` of any regression then gives what it does at some place |
 | `Orthogonal` | Least squares and overlap for columns of your own |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |

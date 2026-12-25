@@ -29,6 +29,7 @@ class Counts:
 
 def parts(X, y, beta):
     """The log of the likelihood, its slopes and minus its bends."""
+    if hasattr(y, "look"): return y.look(X, beta)
     t = X @ beta
     if isinstance(y, Counts):
         with np.errstate(over="ignore", invalid="ignore"):

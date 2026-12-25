@@ -61,5 +61,5 @@ if failed: print("bstats gave no answer:", dict(failed))
 for d, i, key, mine, others in sorted(wrong, key=lambda w: -w[0])[:30]: print(f"WRONG {d:.0e} {i} {key}: bstats {mine}, others {others}")
 print(f"\n{'FAILED: ' + str(len(wrong)) + ' numbers' if wrong else 'OK: every number with a firm outside answer agrees'}")
 # exact.py has checked with linear programming that these really are separated.
-for name in ("logit", "counts"): failed.pop(name + " separated", None)
+for name in ("logit", "counts", "hazards"): failed.pop(name + " separated", None)
 raise SystemExit(bool(wrong or failed))

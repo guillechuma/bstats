@@ -81,6 +81,49 @@ for i in range(130):
     if len(set(a))>1: add(f"rand shape {i} {SH[i//2%5]}","shape",a=a)
     n=q.choice([1,6,20,80,1000,200000]); x=min(q.choice([0,1,5,n//3,n]),n); y=min(q.choice([0,2,9,n//4,n]),n-x); add(f"rand change {i}","change",counts=[[x,y,n]],tail=T[i%3],level=L[i%4])
 r.setstate(state)
+q=random.Random(86); state=r.getstate(); r.seed(87)
+def waits(n,mean,open_,whole):
+    # Until the event or until last seen, whichever is first.
+    xs=[]
+    for _ in range(n): t,c=q.weibullvariate(mean,q.choice([.7,1,2])),q.uniform(0,mean*open_) if open_ else 9e9; xs.append((min(t,c),float(t<=c)))
+    return [float(math.ceil(t)) if whole else t for t,_ in xs],[int(e) for _,e in xs]
+for i in range(110):
+    whole=i%2; g=[waits(q.choice([1,2,5,12,30,90]) if j else q.choice([4,9,25,120]),q.choice([6,15,40]),q.choice([0,1,3,8]),whole) for j in range(q.choice([2,2,3,5]))]
+    add(f"rand waits {i}","waits",groups=[a for a,_ in g],counts=[b for _,b in g],q=[0,q.random(),q.random(),1,.5,q.choice([.1,.25,.8])],tail=T[i%3],level=L[i%4])
+for i in range(90):
+    sh=SH[i%5]; k=q.choice([1,2,3,4]); n=q.choice([7,10,15,30,60]) if i%9 else 200; X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+q.choice([.1,.5])*q.gauss(0,1) for a in X[0]]; X[2]=[float(q.random()<.4) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; whole=q.random()<.6; open_=q.choice([0,2,5]); a,e=[],[]
+    for row in zip(*X):
+        (t,),(d,)=waits(1,10*math.exp(max(-3,min(3,sum((v-u)*(-1)**m*.5 for m,(v,u) in enumerate(zip(row,mid)))))),open_,whole); a.append(t); e.append(d)
+    if any(len(set(x))<2 for x in X) or sum(e)<2: continue
+    add(f"rand hazards {i} {sh}","hazards",groups=X,a=a,counts=[e],b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],q=[u+.5 for u in mid],against=sorted(t for t,d in zip(a,e) if d)[sum(e)//2],tail=T[i%3],level=L[i%4])
+z=random.Random(88); r.seed(89)
+for i in range(60):
+    # Groups inside two to four places, where everything takes longer in one than in the next.
+    k,s=z.choice([2,2,3]),z.choice([2,3,4]); whole=i%2; W,E,P=[[[] for _ in range(k)] for _ in range(3)]; q=z
+    for _ in range(z.choice([12,30,80,150])):
+        g,p=z.randrange(k),z.randrange(s); (t,),(e,)=waits(1,10*3**p*(1+.4*g),z.choice([0,2,5]),whole); W[g].append(t); E[g].append(e); P[g].append(p)
+    if all(W): add(f"rand strata {i}","strata",groups=W,counts=E+P)
+for i in range(60):
+    sh=SH[i%5]; k=z.choice([1,2,3]); n=z.choice([15,30,60,150]); X=[draw(n,sh) for _ in range(k)]; P=[z.randrange(3) for _ in range(n)]; mid=[sum(x)/n for x in X]; whole=z.random()<.5; a,e=[],[]
+    if k>1: X[1]=[float(z.random()<.4) for _ in range(n)]; mid[1]=.4
+    for row,p in zip(zip(*X),P):
+        (t,),(d,)=waits(1,10*3**p*math.exp(max(-3,min(3,sum((v-u)*(-1)**m*.5 for m,(v,u) in enumerate(zip(row,mid)))))),z.choice([0,2,5]),whole); a.append(t); e.append(d)
+    if any(len(set(x))<2 for x in X) or sum(d for d,p in zip(e,P) if not p)<2: continue
+    first=sorted(t for t,d,p in zip(a,e,P) if d and not p)
+    add(f"rand hazards within {i} {sh}","hazards",groups=X,a=a,counts=[e,P],b=[1.0]+[z.choice([-1,.5,3]) for _ in X[1:]],q=[u+.5 for u in mid],against=first[len(first)//2],tail=T[i%3],level=L[i%4])
+for i in range(60):
+    n=z.choice([12,25,60,200]); x=[[z.gauss(0,1),z.uniform(-5,5),z.lognormvariate(3,.6),float(z.randrange(12))][i%4] for _ in range(n)]; mx,sx=sum(x)/n,(sum((v-sum(x)/n)**2 for v in x)/n)**.5
+    if len(set(x))>=8: add(f"rand curve {i}","curve",a=[math.sin((v-mx)/sx)*z.choice([.5,2])+z.gauss(0,.7) for v in x],b=x,counts=[[3+i%5]],q=[min(x),mx,max(x)+sx],tail=T[i%3],level=L[i%4])
+for i in range(80):
+    n,m=z.choice([5,12,30,80]),z.choice([4,12,45]); a,b=draw(n,"normal"),draw(m,"normal",at=z.choice([0,.3])); more=[v+z.gauss(.2,.6) for v in a]
+    add(f"rand same {i}","same",groups=[a,b,more],against=z.choice([.2,.5,1,2]),level=[.95,.9,.99,.8][i%4])
+for i in range(40):
+    n=z.choice([2,5,20,100,500]); x=[[z.gauss(5,2),z.lognormvariate(0,1),float(z.randrange(6)),z.gauss(1e6,.01)][i%4] for _ in range(n)]
+    if len(set(x))>1: add(f"rand density {i}","density",a=x,q=[z.choice(x),sum(x)/n,max(x)+.3*(max(x)-min(x)),z.choice([.1,1.5])])
+for i in range(24): add(f"power hazards {i}","power",name="hazards",q=[z.choice([.3,.67,.9,1.2,2,4]),z.choice([5,30,66.5,300]),z.choice([.5,.25,.7])],tail=T[i%3],level=L[i%4])
+r.setstate(state)
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
     if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):
