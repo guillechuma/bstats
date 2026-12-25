@@ -155,12 +155,14 @@ pub fn Line.slope_test(l: Line, o: TestOptions = TestOptions {}) -> Finding fail
 
 /// The average y at `x`, with its interval.
 pub fn Line.mean_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
+    check_to_square([x], 1)?
     let error = l.residual_sd * (1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }
 
 /// A single new y at `x`, with the interval for it. That is wider than the one for the average.
 pub fn Line.next_at(l: Line, x: f64, level: f64 = 0.95) -> Estimate fails { Error } {
+    check_to_square([x], 1)?
     let error = l.residual_sd * (1.0 + 1.0 / l.n.to_f64() + (x - l.mean_x) * (x - l.mean_x) / l.sum_of_squares_x).sqrt()
     judge(l.at(x), error, l.errors(), TestOptions { level })?.estimate
 }

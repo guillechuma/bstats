@@ -10,6 +10,9 @@ pub enum Error {
     TooFew { need: u64, got: u64 }
     /// The value at this position is NaN or infinite. Leave missing values out first.
     NotFinite { at: u64 }
+    /// The values go from `low` to `high`, which is too large or too close together to work with, mostly because the
+    /// squares of them have to fit in a number too. Another unit helps.
+    Extreme { low: f64, high: f64 }
     /// All values that matter are equal, so there is nothing to measure a difference against.
     NoSpread
     /// Two lists that go together in pairs have different lengths.
@@ -31,6 +34,7 @@ pub fn Error.code(e: Error) -> str {
     match e {
         .TooFew { .. } => "too_few"
         .NotFinite { .. } => "not_finite"
+        .Extreme { .. } => "extreme"
         .NoSpread => "no_spread"
         .UnequalLengths { .. } => "unequal_lengths"
         .OutOfRange { .. } => "out_of_range"
@@ -45,6 +49,7 @@ pub fn Error.message(e: Error) -> str {
     match e {
         .TooFew { need, got } => "this needs at least $need values, and there are $got"
         .NotFinite { at } => "value ${at + 1} is not a finite number"
+        .Extreme { low, high } => "values from $low to $high are too large, or too close together, to work out how far apart they are"
         .NoSpread => "all values, or all in a group, are equal, so there is no spread to compare with"
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
@@ -54,10 +59,32 @@ pub fn Error.message(e: Error) -> str {
     }
 }
 
-/// Fails unless there are at least `need` values and all of them are finite.
+/// Values up to this can be added up and subtracted without going past the largest number there is.
+priv const TO_ADD: f64 = 1.0e300
+
+/// Values up to this, and differences down to one over it, can be squared, multiplied by each other and squared again.
+priv const TO_SQUARE: f64 = 1.0e60
+
+/// Fails unless there are at least `need` values, all of them finite and none above 1e300.
 pub fn check(xs: [f64], need: u64) fails { Error } {
     if xs.len() < need { fail .TooFew { need, got: xs.len() } }
-    for i in 0..xs.len() { if !xs[i].is_finite() { fail .NotFinite { at: i } } }
+    for i in 0..xs.len() {
+        if !xs[i].is_finite() { fail .NotFinite { at: i } }
+        if xs[i].abs() > TO_ADD { fail .Extreme { low: xs[i], high: xs[i] } }
+    }
+}
+
+/// The same for methods that need squares, such as those with a standard deviation: no value above 1e60, and no
+/// spread that is there but below 1e-60.
+priv fn check_to_square(xs: [f64], need: u64) fails { Error } {
+    check(xs, need)?
+    let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for x in xs { low = low.min(x); high = high.max(x) }
+    check_range(low, high)?
+}
+
+priv fn check_range(low: f64, high: f64) fails { Error } {
+    if low < -TO_SQUARE || high > TO_SQUARE || (high > low && high - low < 1.0 / TO_SQUARE) { fail .Extreme { low, high } }
 }
 
 /// Fails unless the lists have the same length, at least `need`, and all values are finite.

@@ -7,7 +7,7 @@ To answer a question about data, follow `skills/bstats/SKILL.md`. To change the 
 blood test                                               # all tests, a few seconds. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
-uv run tools/verify/run.py                               # against R, Python and NIST, 10 seconds. Needs Docker
+uv run tools/verify/run.py                               # against R, Python and NIST, half a minute. Needs Docker
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -15,10 +15,10 @@ blood map --sig 'bstats.*'                               # every signature
 
 Each file uses only those above it.
 
-1. `error`, `sum`, `special`
+1. `error`, `sum`, `special`, `search`
 2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `regression`, `logistic`, `overall`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
+4. `means`, `ranked`, `proportions`, `relate`, `regression`, `logistic`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
 
 ## Rules
 
@@ -28,6 +28,7 @@ Each file uses only those above it.
 - **Changes come from `changes`.** Subtracting decimals directly hides ties and turns rounding into spread.
 - **Small tails stay exact.** Use `sf` or the smaller side of `Tails`. `1 - cdf` is 0 below about 1e-16.
 - **Nothing silent.** The program reports every row it leaves out and every choice it makes, in `notes`.
+- **Any input gives a clear error or a sensible answer.** `tools/properties` tries awkward ones: ties, sizes near the limits, empty lists, messy files. Check with `check_to_square` when a method squares values.
 - **No method switches itself** because of a test on the data. Add a note instead.
 - **Every number has a reference** from outside this code, at 1e-11 or better.
 
@@ -36,8 +37,9 @@ Each file uses only those above it.
 1. Write it in the file of its layer, ending in `Judgement.finding`, or giving an `Overall` when it has no direction. Take `o: TestOptions = TestOptions {}` last, so callers can write `tail: .Greater`.
 2. Add cases to `tools/update_test_answers.py` (or `update_dist_answers.py`), run it with `uv run`, and compare in `lib/reference_tests.blood`. The `*answers_tests.blood` files are generated.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
-4. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Run it before a release.
-5. Offer it in `cli/commands.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
+4. Add it to a property in `tools/properties/properties_tests.blood`. When one fails, it prints a small example: make that a test in `lib/rules_tests.blood`.
+5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Run it before a release.
+6. Offer it in `cli/commands.blood`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
 ## Blood 0.0.22
 
@@ -49,4 +51,5 @@ What the compiler's messages don't make obvious:
 - `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.
 - A function that takes a closure which can fail writes `f: T -> U fails E` and `fails E` itself. `E` is not in the type parameters.
 - A refined `f64` can't be a default field value, so options are plain `f64` and are checked.
+- A property that fails is made smaller, but one that traps is not: run it with fewer trials to find the input.
 - A path dependency only works inside one workspace. Other repositories use `.Git`.

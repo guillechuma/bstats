@@ -1,0 +1,8 @@
+Package {
+    name: "properties"
+    deps: [
+        Dep { name: "bstats", source: .Path { path: "../../lib" }, caps: [] }
+        Dep { name: "bstats_cli", source: .Path { path: "../../cli" } }
+        Dep { name: "verify", source: .Blood }
+    ]
+}

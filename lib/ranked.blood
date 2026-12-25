@@ -7,7 +7,7 @@ priv const EXACT_LIMIT: u64 = 50
 /// Whether values of `a` tend to be above those of `b` (Mann-Whitney, also called Wilcoxon's rank sum).
 /// The estimate is the median of all differences between a value of `a` and one of `b`.
 pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    check_share("level", o.level)?
+    check_options(o)?
     let (x, y) = (Sorted.from_slice(a)?, Sorted.from_slice(b)?)
     let (na, nb) = (a.len(), b.len())
     let pairs = na * nb
@@ -34,7 +34,7 @@ pub fn mann_whitney_test(a: [f64], b: [f64], o: TestOptions = TestOptions {}) ->
 /// Whether paired changes tend to be above or below `against` (Wilcoxon's signed ranks). Changes equal to
 /// it say nothing and are left out, so `n` can be lower than the number of pairs.
 pub fn signed_rank_test(before: [f64], after: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    check_share("level", o.level)?
+    check_options(o)?
     check_pairs(before, after, 1)?
     let changes: Vec<f64> = [c for c in changes(before, after, o.against)? if c != 0.0]
     if changes.len() == 0 { fail .NoSpread }
@@ -188,8 +188,8 @@ priv fn at_place(p: u64) -> f64 { std.f64.from_bits(if p >> 63 == 1 { p - (1 << 
 priv fn Pairs.estimate(p: Pairs, pairs: u64, o: TestOptions, below: f64 -> u64) -> Estimate {
     let value = 0.5 * p.kth((pairs - 1) / 2) + 0.5 * p.kth(pairs / 2)
     let (left, right) = o.outside()
-    // Leaving out no pairs at all still gives a finite end, the most extreme pair.
-    let low = if left > 0.0 { p.kth(std.num.max(below(left), 1) - 1) } else { std.f64.NEG_INFINITY }
-    let high = if right > 0.0 { p.kth(pairs - std.num.max(below(right), 1)) } else { std.f64.INFINITY }
+    // The normal distribution can ask for more pairs than there are. Leaving out no pairs at all still gives a finite end, the most extreme pair.
+    let low = if left > 0.0 { p.kth(std.num.clamp(below(left), 1, pairs) - 1) } else { std.f64.NEG_INFINITY }
+    let high = if right > 0.0 { p.kth(pairs - std.num.clamp(below(right), 1, pairs)) } else { std.f64.INFINITY }
     Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
 }

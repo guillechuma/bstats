@@ -1,0 +1,193 @@
+/// Any input gives a clear error or a sensible answer. A failure prints a small example and a token to replay it.
+namespace properties
+
+test "one list" {
+    verify.property(seed: 1, trials: 4000) { mut t =>
+        let n = t.pick(12)
+        let (xs, o) = (numbers(mut t, n), options(mut t))
+        t.show("values", xs)
+        let normal = match (try bstats.shapiro_wilk_test(xs)) { .Ok(f) => f.p >= 0.0 && f.p <= 1.0 && f.statistic > 0.0 && f.statistic <= 1.0, .Err(_) => true }
+        let geometric = match (try bstats.geometric_mean(xs, o.level)) { .Ok(g) => sane(g.mean) && g.sd >= 1.0, .Err(_) => true }
+        finding(try bstats.mean_test(xs, o)) && normal && geometric
+    }
+}
+
+test "moments and order" {
+    verify.property(seed: 2, trials: 4000) { mut t =>
+        let n = t.pick(12)
+        let xs = numbers(mut t, n)
+        t.show("values", xs)
+        let moments = match (try bstats.Moments.from_slice(xs)) {
+            .Ok(m) => {
+                let more: Vec<f64> = [(try m.sd()).ok() ?? 0.0, (try m.skewness()).ok() ?? 0.0, (try m.excess_kurtosis()).ok() ?? 0.0]
+                m.mean() >= m.min() && m.mean() <= m.max() && more[0] >= 0.0 && more.all({ x => x.is_finite() })
+            }
+            .Err(_) => true
+        }
+        let order = match (try bstats.Sorted.from_slice(xs)) {
+            .Ok(s) => s.quantile(0.3) >= s.min() && s.quantile(0.3) <= s.median() && s.median() <= s.max() && s.mad() >= 0.0 && s.iqr() >= 0.0
+            .Err(_) => true
+        }
+        moments && order
+    }
+}
+
+test "bins hold every value" {
+    verify.property(seed: 3, trials: 2000) { mut t =>
+        let n = t.pick(12)
+        let xs = numbers(mut t, n)
+        t.show("values", xs)
+        let s = (try bstats.Sorted.from_slice(xs)).ok() ?? return true
+        let counted: u64 = 0
+        for c in (try s.counts_between(s.round_edges())).ok() ?? [] { counted += c }
+        counted == n
+    }
+}
+
+test "two groups" {
+    verify.property(seed: 4, trials: 4000) { mut t =>
+        let (n, m) = (t.pick(9), t.pick(9))
+        let (a, b, o) = (numbers(mut t, n), numbers(mut t, m), options(mut t))
+        t.show("a", a)
+        t.show("b", b)
+        finding(try bstats.welch_test(a, b, o)) && finding(try bstats.pooled_test(a, b, o)) && finding(try bstats.mann_whitney_test(a, b, o))
+    }
+}
+
+test "pairs" {
+    verify.property(seed: 5, trials: 4000) { mut t =>
+        let n = t.pick(10)
+        let (a, b, o) = (numbers(mut t, n), numbers(mut t, n), options(mut t))
+        t.show("a", a)
+        t.show("b", b)
+        let x = { let family = t.pick(9); number(mut t, family) }
+        t.show("x", x)
+        let line = match (try bstats.Line.fit(a, b)) {
+            .Ok(l) => finding(try l.slope_test(o)) && match (try l.next_at(x, o.level)) { .Ok(e) => sane(e), .Err(_) => true }
+            .Err(_) => true
+        }
+        finding(try bstats.paired_test(a, b, o)) && finding(try bstats.signed_rank_test(a, b, o)) && finding(try bstats.pearson_test(a, b, o)) && finding(try bstats.spearman_test(a, b, o)) && line
+    }
+}
+
+test "several groups" {
+    verify.property(seed: 6, trials: 4000) { mut t =>
+        let (groups, o) = (lists(mut t, 4), options(mut t))
+        t.show("groups", groups)
+        let weights = [t.pick(5).to_f64() - 2.0 for _ in 0..groups.len()]
+        overall(try bstats.welch_anova(groups)) && overall(try bstats.pooled_anova(groups)) && overall(try bstats.kruskal_wallis_test(groups)) && overall(try bstats.levene_test(groups))
+            && finding(try bstats.contrast_test(groups, weights, o)) && finding(try bstats.pooled_contrast_test(groups, weights, o))
+    }
+}
+
+test "two categories" {
+    verify.property(seed: 7, trials: 2000) { mut t =>
+        let cells = t.pick(3) + 1
+        let groups: Vec<Vec<Vec<f64>>> = [[{ let n = t.pick(5) + 1; numbers(mut t, n) } for _ in 0..cells] for _ in 0..2u64]
+        t.show("groups", groups)
+        for r in [try bstats.welch_two_way(groups), try bstats.pooled_two_way(groups)] {
+            if r is .Ok(w) && !(overall(.Ok(w.first.clone())) && overall(.Ok(w.second.clone())) && overall(.Ok(w.interaction.clone()))) { return false }
+        }
+        true
+    }
+}
+
+test "repeated measurements" {
+    verify.property(seed: 8, trials: 3000) { mut t =>
+        let n = t.pick(8)
+        let times = table(mut t, 4, n)
+        t.show("times", times)
+        overall(try bstats.repeated_anova(times)) && overall(try bstats.friedman_test(times))
+    }
+}
+
+test "regression" {
+    verify.property(seed: 9, trials: 3000) { mut t =>
+        let n = t.pick(10)
+        let (columns, y, o) = (table(mut t, 3, n), numbers(mut t, n), options(mut t))
+        t.show("columns", columns)
+        t.show("y", y)
+        let r = (try bstats.Regression.fit(columns, y)).ok() ?? return true
+        let at = numbers(mut t, columns.len())
+        t.show("at", at)
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(try r.overall_test()) && finding(try r.coefficient_test(0, o)) && match (try r.next_at(at, o.level)) { .Ok(e) => sane(e), .Err(_) => true }
+    }
+}
+
+test "logistic regression" {
+    verify.property(seed: 10, trials: 1500) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let ys = [t.bool() for _ in 0..n]
+        t.show("columns", columns)
+        t.show("ys", ys)
+        t.show("options", o)
+        let r = (try bstats.LogisticRegression.fit(columns, ys)).ok() ?? return true
+        let at = numbers(mut t, columns.len())
+        t.show("at", at)
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && finding(try r.odds_ratio_test(0, o)) && match (try r.chance_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+    }
+}
+
+test "counts" {
+    verify.property(seed: 11, trials: 4000) { mut t =>
+        let most = [3u64, 40, 1000000][t.pick(3)]
+        let k = [t.uint_span(0, most) for _ in 0..4u64]
+        let o = options(mut t)
+        t.show("counts", k)
+        let fisher = if most > 40 { true } else { finding(try bstats.fisher_test(bstats.TwoByTwo { a: k[0], b: k[1], c: k[2], d: k[3] }, o)) }
+        let table = match (try bstats.Crosstab.from_counts([[k[0], k[1]], [k[2], k[3]]])) { .Ok(c) => overall(.Ok(bstats.chi_squared_test(c))), .Err(_) => true }
+        fisher && table && finding(try bstats.proportion_test(k[0], k[1], o.against, bstats.TestOptions { against: 0.0, ..o })) && finding(try bstats.proportion_difference_test(k[0], k[1], k[2], k[3], o)) && finding(try bstats.proportion_change_test(k[0], k[1], k[2], o))
+    }
+}
+
+test "plans and corrections" {
+    verify.property(seed: 12, trials: 4000) { mut t =>
+        let most = [4u64, 400][t.pick(2)]
+        let (n, m, o) = (t.uint_span(0, most), t.uint_span(0, most), options(mut t))
+        let (family, k) = (t.pick(9), t.pick(5))
+        let (effect, means) = (number(mut t, family), numbers(mut t, k))
+        t.show("effect", effect)
+        t.show("means", means)
+        t.show("n and m", (n, m))
+        let powers: Vec<Result<f64, bstats.Error>> = [
+            try bstats.means_power(effect, n, m, o), try bstats.mean_power(effect, n, o), try bstats.groups_power(means, effect, n, o.level)
+            try bstats.proportions_power(effect, 0.3, n, m, o), try bstats.correlation_power(effect, n, o)
+        ]
+        let ps = [t.pick(101).to_f64() / 100.0 for _ in 0..k]
+        let corrected = [bstats.Adjustment.Holm, .Bonferroni, .None].all({ how => match (try bstats.adjust(ps, how)) { .Ok(q) => (for i in 0..k { if q[i] < ps[i] || q[i] > 1.0 { break false } } else { true }), .Err(_) => true } })
+        corrected && powers.all({ r => match r { .Ok(p) => p >= 0.0 && p <= 1.0, .Err(_) => true } })
+    }
+}
+
+/// Both sides add up to 1, and the quantile finds the way back.
+priv fn fits<D: bstats.dist.Continuous>(d: D, p: f64, back: f64) -> bool {
+    let x = d.quantile(p)
+    // Nothing fits between these and 0, or infinity.
+    if x.abs() < 1.0e-300 || x.abs() > 1.0e300 { return true }
+    let e = d.tails(x)
+    (e.lower + e.upper - 1.0).abs() < 1.0e-12 && d.pdf(x) >= 0.0 && (e.lower / p - 1.0).abs() < back
+}
+
+test "distributions" {
+    verify.property(seed: 13, trials: 3000) { mut t =>
+        let a = t.uint_span(1, 100).to_f64() * std.f64.pow(10.0, t.int_span(-3, 5).to_f64())
+        let b = t.uint_span(1, 100).to_f64() * std.f64.pow(10.0, t.int_span(-3, 5).to_f64())
+        let p = [1.0e-12f64, 0.001, 0.3, 0.5, 0.9, 0.999][t.pick(6)]
+        t.show("a, b, p", (a, b, p))
+        fits(bstats.dist.Normal { mean: a, sd: b }, p, 1.0e-3) && fits(bstats.dist.StudentT { df: a.max(1.0) }, p, 1.0e-6) && fits(bstats.dist.ChiSquared { df: a }, p, 1.0e-6)
+            && fits(bstats.dist.FisherF { df1: a, df2: b }, p, 1.0e-6) && fits(bstats.dist.Gamma { shape: a, scale: b }, p, 1.0e-6) && fits(bstats.dist.Beta { a: a.max(1.0), b: b.max(1.0) }, p, 1.0e-3)
+    }
+}
+
+test "resampling" {
+    verify.property(seed: 14, trials: 300) { mut t =>
+        let (n, m) = (t.pick(9), t.pick(9))
+        let (a, b) = (numbers(mut t, n), numbers(mut t, m))
+        t.show("a", a)
+        t.show("b", b)
+        let o = bstats.ResampleOptions { draws: 200, seed: t.pick(5) }
+        let boot = match (try bstats.bootstrap(a, o) { s => bstats.sum(s) / s.len().to_f64() }) { .Ok(e) => sane(e), .Err(_) => true }
+        boot && match (try bstats.permutation_test(a, b, .TwoSided, o) { x, y => bstats.sum(x) / x.len().to_f64() - bstats.sum(y) / y.len().to_f64() }) { .Ok(p) => p > 0.0 && p <= 1.0, .Err(_) => true }
+    }
+}

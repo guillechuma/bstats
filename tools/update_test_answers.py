@@ -13,11 +13,12 @@ import json, math, pathlib, random
 from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
+from assumptions import change, levene, shapiro
 from likelihood import logistic
 from statsmodels.api import OLS, Logit, add_constant
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
-from statsmodels.stats.contingency_tables import Table
+from statsmodels.stats.contingency_tables import Table, mcnemar
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.power import FTestAnovaPower, TTestIndPower, TTestPower
 from statsmodels.stats.proportion import confint_proportions_2indep, power_proportions_2indep, proportion_confint, proportions_ztest
@@ -256,6 +257,10 @@ def several(name, *groups):
         out[key] = [f, p, k - 1, df2, max(above / (above + n), 0)]
     h = stats.kruskal(*groups)
     out["ranks"] = [h.statistic, h.pvalue, k - 1, h.statistic / (n - 1)]
+    f, p, effect = levene(groups)
+    t = stats.levene(*groups, center="median")
+    assert abs(t.statistic - f) <= 1e-9 * f and abs(t.pvalue - p) <= 1e-9 * p, "disagrees with SciPy"
+    out["spread"] = [f, p, k - 1, n - k, effect]
     return out
 
 
@@ -420,7 +425,7 @@ data = {
     ],
     "powers": [
         power("means", 0.5, 64, 64), power("means", 0.5, 20, 50, tail="greater"), power("means", 0.3, 15, 15, tail="less"), power("means", -1.2, 4, 7, level=0.99), power("means", 0.05, 4000, 4000),
-        power("mean", 0.4, 30), power("mean", 2.5, 3), power("mean", 0.2, 200, tail="greater", level=0.9),
+        power("mean", 0.4, 30), power("mean", 2.5, 3), power("mean", 0.2, 200, tail="greater", level=0.9), power("mean", 0.5, 2, level=0.999999),
         power("groups", 4, 12, 10, 12, 15), power("groups", 1, 5, 0, 0, 0, 1), power("groups", 10, 60, 1, 3, 5, 7, 9),
         power("proportions", 0.2, 0.3, 200, 200), power("proportions", 0.6, 0.5, 80, 120, tail="greater"), power("proportions", 0.01, 0.03, 1000, 1000, level=0.99),
         power("correlation", 0.3, 85), power("correlation", -0.5, 20, tail="less"), power("correlation", 0.1, 50, level=0.9),
@@ -462,10 +467,10 @@ data["two_ways"] = [
 ]
 
 
-def yes_or_no(name, columns, effects, tail="two_sided", level=0.95):
+def yes_or_no(name, columns, effects, tail="two_sided", level=0.95, ys=None):
     """For each column the odds ratio, p, statistic, low and high. Then the whole, the last two together, and a chance."""
     middle = [sum(c) / len(c) for c in columns]
-    ys = [int(r.random() < 1 / (1 + math.exp(-sum(e * (v - m) for e, v, m in zip(effects, row, middle))))) for row in zip(*columns)]
+    ys = ys or [int(r.random() < 1 / (1 + math.exp(-sum(e * (v - m) for e, v, m in zip(effects, row, middle))))) for row in zip(*columns)]
     k, q = len(columns), [m + 0.5 for m in middle]
     w = logistic(columns, ys, level, tail, q, [k - 2, k - 1])
     fit = Logit(ys, add_constant((np.array(columns).T - middle))).fit(disp=0, method="newton", tol=1e-14)
@@ -480,6 +485,41 @@ data["logistics"] = [
     yes_or_no("a category and a number", [draw(90, 20, 4), *(lambda g: [[float(v == 1) for v in g], [float(v == 2) for v in g]])([r.randrange(3) for _ in range(90)])], [0.1, 1, -1], "greater", 0.9),
     yes_or_no("whole numbers", [draw(60, 5, 2, 0), draw(60, 3, 2, 0)], [0.3, 0.2], "less"),
     yes_or_no("far", [[1e5 + v for v in draw(70, 0, 1)], draw(70, 0, 1)], [0.7, 0.1], "two_sided", 0.99),
+    # Most rows look certain well before the lower end, where the likelihood has a corner.
+    yes_or_no("a corner", [[-4.0, 0.0, -0.04, -0.4, -4.0, -4.0, -400.0, -4.0, -4.0, -40.0], [-4.0, -2.0, -4.0, -3.0] + [-4.0] * 6], [], ys=[0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
+    yes_or_no("a high level", [[-8.0, -8.0, 1.0, -1.0, -8.0, -8.0, 1.0, 1.0, -8.0], [-4.0, -4.0, -3.0, -2.0] + [-4.0] * 5], [], "two_sided", 0.999999, [0, 0, 0, 1, 0, 0, 1, 1, 0]),
+]
+
+
+def shape(name, xs):
+    w, p = shapiro(xs)
+    t = stats.shapiro(xs)
+    assert abs(t.statistic - w) < 1e-6 and abs(t.pvalue - p) < 1e-4, "disagrees with SciPy"
+    return {"name": name, "xs": xs, "w": w, "p": p}
+
+
+def changed(gained, lost, n, tail="two_sided", level=0.95):
+    w = change(gained, lost, n, tail, level)
+    if tail == "two_sided" and gained + lost: assert abs(mcnemar([[n - gained - lost, gained], [lost, 0]], exact=True).pvalue - w["p"]) < 1e-9
+    return {"counts": [gained, lost, n], "tail": tail, "level": level, "want": {**w, "statistic": gained}}
+
+
+data["shapes"] = [
+    shape("three values", [1.0, 2.5, 7.0]),
+    shape("three with a tie", [1.0, 1.0, 7.0]),
+    shape("four", draw(4, 0, 1)),
+    shape("five", draw(5, 0, 1)),
+    shape("six", draw(6, 0, 1)),
+    shape("eleven", draw(11, 0, 1)),
+    shape("twelve", draw(12, 0, 1)),
+    shape("rounded", draw(40, 5, 2, 0)),
+    shape("long tail", [round(math.exp(v), 3) for v in draw(60, 0, 1)]),
+    shape("far from zero", [1e6 + v for v in draw(80, 0, 1, 2)]),
+    shape("many", draw(300, 10, 3, 2)),
+]
+data["changes"] = [
+    changed(12, 3, 80), changed(3, 12, 80, "less", 0.9), changed(12, 3, 80, "greater", 0.99), changed(0, 0, 25), changed(6, 0, 6),
+    changed(0, 7, 30), changed(5, 5, 11), changed(150, 86, 1600), changed(60, 20, 90, "less"), changed(900, 1000, 100000),
 ]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")

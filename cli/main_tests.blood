@@ -154,6 +154,75 @@ test "relate compares every pair" {
 /// The first sentence about a correlation.
 priv fn sentence_in(json: str) -> str { std.text.splitn(std.text.splitn(json, "Correlation of", 2)[1], "\"", 2)[0].clone() }
 
+test "paired compares yes and no" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (wide, long) = ("who,then,now,odd\n", "who,when,pass\n")
+        for i in 0..20u64 {
+            let (then, now) = (if i < 6 { "yes" } else { "no" }, if i < 5 || i > 11 { "yes" } else { "no" })
+            wide.push("$i,$then,$now,${if i == 0 { "maybe" } else { then }}\n")
+            long.push("$i,1,$then\n$i,2,$now\n")
+        }
+        wide.push("20,yes,,yes\n")
+        std.sys.Fs.write("w.csv", std.bytes.of_str(wide))?
+        std.sys.Fs.write("l.csv", std.bytes.of_str(long))?
+        let (code, out) = bstats_with(["paired", "w.csv", "--before", "then", "--after", "now", "--is", "yes"])?
+        assert code == 0 && out.contains("Change in proportion of yes, now minus then, 8 to yes and 1 away from it: 35% (") && out.contains(r#""changed":{"gained":8,"lost":1,"n":20}"#)
+        assert out.contains("Proportion of yes in then, 6 of 20: 30%") && out.contains(r#""method":"mc_nemar_exact","measure":"proportion_difference""#) && out.contains("p = 0.039") && out.contains("rows_left_out")
+        let (_, rows) = bstats_with(["paired", "l.csv", "--value", "pass", "--subject", "who", "--time", "when", "--before", "1", "--after", "2", "--is", "yes"])?
+        assert rows.contains("8 to yes and 1 away from it: 35% (") && rows.contains(r#""read":40,"used":40"#)
+        // Turned around, and with a third answer.
+        assert bstats_with(["paired", "w.csv", "--before", "then", "--after", "now", "--is", "no"])?.1.contains("1 to no and 8 away from it: -35% (")
+        assert bstats_with(["paired", "w.csv", "--before", "odd", "--after", "now", "--is", "yes"])?.1.contains("several_outcomes")
+        // Nobody at one of the times is an answer, and nobody at all is a mistake.
+        assert bstats_with(["paired", "w.csv", "--before", "now", "--after", "odd", "--is", "maybe"])?.1.contains(r#""gained":1,"lost":0"#)
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["--before", "then", "--after", "now", "--is", "Yes"], "--is yes"), (["--before", "then", "--after", "now"], "--is yes to compare how many")
+            (["--before", "then", "--after", "now", "--is", "yes", "--method", "signed-rank"], "conflicting_options"), (["--before", "then", "--after", "now", "--is", "yes", "--level", "2"], "out_of_range")
+        ]
+        for (more, want) in wrong {
+            let args: Vec<str> = ["paired", "w.csv"]
+            for m in more { args.push(m.clone()) }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+        std.sys.Fs.write("n.csv", std.bytes.of_str("a,b\n0,1\n0,1\n0,1\n0,1\n0,1\n0,0\n0,0\n0,0\n0,0\n1,1\n"))?
+        assert bstats_with(["paired", "n.csv", "--before", "a", "--after", "b"])?.1.contains("yes_or_no")
+        // 5 of 5 changed the same way: the exact p-value is 0.0625, and the interval stays above 0.
+        assert bstats_with(["paired", "n.csv", "--before", "a", "--after", "b", "--is", "1"])?.1.contains("p_and_interval_differ")
+    }
+}
+
+test "check looks at shape and spread, and says what for" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let r = std.rand.seeded(4)
+        let text = "x,by,score,same\n"
+        for i in 0..900u64 { text.push("${r.normal() * (if i % 3 == 0 { 4.0 } else { 1.0 })},${if i % 3 == 0 { "wide" } else if i < 45 { "few" } else { "" }},${i % 5},1\n") }
+        std.sys.Fs.write("c.csv", std.bytes.of_str(text))?
+        let (code, out) = bstats_with(["check", "c.csv", "--value", "x", "--by", "by"])?
+        assert code == 0 && out.contains(r#""group":"wide","method":"shapiro_wilk","p":"#) && out.contains(r#""spread":{"says":"Any difference in the spread of x between the 2 groups: p < 0.0001. The largest standard deviation is "#) && out.contains(r#""method":"levene""#)
+        assert out.contains("not_for_choosing") && out.contains(r#""read":900,"used":330"#) && out.contains("rows_left_out") && !out.contains("few_values") && !out.contains("few_different_values")
+        let (_, one) = bstats_with(["check", "c.csv", "--value", "score"])?
+        assert one.contains("many_values") && one.contains("few_different_values") && !one.contains(r#""spread":"#)
+        assert bstats_with(["check", "c.csv", "--value", "same"])?.1.contains("no_normality")
+        let wrong: Vec<(Vec<str>, str)> = [(["--value", "x", "--group", "few"], "missing_option"), (["--value", "by"], "not_numbers"), (["--value", "x", "--by", "by", "--group", "few"], "too_few_groups")]
+        for (more, want) in wrong {
+            let args: Vec<str> = ["check", "c.csv"]
+            for m in more { args.push(m.clone()) }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+        let long = "x\n"
+        for i in 0..5001u64 { long.push("$i\n") }
+        std.sys.Fs.write("n.csv", std.bytes.of_str(long))?
+        let (fine, many) = bstats_with(["check", "n.csv", "--value", "x"])?
+        assert fine == 0 && many.contains("only works for up to 5000")
+        std.sys.Fs.write("s.csv", std.bytes.of_str("x,g\n1,a\n2,a\n4,a\n5,b\n,c\n"))?
+        assert bstats_with(["check", "s.csv", "--value", "x", "--by", "g"])?.1.contains("`c` has no values")
+        let (some, few) = bstats_with(["check", "s.csv", "--value", "x", "--by", "g", "--group", "a", "--group", "b"])?
+        assert some == 0 && few.contains("few_values") && few.contains("no_spread_test") && few.contains("no_normality")
+    }
+}
+
 test "fit predicts the chance of a yes" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let rows = "ill,dose,sex,n,all\n"
@@ -278,7 +347,7 @@ test "both layouts of repeated measurements give the same answers" {
             let (code, long) = bstats_with(["paired", "l.csv", "--value", "x", "--subject", "id", "--time", "t", "--before", "2", "--after", "10", "--method", method.clone()])?
             assert code == 0 && same_numbers(wide, long, r#""p":"#) && same_numbers(wide, long, r#""value":"#) && same_numbers(wide, long, r#""low":"#)
             // 12 rows: 8 used, and 1 without a subject, 1 at another time, 1 without a number, and 1 alone.
-            assert long.contains(r#""rows":{"read":12,"used":8}"#) && long.contains("1 of 5 subjects had no number for one of the times, so the numbers they do have, in 1 row,")
+            assert long.contains(r#""rows":{"read":12,"used":8}"#) && long.contains("1 of 5 subjects had no value for one of the times, so the ones they do have, in 1 row,")
             assert long.split("rows_left_out").len() == 4
         }
     }
@@ -362,6 +431,17 @@ test "tables read quotes, tabs, semicolons, a BOM and missing cells" {
     assert Table.parse(std.bytes.of_str("a\tb\n1\t2\n"))?.names == ["a", "b"]
 }
 
+test "values that are too large to square are explained" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("e.csv", std.bytes.of_str("g,y\na,1e200\na,2\nb,3\nb,4\nb,5\n"))?
+        let (code, out) = bstats_with(["compare", "e.csv", "--value", "y", "--by", "g"])?
+        assert code == 1 && out.contains(r#""code":"extreme""#) && out.contains("another unit")
+        let (fine, all) = bstats_with(["describe", "e.csv"])?
+        assert fine == 0 && all.contains("no_spread_known") && all.contains(r#""median":4.0"#)
+        assert bstats_with(["compare", "e.csv", "--value", "y", "--by", "g", "--method", "mann-whitney"])?.0 == 0
+    }
+}
+
 test "the examples in the help work" {
     provide { std.sys.Host } {
         let help = cli.help(cli.describe<Bstats>("bstats"), cli.ROOT_CMD, .Short)
@@ -372,7 +452,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 21
+        assert ran == 23
     }
 }
 

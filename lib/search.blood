@@ -1,0 +1,17 @@
+/// Finding the number that gives an answer, when there is no formula for it.
+namespace bstats
+
+/// Where `f`, which rises, passes 0 between `low` and `high`, to the last digit. When it never does, the end that
+/// is closest to doing so. `f` is not asked about the ends themselves, so it can be endless there.
+///
+///     bstats.crossing(0.0, 2.0) { x => x * x - 2.0 }
+pub fn crossing(low: f64, high: f64, f: f64 -> f64 fails E) -> f64 fails { E } {
+    let (below, above) = (low, high)
+    // Halving gets to neighboring numbers long before this, unless the answer is 0 itself.
+    for _ in 0..200 {
+        let mid = below + 0.5 * (above - below)
+        if mid <= below || mid >= above { break }
+        if f(mid)? < 0.0 { below = mid } else { above = mid }
+    }
+    above
+}

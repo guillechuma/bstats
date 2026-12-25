@@ -104,12 +104,6 @@ pub fn smallest_n(power: f64, least: u64, power_at: u64 -> f64 fails E) -> u64 f
 /// size can detect. Any function that rises with the effect will do.
 pub fn smallest_effect(power: f64, most: f64, power_at: f64 -> f64 fails E) -> f64 fails { Error, E } {
     check_share("power", power)?
-    let (low, high) = (0.0f64, most)
-    if power_at(high)? < power { fail .Unreachable { power } }
-    for _ in 0..200 {
-        let mid = low + 0.5 * (high - low)
-        if mid <= low || mid >= high || high - low <= 1.0e-14 * high { break }
-        if power_at(mid)? >= power { high = mid } else { low = mid }
-    }
-    high
+    if power_at(most)? < power { fail .Unreachable { power } }
+    crossing(0.0, most) { effect => power_at(effect)? - power }?
 }

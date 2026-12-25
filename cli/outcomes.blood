@@ -1,0 +1,29 @@
+/// Columns that are read as yes or no: one text is a yes, and everything else a no.
+namespace bstats_cli
+
+/// 1 where the cell has exactly this text, 0 where it has another, and `.None` where it is missing.
+priv fn hits(t: Table, column: u64, yes: str) -> Vec<Option<f64>> {
+    [if is_missing(t.cell(row, column)) { .None } else { .Some(if t.cell(row, column) == yes { 1.0 } else { 0.0 }) } for row in 0..t.rows]
+}
+
+/// The problem that no cell has the text for a yes.
+priv fn not_there(t: Table, column: u64, yes: str) -> Problem {
+    let seen: Vec<str> = [c.value.clone() for c in words(t, column).common]
+    let near = closest(yes, seen)
+    Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `${t.names[column]}`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is $near" } else { "" } }
+}
+
+/// The numbers of a column. When it has two words instead, the problem suggests `--is`, which is `to` do what.
+priv fn numbers_or_words(t: Table, column: u64, at: str, to: str) -> Vec<Option<f64>> fails { Problem } {
+    try { t.numbers(column, at)? } catch { e => {
+        let w = words(t, column)
+        fail if !t.any_number(column) && w.distinct == 2 { Problem { suggest: "--is ${w.common[1].value} to $to", ..e } } else { e }
+    } }
+}
+
+priv fn only_yes_or_no(xs: [f64]) -> bool { for x in xs { if x != 0.0 && x != 1.0 { break false } } else { true } }
+
+priv fn note_other_outcomes(mut r: Report, t: Table, column: u64, yes: str) {
+    let others: Vec<str> = [c.value.clone() for c in words(t, column).common if c.value != yes]
+    if others.len() > 1 { r.note("several_outcomes", "`${t.names[column]}` has more than two values. ${listed(others)} ${if others.len() > 3 { "and any others " } else { "" }}all count as not `$yes`", "empty those cells to leave the rows out instead") }
+}

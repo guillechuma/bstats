@@ -1,0 +1,101 @@
+/// What some tests take for granted about the data: values that are normally distributed, and groups with the same
+/// spread. The answers describe data. Choosing a test by them makes the p-value of the chosen one wrong.
+namespace bstats
+
+/// How well values fit a normal distribution. There is no estimate, because values can stray from one in many ways.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Normality {
+    pub method: Method
+    /// How surprising the data would be if the values came from a normal distribution.
+    pub p: f64
+    /// From 0 to 1, where 1 is a perfect fit.
+    pub statistic: f64
+    pub n: u64
+}
+
+/// Where `n` sorted values of a standard normal distribution are expected, about (Blom's approximation). Sorted data
+/// drawn against these is a Q-Q plot, which is a straight line when the data is normally distributed.
+pub fn normal_scores(n: u64) -> Vec<f64> {
+    let d = dist.Normal {}
+    // Each half from its own side, so that they mirror each other to the last digit.
+    let share = [((std.num.min(i, n - 1 - i) + 1).to_f64() - 0.375) / (n.to_f64() + 0.25) for i in 0..n]
+    [if 2 * i < n { d.quantile(share[i]) } else { d.upper_quantile(share[i]) } for i in 0..n]
+}
+
+/// The most values that Royston checked his approximation for.
+priv const MOST_NORMAL: u64 = 5000
+
+/// Whether values come from a normal distribution, by how straight their Q-Q plot is (Shapiro and Wilk's test, in
+/// Royston's version of 1995). For 3 to 5000 values. With few it misses large departures, and with many it finds ones
+/// that don't matter.
+pub fn shapiro_wilk_test(xs: [f64]) -> Normality fails { Error } {
+    check(xs, 3)?
+    let n = xs.len()
+    if n > MOST_NORMAL { fail .OutOfRange { name: "n", value: n.to_f64(), low: 3.0, high: MOST_NORMAL.to_f64() } }
+    let sorted = Sorted.from_slice(xs)?
+    let (least, range) = (sorted.min(), sorted.max() - sorted.min())
+    if !(range > 0.0) { fail .NoSpread }
+    // As shares of the range, the squares of very large or small values stay in reach.
+    let s: Vec<f64> = [(x - least) / range for x in sorted.as_slice()]
+    let spread = Moments.from_slice(s)?.m2.sqrt()
+    let weights = royston_weights(n)
+    // The spread as seen by the Q-Q plot, which is at most the real one.
+    let seen = sum([weights[i] * (s[n - 1 - i] - s[i]) for i in 0..weights.len()])
+    let left = ((1.0 - seen / spread) * (1.0 + seen / spread)).max(0.0)
+    let p = if n == 3 { three_normal(s[1] - s[0], s[2] - s[1]) } else { royston_p(left, n.to_f64()) }
+    Normality { method: .ShapiroWilk, p, statistic: 1.0 - left, n }
+}
+
+/// How much the gap between the largest and smallest value counts, then the next ones inwards. The squares over both
+/// halves add up to 1.
+priv fn royston_weights(n: u64) -> Vec<f64> {
+    if n == 3 { return [0.5f64.sqrt()] }
+    let scores = normal_scores(n)
+    let half: Vec<f64> = [-scores[i] for i in 0..n / 2]
+    let whole = 2.0 * sum([m * m for m in half])
+    let u = 1.0 / n.to_f64().sqrt()
+    // The outermost ones are corrected, and the rest share what is left.
+    let ends: Vec<f64> = [half[0] / whole.sqrt() + polynomial([0.0, 0.221157, -0.147981, -2.07119, 4.434685, -2.706056], u)]
+    if n > 5 { ends.push(half[1] / whole.sqrt() + polynomial([0.0, 0.042981, -0.293762, -1.752461, 5.682633, -3.582633], u)) }
+    let k = ends.len()
+    let rest = (whole - 2.0 * sum([half[i] * half[i] for i in 0..k])) / (1.0 - 2.0 * sum([a * a for a in ends]))
+    [if i < k { ends[i] } else { half[i] / rest.sqrt() } for i in 0..half.len()]
+}
+
+/// The p-value when a share `left` of the variation is not on the line. Its log is about normally distributed.
+priv fn royston_p(left: f64, n: f64) -> f64 {
+    let d = dist.Normal {}
+    if n > 11.0 {
+        let u = n.ln()
+        return d.sf((left.ln() - polynomial([-1.5861, -0.31082, -0.083751, 0.0038915], u)) / polynomial([-0.4803, -0.082676, 0.0030302], u).exp())
+    }
+    // Few values can only stray so far.
+    let room = polynomial([-2.273, 0.459], n) - left.ln()
+    if room <= 0.0 { return 0.0 }
+    d.sf((-room.ln() - polynomial([0.544, -0.39978, 0.025054, -0.0006714], n)) / polynomial([1.3822, -0.77857, 0.062767, -0.0020322], n).exp())
+}
+
+/// The exact p-value for three values, from the two gaps between them.
+priv fn three_normal(a: f64, b: f64) -> f64 {
+    let (less, more) = (a.min(b), a.max(b))
+    6.0 / std.f64.PI * (3.0f64.sqrt() * less / (2.0 * more + less)).atan()
+}
+
+/// `cs[0] + cs[1] * x + cs[2] * x * x` and so on.
+priv fn polynomial(cs: [f64], x: f64) -> f64 {
+    let y: f64 = 0.0
+    for i in 0..cs.len() { y = y * x + cs[cs.len() - 1 - i] }
+    y
+}
+
+/// How far each value is from the median. Distances that differ only by rounding come out the same, as in [[changes]].
+pub fn distances_from_median(xs: [f64]) -> Vec<f64> fails { Error } {
+    let middle = Sorted.from_slice(xs)?.median()
+    [d.abs() for d in changes(Vec.filled<f64>(xs.len(), middle), xs)?]
+}
+
+/// Whether any groups have a different spread: an analysis of variance of [[distances_from_median]] (Levene's test, in
+/// Brown and Forsythe's version, which also holds up for long tails). The effect is about those distances.
+pub fn levene_test(groups: [Vec<f64>]) -> Overall fails { Error } {
+    Overall { method: .Levene, ..pooled_anova([distances_from_median(g)? for g in groups])? }
+}

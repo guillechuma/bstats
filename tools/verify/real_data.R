@@ -17,6 +17,8 @@ pr <- function(id, x, y, at) for (t in c("two_sided","less","greater")) { ok <- 
 pr("sleep pairs", sleep$extra[1:10], sleep$extra[11:20], 1); pr("cars", cars$speed, cars$dist, 21); pr("faithful", faithful$eruptions, faithful$waiting, 3); pr("women", women$height, women$weight, 70); pr("mtcars wt mpg", mtcars$wt, mtcars$mpg, 3)
 pr("airquality", airquality$Temp, airquality$Ozone, 80); for (i in 1:4) pr(paste("anscombe", i), anscombe[[i]], anscombe[[i+4]], 9.5); pr("iris petals", iris$Petal.Length, iris$Petal.Width, 4)
 for (n in c("speed","dist")) add(paste("cars", n), "describe", a=f(cars[[n]]), q=list(0,.05,.25,.5,.9,1)); add("rivers","describe",a=f(rivers),q=list(.1,.33)); add("precip","describe",a=f(precip),q=list(.1,.33)); add("islands","describe",a=f(islands),q=list(.1,.33)); add("Nile","describe",a=f(Nile),q=list(.1,.33)); add("lynx","describe",a=f(lynx),q=list(.1,.33))
+shape <- function(id, v) add(id, "shape", a=f(v[!is.na(v)])); for (v in names(iris)[1:4]) shape(paste("iris", v), iris[[v]]); for (v in c("mpg","hp","wt","qsec")) shape(paste("mtcars", v), mtcars[[v]]); shape("rivers", rivers); shape("precip", precip); shape("Nile", Nile); shape("lynx", lynx); shape("Ozone", airquality$Ozone); shape("women", women$height); shape("sleep", sleep$extra)
+change <- function(id, m) for (t in c("two_sided","less","greater")) add(paste0(id,"/",t), "change", counts=list(as.list(as.integer(c(m[1,2], m[2,1], sum(m))))), tail=t, level=if (t=="less") .9 else .95); change("Agresti approval", matrix(c(794,86,150,570),2)); change("esoph", matrix(c(12,1,9,30),2))
 for (m in c(100, 120)) add(paste("mean precip", m), "one", a=f(precip), against=m/3); add("mean Nile","one",a=f(Nile),against=900,tail="greater")
 tab <- function(id, m) add(id, "table", counts=unname(lapply(seq_len(nrow(m)), function(i) as.list(as.integer(m[i,])))))
 tab("HairEye", apply(HairEyeColor, 1:2, sum)); tab("Titanic class", apply(Titanic, c(1,4), sum)); tab("Titanic sex", apply(Titanic, c(2,4), sum)); tab("UCB", apply(UCBAdmissions, 1:2, sum)); tab("UCB dept", apply(UCBAdmissions, c(3,1), sum)); tab("mtcars", table(mtcars$cyl, mtcars$gear))
@@ -28,4 +30,4 @@ tm("Indometh", split(Indometh$conc, Indometh$time)); tm("Orange", split(Orange$c
 write(toJSON(C, auto_unbox=TRUE, digits=I(17)), "/v/real.json")
 # And as files, for the program itself.
 dir.create("/v/csv", showWarnings=FALSE); out <- function(d, f) write.csv(d, paste0("/v/csv/", f, ".csv"), row.names=FALSE)
-out(ToothGrowth, "tooth"); out(airquality, "air"); out(as.data.frame(ChickWeight)[,1:3], "chick"); out(cbind(car=rownames(mtcars), mtcars), "cars")
+out(data.frame(am=mtcars$am, vs=mtcars$vs), "pairs"); out(ToothGrowth, "tooth"); out(airquality, "air"); out(as.data.frame(ChickWeight)[,1:3], "chick"); out(cbind(car=rownames(mtcars), mtcars), "cars")

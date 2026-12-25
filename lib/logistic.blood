@@ -92,7 +92,7 @@ pub fn LogisticRegression.odds_ratio_test(r: LogisticRegression, at: u64, o: Tes
     check_share("level", o.level)?
     let place = r.shape.undone(at + 1)
     let z = r.away(place, 0.0)?.0
-    let i = r.interval(place, o)?
+    let i = r.interval(place, o)
     let interval = Interval { low: i.low.exp(), high: i.high.exp(), level: o.level }
     let j = Judgement { estimate: Estimate { value: r.coefficients[at].exp(), error: .None, interval }, p: dist.p_value(dist.Normal {}, z, o.tail), statistic: z }
     j.finding(.Logistic, .OddsRatio, TestOptions { against: 1.0, ..o }, .None, .None, r.n)
@@ -131,12 +131,12 @@ pub fn LogisticRegression.widening(r: LogisticRegression, at: [u64]) -> f64 fail
 /// The chance of yes where the predictors have these values, with its interval.
 pub fn LogisticRegression.chance_at(r: LogisticRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
     if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
-    check(xs, 1)?
+    check_to_square(xs, 1)?
     check_share("level", level)?
     let from: Vec<f64> = [1.0]
     for j in 0..xs.len() { from.push(xs[j] - r.means[j]) }
     let place = r.shape.solve_across(from)
-    let i = r.interval(place, TestOptions { level })?
+    let i = r.interval(place, TestOptions { level })
     Estimate { value: chance(dot(place, r.best.along)), error: .None, interval: Interval { low: chance(i.low), high: chance(i.high), level } }
 }
 
@@ -144,24 +144,25 @@ pub fn LogisticRegression.chance_at(r: LogisticRegression, xs: [f64], level: f64
 priv fn chance(odds: f64) -> f64 { if odds < 0.0 { odds.exp() / (1.0 + odds.exp()) } else { 1.0 / (1.0 + (-odds).exp()) } }
 
 /// The values of a weighted sum of the parts that the data fit nearly as well as the best one.
-priv fn LogisticRegression.interval(r: LogisticRegression, place: [f64], o: TestOptions) -> Interval fails { Error } {
+priv fn LogisticRegression.interval(r: LogisticRegression, place: [f64], o: TestOptions) -> Interval {
     let (below, above) = o.outside()
     let normal = dist.Normal {}
-    let low = if below > 0.0 { r.end(place, normal.quantile(below))? } else { std.f64.NEG_INFINITY }
-    let high = if above > 0.0 { r.end(place, normal.upper_quantile(above))? } else { std.f64.INFINITY }
+    let low = if below > 0.0 { r.end(place, normal.quantile(below)) } else { std.f64.NEG_INFINITY }
+    let high = if above > 0.0 { r.end(place, normal.upper_quantile(above)) } else { std.f64.INFINITY }
     Interval { low, high, level: o.level }
 }
 
 /// Where the signed root of the likelihood ratio is `-z`, so that `z` below 0 gives the lower end. The root is
 /// nearly a straight line, so Newton's method takes few steps.
-priv fn LogisticRegression.end(r: LogisticRegression, place: [f64], z: f64) -> f64 fails { Error } {
+priv fn LogisticRegression.end(r: LogisticRegression, place: [f64], z: f64) -> f64 {
     let middle = dot(place, r.best.along)
     let error = squares(r.best.bends.solve_down(place)).sqrt()
     let at = middle + z * error
     // The end is between these, once each side has been seen.
     let (inside, outside): (f64, Option<f64>) = (middle, .None)
     for _ in 0..60 {
-        let (root, slope) = r.away(place, at)?
+        // Too far out to work out is outside as well.
+        let (root, slope) = (try r.away(place, at)).ok() ?? { outside = .Some(at); at = 0.5 * (inside + at); continue }
         let off = -root - z
         if off.abs() <= 1.0e-14 * z.abs() { break }
         if off * z < 0.0 { inside = at } else { outside = .Some(at) }
@@ -226,49 +227,70 @@ priv fn Likeliest.surprise(l: Likeliest) -> f64 { sum(l.each) }
 /// The likelihood keeps rising in this direction, without a highest point.
 priv enum NoHighest { Endless { toward: Vec<f64> } }
 
-/// Newton's method, with shorter steps where a whole one would be worse. With `hold`, that weighted sum of the
-/// parts keeps the value it has at the start. It stops when another step would gain less than `enough`.
+/// Newton's method, with shorter steps where a whole one would be worse, and safe steps where even those don't
+/// help. With `hold`, that weighted sum of the parts keeps the value it has at the start. It stops when another
+/// step would gain less than `enough`.
 priv fn likeliest(across: [Vec<f64>], ys: [bool], move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Likeliest fails { NoHighest } {
     let (many, n) = (across.len(), ys.len())
+    let held = if hold is .Some(place) { dot(place, along) } else { 0.0 }
     let odds = odds_of(across, along, n)
     let rows: Vec<Row> = [row(odds[i], ys[i]) for i in 0..n]
     let last = std.f64.INFINITY
-    for round in 0..100u64 {
+    for _ in 0..MOST_ROUNDS {
         let up = [{ let s = Sum.new(); for i in 0..n { s.push_product(across[j][i], rows[i].pull) }; s.total() } for j in 0..many]
-        let bends = Bends.from_rows(across, rows)
-        let step = bends.solve(up)
-        let pull: f64 = 0.0
-        if hold is .Some(place) {
-            let sideways = bends.solve(place)
-            pull = dot(place, step) / dot(place, sideways)
-            for j in 0..many { step[j] -= pull * sideways[j] }
-        }
+        let bends = Bends.from_rows(across, [r.bend for r in rows])
+        let (step, pull) = bends.climb(up, hold)
         let gain = dot(up, step)
-        if !(gain > enough) || (gain < 1.0e-12 && gain >= last) || round == 99 {
+        // Where nothing bends, rounding can hide what Newton's step would gain, but not what the safe one would.
+        let stuck = gain <= enough || (gain < 1.0e-12 && gain >= last)
+        let lost = !gain.is_finite() || (stuck && dot(up, safe_step(across, odds, up, hold)) > 1.0e-12)
+        if stuck && !lost {
             return Likeliest { along: move along, odds: move odds, each: [x.surprise for x in rows], bends: move bends, pull }
         }
         last = gain
-        if hold is .None {
+        if hold is .None && !lost {
             let turn = odds_of(across, step, n)
             // A direction that makes no row more surprising, and some much less, goes on forever.
             let (worst, best): (f64, f64) = (0.0, 0.0)
             for i in 0..n { let s = if ys[i] { turn[i] } else { -turn[i] }; worst = worst.min(s); best = best.max(s) }
-            if best > 0.3 && worst >= -1.0e-8 * best || !best.is_finite() { fail .Endless { toward: move step } }
+            if best > 0.3 && worst >= -1.0e-8 * best { fail .Endless { toward: move step } }
         }
         let now = sum([x.surprise for x in rows])
-        let from = along.clone()
+        let (from, before) = (along.clone(), odds.clone())
         let part: f64 = 1.0
-        for _ in 0..50 {
+        for left in 0..=SHORTER {
+            if left == SHORTER || lost {
+                step = safe_step(across, before, up, hold)
+                part = 1.0
+            }
             for j in 0..many { along[j] = from[j] + part * step[j] }
+            // Rounding in a long step can move the sum that is held.
+            if hold is .Some(place) {
+                let off = (held - dot(place, along)) / squares(place)
+                for j in 0..many { along[j] += off * place[j] }
+            }
             odds = odds_of(across, along, n)
             rows = [row(odds[i], ys[i]) for i in 0..n]
             // Close to the top, rounding alone can make it look worse.
-            if gain < 1.0e-6 || sum([x.surprise for x in rows]) <= now { break }
+            if lost || gain < 1.0e-6 || sum([x.surprise for x in rows]) <= now - 0.1 * part * gain { break }
             part *= 0.5
         }
     }
     fail .Endless { toward: move along }
 }
+
+/// How often a step is halved before a safe one is taken.
+priv const SHORTER: u64 = 6
+
+priv const MOST_ROUNDS: u64 = 500
+
+priv fn safe_step(across: [Vec<f64>], odds: [f64], up: [f64], hold: Option<Vec<f64>>) -> Vec<f64> {
+    Bends.from_rows(across, [safe_bend(o) for o in odds]).climb(up, hold).0
+}
+
+/// The bend of the parabola that touches the surprise at these odds, and at their opposite, and is above it
+/// everywhere else (Jaakkola and Jordan). Steps with it are never too long, and never 0 / 0.
+priv fn safe_bend(odds: f64) -> f64 { if odds.abs() < 1.0e-4 { 0.25 } else { std.f64.tanh(0.5 * odds) / (2.0 * odds) } }
 
 priv fn odds_of(across: [Vec<f64>], along: [f64], n: u64) -> Vec<f64> {
     [{ let s = Sum.new(); for j in 0..along.len() { s.push_product(along[j], across[j][i]) }; s.total() } for i in 0..n]
@@ -278,13 +300,13 @@ priv fn odds_of(across: [Vec<f64>], along: [f64], n: u64) -> Vec<f64> {
 @derive(Eq, Show)
 priv struct Bends { down: Vec<Vec<f64>> }
 
-priv fn Bends.from_rows(across: [Vec<f64>], rows: [Row]) -> Bends {
+priv fn Bends.from_rows(across: [Vec<f64>], bend: [f64]) -> Bends {
     let down: Vec<Vec<f64>> = []
     for i in 0..across.len() {
         let line: Vec<f64> = []
         for j in 0..=i {
             let s: f64 = 0.0
-            for k in 0..rows.len() { s += across[i][k] * rows[k].bend * across[j][k] }
+            for k in 0..bend.len() { s += across[i][k] * bend[k] * across[j][k] }
             for k in 0..j { s -= line[k] * (if i == j { line[k] } else { down[j][k] }) }
             if i == j { line.push(s.max(std.f64.MIN_POSITIVE).sqrt()) } else { line.push(s / down[j][j]) }
         }
@@ -313,4 +335,17 @@ priv fn Bends.solve(b: Bends, want: [f64]) -> Vec<f64> {
         out[i] /= b.down[i][i]
     }
     out
+}
+
+/// The step to the top of a surface that bends like this and goes `up` here, and how strongly it pulls on the sum
+/// that `hold` keeps.
+priv fn Bends.climb(b: Bends, up: [f64], hold: Option<Vec<f64>>) -> (Vec<f64>, f64) {
+    let step = b.solve(up)
+    let pull: f64 = 0.0
+    if hold is .Some(place) {
+        let sideways = b.solve(place)
+        pull = dot(place, step) / dot(place, sideways)
+        for j in 0..step.len() { step[j] -= pull * sideways[j] }
+    }
+    (move step, pull)
 }

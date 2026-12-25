@@ -14,7 +14,7 @@ struct ShareCase { hits: u64, n: u64, against: f64, tail: dist.Tail, want: Want 
 @derive(std.Json)
 struct SharesCase { hits: Vec<u64>, n: Vec<u64>, want: Want }
 @derive(std.Json)
-struct SeveralCase { name: str, groups: Vec<Vec<f64>>, welch: Vec<f64>, pooled: Vec<f64>, ranks: Vec<f64> }
+struct SeveralCase { name: str, groups: Vec<Vec<f64>>, welch: Vec<f64>, pooled: Vec<f64>, ranks: Vec<f64>, spread: Vec<f64> }
 @derive(std.Json)
 struct TableCase { name: str, counts: Vec<Vec<u64>>, chi: Vec<f64>, expected: Vec<Vec<f64>>, residuals: Vec<Vec<f64>> }
 @derive(std.Json)
@@ -25,6 +25,11 @@ struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
 struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: Vec<f64> }
 @derive(std.Json)
 struct LogisticCase { name: str, columns: Vec<Vec<f64>>, ys: Vec<bool>, tail: dist.Tail, level: f64, q: Vec<f64>, each: Vec<Want>, whole: Vec<f64>, at: Vec<f64> }
+@derive(std.Json)
+struct ShapeCase { name: str, xs: Vec<f64>, w: f64, p: f64 }
+/// How many gained, how many lost, and out of how many.
+@derive(std.Json)
+struct ChangeCase { counts: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
 /// Each test has the first category, the second, and the interaction.
 @derive(std.Json)
 struct TwoWayCase { name: str, groups: Vec<Vec<Vec<f64>>>, welch: Vec<Vec<f64>>, pooled: Vec<Vec<f64>>, weights: Vec<f64>, contrast: Want, pooled_contrast: Want }
@@ -34,7 +39,7 @@ struct PowerCase { kind: str, of: Vec<f64>, tail: dist.Tail, level: f64, power: 
 @derive(std.Json)
 struct RegressionCase { name: str, columns: Vec<Vec<f64>>, y: Vec<f64>, level: f64, each: Vec<Vec<f64>>, whole: Vec<f64>, some: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
-struct Answers { logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -131,7 +136,17 @@ test "several groups match SciPy" {
         assert matches_overall("${c.name} welch", welch_anova(c.groups)?, c.welch)
         assert matches_overall("${c.name} pooled", pooled_anova(c.groups)?, c.pooled)
         assert matches_overall("${c.name} ranks", kruskal_wallis_test(c.groups)?, c.ranks)
+        assert matches_overall("${c.name} spread", levene_test(c.groups)?, c.spread)
     }
+}
+
+test "normality and changed proportions match a solver with more digits" {
+    let all = answers()?
+    for c in all.shapes {
+        let f = shapiro_wilk_test(c.xs)?
+        assert near("${c.name} W", f.statistic, c.w) && near("${c.name} p", f.p, c.p) && f.n == c.xs.len()
+    }
+    for c in all.changes { assert matches("change ${c.counts}", proportion_change_test(c.counts[0], c.counts[1], c.counts[2], tail: c.tail, level: c.level)?, c.want) }
 }
 
 test "two categories and contrasts match exact matrices and statsmodels" {

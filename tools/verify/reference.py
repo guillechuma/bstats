@@ -5,7 +5,7 @@ import numpy as np, pandas as pd
 from scipy import stats
 import statsmodels.api as sm, pingouin as pg
 from statsmodels.stats import proportion as smp, multitest, oneway, power as smw
-from statsmodels.stats.contingency_tables import Table
+from statsmodels.stats.contingency_tables import Table, mcnemar
 warnings.filterwarnings("ignore"); pg.options["round"]=None
 A={"two_sided":"two-sided","less":"less","greater":"greater"}; S={"two_sided":"two-sided","less":"smaller","greater":"larger"}
 def run(c):
@@ -93,6 +93,17 @@ def run(c):
         go(an)
         def kw(): r=stats.kruskal(*g); put("scipy",kw__stat=r.statistic,kw__p=r.pvalue)
         go(kw)
+        def lev(): r=stats.levene(*g,center="median"); put("scipy",levene__stat=r.statistic,levene__p=r.pvalue)
+        go(lev)
+    elif k=="shape":
+        def d(): r=stats.shapiro(a); put("scipy (single precision)",shape__w=r.statistic,shape__p=r.pvalue)
+        go(d)
+    elif k=="change":
+        def d():
+            x,y,n=c["counts"][0]
+            if t=="two-sided" and x+y: put("statsmodels",change__p=mcnemar([[n-x-y,x],[y,0]],exact=True).pvalue)
+            if x+y: put("scipy",change__p=stats.binomtest(x,x+y,alternative=t).pvalue)
+        go(d)
     elif k=="times":
         g=np.array(c["groups"])
         def rm():

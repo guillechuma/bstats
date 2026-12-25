@@ -1,1 +1,1 @@
-Package { name: "verify", entry: "verify.main", deps: [Dep { name: "bstats", source: .Path { path: "../../../lib" }, caps: [] }] }
+Package { name: "runner", entry: "runner.main", deps: [Dep { name: "bstats", source: .Path { path: "../../../lib" }, caps: [] }] }

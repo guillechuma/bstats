@@ -32,18 +32,23 @@ fn Times.report(m: Times) -> Report fails { Problem } {
     r
 }
 
+/// The numbers of a column, or with `yes` a 1 for every cell with that text and a 0 for the others.
+priv fn measured(t: Table, column: u64, at: str, yes: Option<str>) -> Vec<Option<f64>> fails { Problem } {
+    if yes is .Some(text) { hits(t, column, text) } else { numbers_or_words(t, column, at, "compare how many have that")? }
+}
+
 /// One row for each subject, and one column for each time.
-priv fn times_in_columns(t: Table, columns: Vec<Named>) -> Times fails { Problem } {
+priv fn times_in_columns(t: Table, columns: Vec<Named>, yes: Option<str> = .None) -> Times fails { Problem } {
     let all: Vec<Vec<Option<f64>>> = []
     for i in 0..columns.len() {
         let c = columns[i]
         for j in 0..i { if columns[j].name == c.name { fail Problem { code: "same_column", at: c.at.clone(), message: "`${c.name}` is there twice" } } }
-        all.push(t.numbers(t.find(c.name, c.at)?, c.at)?)
+        all.push(measured(t, t.find(c.name, c.at)?, c.at, yes)?)
     }
     // Only subjects with every time can be compared with themselves.
     let whole: Vec<u64> = [row for row in 0..t.rows if all.all({ c => c[row] is .Some(_) })]
     let notes: Vec<Problem> = []
-    if whole.len() < t.rows { notes.push(left_out(t.rows - whole.len(), "had no number for one of the times, and only rows with all of them were used")) }
+    if whole.len() < t.rows { notes.push(left_out(t.rows - whole.len(), "had no value for one of the times, and only rows with all of them were used")) }
     Times {
         names: [c.name.clone() for c in columns], values: [[c[row] ?? 0.0 for row in whole] for c in all]
         what: "", each: "row", at: columns[columns.len() - 1].at.clone(), rows: Rows { read: t.rows, used: whole.len() }, notes: move notes
@@ -66,11 +71,11 @@ priv fn rows_of(value: Option<str>, subject: Option<str>, time: Option<str>) -> 
 priv fn needed(name: str) -> Problem { Problem { code: "missing_option", at: name.clone(), message: "when each measurement has its own row, this needs --value, --subject and --time" } }
 
 /// One row for each measurement. Uses the times in `wanted`, or all of them when there are none in it.
-priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>) -> Times fails { Problem } {
+priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>, yes: Option<str> = .None) -> Times fails { Problem } {
     let (value, subject, time) = (t.find(of.value, "--value")?, t.find(of.subject, "--subject")?, t.find(of.time, "--time")?)
     if subject == value || subject == time { fail Problem { code: "same_column", at: "--subject", message: "`${of.subject}` can't be two things at once" } }
     if time == value { fail Problem { code: "same_column", at: "--time", message: "`${of.time}` can't be two things at once" } }
-    let numbers = t.numbers(value, "--value")?
+    let numbers = measured(t, value, "--value", yes)?
     let (subjects, times): (Vec<str>, Vec<str>) = ([], [])
     let (subject_at, time_at): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
     // The subject and time of each row.
@@ -118,7 +123,7 @@ priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>) -> Times fails {
     if empty > 0 { notes.push(left_out(empty, "had no `${of.value}`")) }
     if whole.len() < subjects.len() {
         let rest = t.rows - used - nowhere - elsewhere - empty
-        notes.push(Problem { code: "subjects_left_out", message: "${subjects.len() - whole.len()} of ${counted(subjects.len(), "subject")} had no number for one of the times, so the numbers they do have, in ${counted(rest, "row")}, were not used" })
+        notes.push(Problem { code: "subjects_left_out", message: "${subjects.len() - whole.len()} of ${counted(subjects.len(), "subject")} had no value for one of the times, so the ones they do have, in ${counted(rest, "row")}, were not used" })
     }
     Times {
         names: [times[i].clone() for i in chosen]

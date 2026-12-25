@@ -39,6 +39,32 @@ def climb(X, y):
     return beta, parts(X, y, beta)[0]
 
 
+def held(X, y, value):
+    """The highest log of the likelihood when the first coefficient has this value (Levenberg and Marquardt)."""
+    b, calm = np.concatenate([[L(value)], np.zeros(X.shape[1] - 1, L)]), L(1)
+    now, up, bends = parts(X, y, b)
+    for _ in range(3000):
+        step = np.concatenate([[L(0)], solve(bends[1:, 1:] + calm * np.eye(len(b) - 1), up[1:])])
+        l, u, h = parts(X, y, b + step)
+        if l >= now:
+            b, now, up, bends, calm = b + step, l, u, h, calm / 10
+            if up[1:] @ step[1:] < 1e-34 and max(abs(up[1:])) < 1e-15: break
+        else:
+            calm *= 10
+            if calm > 1e30: break
+    return now
+
+
+def halved_end(X, y, start, best, z):
+    """The same as `end` by halving, which is slow but can't miss where the likelihood has a sharp corner."""
+    goal, near, far = best - L(z) ** 2 / 2, L(start), L(start) + np.sign(z)
+    while held(X, y, far) > goal: near, far = far, start + 2 * (far - start)
+    for _ in range(70):
+        middle = (near + far) / 2
+        near, far = (middle, far) if held(X, y, middle) > goal else (near, middle)
+    return (near + far) / 2
+
+
 def end(X, y, beta, best, bends, z):
     """Where the first coefficient is as unlikely as z standard errors, with the others as likely as they can be."""
     inverse = solve(bends, np.eye(1, len(beta))[0])
@@ -52,8 +78,7 @@ def end(X, y, beta, best, bends, z):
         while part > 1e-6 and (size(b + part * step) > size(b) or (b + part * step - beta)[0] * z <= 0): part /= 2
         b = b + part * step
         if max(abs(step)) < 1e-17 * (1 + max(abs(b))): break
-    assert size(b) < 1e-11 and (b[0] - beta[0]) * z > 0, "no end found"
-    return b[0]
+    return b[0] if size(b) < 1e-11 and (b[0] - beta[0]) * z > 0 else halved_end(X, y, beta[0], best, z)
 
 
 def logistic(columns, y, level, tail, q, some):

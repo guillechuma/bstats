@@ -123,6 +123,10 @@ _Avoid_: Difference in medians
 How much y changes for 1 more of a predictor, with the other predictors equal. For a category, the difference with the reference group.
 _Avoid_: Effect, beta, weight
 
+**Gained and lost**:
+For yes or no before and after: the subjects who went from no to yes, and those who went from yes to no.
+_Avoid_: Discordant pairs
+
 **Overlap**:
 How far a predictor can be worked out from the other ones. The more, the wider its interval.
 _Avoid_: Collinearity, confounding, which is about causes
@@ -134,6 +138,18 @@ _Avoid_: Log mean
 **Quantile**:
 The value with a given share of the others below it. The median is the one for 0.5.
 _Avoid_: Percentile, which counts from 0 to 100
+
+**Spread**:
+How far values typically are from their middle. The standard deviation measures it.
+_Avoid_: Variability, dispersion, scatter
+
+**Normal**:
+Following the bell curve that is fixed by a mean and a standard deviation. It says nothing about being usual or healthy.
+_Avoid_: Gaussian, parametric
+
+**Normal score**:
+Where a value of a given rank is expected if the data were normal, in standard deviations from the mean.
+_Avoid_: Z-score, which is about the value itself
 
 **Proportion**:
 The part of observations that have a certain value, from 0 to 1.

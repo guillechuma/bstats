@@ -124,10 +124,5 @@ priv fn Odds.solve(o: Odds, f: f64 -> f64) -> f64 {
     let (low, high): (f64, f64) = (-1.0, 1.0)
     while f(low) > 0.0 && low > -1.0e6 { low *= 2.0 }
     while f(high) < 0.0 && high < 1.0e6 { high *= 2.0 }
-    for _ in 0..200 {
-        let mid = low + 0.5 * (high - low)
-        if mid <= low || mid >= high { break }
-        if f(mid) < 0.0 { low = mid } else { high = mid }
-    }
-    (low + 0.5 * (high - low)).exp()
+    (crossing(low, high) { r => f(r) }).exp()
 }

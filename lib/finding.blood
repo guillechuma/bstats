@@ -24,7 +24,7 @@ pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, Proportio
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, McNemarExact, ShapiroWilk, Levene }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 @derive(Copy, Eq, Show, std.Json)
@@ -94,12 +94,18 @@ pub struct Judgement { pub estimate: Estimate, pub p: f64, pub statistic: f64 }
 ///
 ///     bstats.judge(0.8, 0.3, bstats.dist.Normal {})?.p
 pub fn judge<D: dist.Continuous>(value: f64, error: f64, d: D, o: TestOptions = TestOptions {}) -> Judgement fails { Error } {
-    check_share("level", o.level)?
+    check_options(o)?
     if !(error > 0.0) { fail .NoSpread }
     let statistic = (value - o.against) / error
     let (below, above) = o.outside()
     let interval = Interval { low: value + error * d.quantile(below), high: value + error * d.upper_quantile(above), level: o.level }
     Judgement { estimate: Estimate { value, error: .Some(error), interval }, p: dist.p_value(d, statistic, o.tail), statistic }
+}
+
+/// Fails for a level that isn't between 0 and 1, and for something to test against that isn't an ordinary number.
+priv fn check_options(o: TestOptions) fails { Error } {
+    check_share("level", o.level)?
+    if !(o.against.abs() <= TO_SQUARE) { fail .OutOfRange { name: "against", value: o.against, low: -TO_SQUARE, high: TO_SQUARE } }
 }
 
 /// The shares an interval leaves out below and above it. A side without an end leaves out nothing.

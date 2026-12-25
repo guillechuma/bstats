@@ -42,6 +42,8 @@ Examples (from the repository root):
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x species --x flipper_length_mm --at sex=female,species=Gentoo,flipper_length_mm=210
   bstats fit examples/penguins.csv --y sex --is male --x bill_depth_mm --x species --at bill_depth_mm=18,species=Adelie
   bstats proportion examples/penguins.csv --value sex --is male --by species
+  bstats paired examples/exam.csv --before before --after after --is pass
+  bstats check examples/penguins.csv --value body_mass_g --by species
   bstats mean examples/penguins.csv --value body_mass_g --against 4000
   bstats power compare --difference 5 --sd 10
   bstats power proportion --proportion 0.2 --proportion 0.3 --n 150
@@ -60,6 +62,8 @@ pub enum Bstats {
     Paired(PairedArgs)
     /// Did it change over three or more times? Compares measurements of the same subjects, in columns or in rows.
     Repeated(RepeatedArgs)
+    /// Do values look normally distributed, and do groups have the same spread? Not for choosing a test.
+    Check(CheckArgs)
     /// What is the average, and how sure is that?
     Mean(MeanArgs)
     /// What proportion of rows has a value, and does it differ between groups?
@@ -115,6 +119,7 @@ pub struct PairedArgs {
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says when") pub time: Option<str>
+    @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "Compare how many have this value, such as yes or 1 (McNemar's test). Anything else counts as no") pub r#is: Option<str>
     @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
@@ -132,6 +137,15 @@ pub struct RepeatedArgs {
     @cli.Command(help: "anova compares means, friedman compares ranks. The matching test for pairs follows", default: "anova") pub method: RepeatedMethod
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
+pub struct CheckArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
+    @cli.Command(value_name: "COLUMN", help: "Check each group of this column, and whether they have the same spread") pub by: Option<str>
+    @cli.Command(value_name: "GROUP", help: "Only these groups. Repeat it for each group") pub group: Vec<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -276,6 +290,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Compare(a) => a.json
         .Paired(a) => a.json
         .Repeated(a) => a.json
+        .Check(a) => a.json
         .Mean(a) => a.json
         .Proportion(a) => a.json
         .Crosstab(a) => a.json
@@ -302,6 +317,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
         .Compare(a) => compare(load(a.file)?, a)?
         .Paired(a) => paired(load(a.file)?, a)?
         .Repeated(a) => repeated(load(a.file)?, a)?
+        .Check(a) => check(load(a.file)?, a)?
         .Mean(a) => mean(load(a.file)?, a)?
         .Proportion(a) => proportion(load(a.file)?, a)?
         .Crosstab(a) => crosstab(load(a.file)?, a)?

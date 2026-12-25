@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import logistic
+from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
 m.mp.dps=50
 B={r["id"]:dict(zip(r["keys"],r["values"])) for r in json.load(open("bstats.json"))}; C={c["id"]:c for c in json.load(open("cases.json"))}
@@ -14,7 +15,13 @@ def logit(c):
     X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)])*np.where(np.array(c["a"])>0,1,-1)[:,None]
     split=linprog(-X.sum(0),A_ub=np.vstack([-X,X]),b_ub=np.r_[np.zeros(len(X)),np.ones(len(X))],bounds=(None,None)).fun<-1e-6
     return split,{} if split else logistic(c["groups"],c["a"],c["level"],c["tail"],c["q"],[int(x) for x in c["b"]])
+def assumed(c):
+    # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
+    if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
+    if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); return dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}
+    return {"change."+k:v for k,v in change(*c["counts"][0],c["tail"],c["level"]).items()}
 several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
+others=[c for c in C.values() if c["kind"] in("shape","several","change")]; assumptions=pool.map(assumed,others,chunksize=4)
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
 over_root=lambda v,f: float(m.mpf(v.numerator)/v.denominator/root(f))
@@ -117,4 +124,6 @@ libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
 for c,(split,v) in zip(several,found):
     i=c["id"]; assert split==(not B[i]),f"{i}: bstats {'has an answer' if B[i] else 'says separated'}, and linear programming disagrees"
     for k,x in v.items(): judge(i,"log."+k,x)
+for c,v in zip(others,assumptions):
+    for k,x in v.items(): judge(c["id"],k,x)
 json.dump(out,open("exact.json","w"))

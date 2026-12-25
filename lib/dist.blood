@@ -106,7 +106,7 @@ impl Continuous for Normal {
     }
 }
 
-/// Student's t distribution. `df` doesn't have to be whole.
+/// Student's t distribution. `df` doesn't have to be whole. Below 1, tails so long that x is above 1e154 count as 0.
 @derive(Copy, Eq, Show)
 pub struct StudentT { pub df: f64 }
 
@@ -203,8 +203,10 @@ pub struct NoncentralT { pub df: f64, pub shift: f64 }
 /// Adds up `f(s)` over every spread `s` a sample can have, as a part of the true one, weighted by how likely
 /// it is. `f` has to be between 0 and `s + 1`.
 priv fn NoncentralT.over_spreads(d: NoncentralT, x: f64, f: f64 -> f64) -> f64 {
-    // Steps this small, on the log of the spread, leave an error far below the last digit.
-    let step = 0.4 / (2.0 * d.df + x * x + d.shift * d.shift + 4.0).sqrt()
+    // Steps this small, on the log of the spread, leave an error far below the last digit. A far x only moves what
+    // matters to small spreads, and doesn't make it sharper than the other two do.
+    let sharp = 2.0 * d.df + d.shift * d.shift
+    let step = 0.4 / (sharp + (x * x).min(sharp) + 16.0).sqrt()
     let half = 0.5 * d.df
     let total = bstats.Sum.new()
     for side in [1.0f64, -1.0] {

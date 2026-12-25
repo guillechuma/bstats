@@ -1,0 +1,70 @@
+/// Whether values look normally distributed, and whether groups have the same spread.
+namespace bstats_cli
+
+/// Fewer values than this hide even large departures.
+priv const FEW_VALUES: u64 = 20
+
+/// With more values than this, departures that don't matter get a low p-value.
+priv const MANY_VALUES: u64 = 300
+
+/// With fewer different values than this among many, rounding alone can give a low p-value: 13% to 58% of the time
+/// for 100 to 300 values in steps of a quarter of a standard deviation.
+priv const FEW_DIFFERENT: u64 = 25
+
+priv fn check(t: Table, a: CheckArgs) -> Report fails { Problem } {
+    let values = t.numbers(t.find(a.value, "--value")?, "--value")?
+    let present = [v ?? 0.0 for v in values if v is .Some(_)]
+    let groups: Vec<Group> = if a.by is .Some(by) { chosen_groups(groups_of(t, values, t.find(by, "--by")?), a.group, by, "")? } else {
+        if a.group.len() > 0 { fail Problem { code: "missing_option", at: "--by", message: "--group chooses from the groups of --by, which isn't there", suggest: "--by COLUMN" } }
+        [Group { name: "", missing: t.rows - present.len(), values: move present }]
+    }
+    let r = Report.new()
+    let used: u64 = 0
+    let (few, many, coarse): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for g in groups {
+        used += g.values.len()
+        if g.values.len() == 0 { fail Problem { code: "too_few", at: if g.name != "" { "--by" } else { "--value" }, message: "${if g.name != "" { "`${g.name}`" } else { "`${a.value}`" }} has no values", suggest: if g.name != "" { "choose groups with --group" } else { "" } } }
+        let label = if g.name != "" { "${a.value} in ${g.name}" } else { a.value.clone() }
+        r.numbers.push(try { summary(a.value, g)? } catch { e => fail explained(e, "--value") })
+        match (try bstats.shapiro_wilk_test(g.values)) {
+            .Ok(found) => r.normality.push(NormalityAnswer { says: "Any departure of $label from a normal distribution: ${p_text(found.p)}. W ${share(found.statistic)}, where 1 is a perfect fit", group: g.name.clone(), found })
+            .Err(.OutOfRange { high, .. }) => r.note("no_normality", "$label has ${g.values.len()} values, and the test only works for up to ${given(high)}. With so many, tiny departures would get a low p-value anyway", "look at the shape with `bstats describe --histogram`")
+            .Err(e) => r.note("no_normality", "$label: ${e.message()}", "")
+        }
+        if g.values.len() < FEW_VALUES { few.push(label.clone()) }
+        if g.values.len() > MANY_VALUES { many.push(label.clone()) }
+        let different = distinct(g.values)
+        if different < FEW_DIFFERENT && 2 * different < g.values.len() { coarse.push(move label) }
+    }
+    r.rows = .Some(Rows { read: t.rows, used })
+    if groups.len() > 1 {
+        match (try bstats.levene_test([g.values.clone() for g in groups])) {
+            .Ok(found) => r.spread = .Some(OverallAnswer { says: "Any difference in the spread of ${a.value} between the ${groups.len()} groups: ${p_text(found.p)}${uneven(r)}", found: move found })
+            .Err(e) => r.note("no_spread_test", "there is no test of the spread: ${e.message()}", "")
+        }
+    }
+    r.note("not_for_choosing", "choosing a test by these p-values makes the p-value of that test wrong", "choose by the question. `bstats compare` allows for groups with different spreads by default")
+    if few.len() > 0 { r.note("few_values", "with fewer than $FEW_VALUES values even large departures can go unnoticed, so a high p-value shows little for ${listed(few)}", "") }
+    if many.len() > 0 { r.note("many_values", "with more than $MANY_VALUES values even departures that don't matter get a low p-value, for ${listed(many)}", "look at how large they are with `bstats describe --histogram`") }
+    if coarse.len() > 0 { r.note("few_different_values", "there are fewer than $FEW_DIFFERENT different values in ${listed(coarse)}. Rounded values and scores get a low p-value of normality for that alone", "") }
+    note_missing(mut r, t.rows - used, "had no `${a.value}`${if a.by is .Some(by) { " or no `$by`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}" } else { "" }}")
+    r
+}
+
+priv fn distinct(xs: [f64]) -> u64 {
+    let seen: Set<u64> = Set.new()
+    for x in xs { seen.insert(x.to_bits()) }
+    seen.len()
+}
+
+/// How many times the smallest standard deviation the largest one is.
+priv fn spread_ratio(r: Report) -> f64 {
+    let (least, most) = (std.f64.INFINITY, 0.0f64)
+    for g in r.numbers { if g.sd is .Some(sd) { least = least.min(sd); most = most.max(sd) } }
+    most / least
+}
+
+priv fn uneven(r: Report) -> str {
+    let ratio = spread_ratio(r)
+    if ratio.is_finite() { ". The largest standard deviation is ${short(ratio)} times the smallest" } else { "" }
+}

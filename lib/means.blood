@@ -12,7 +12,7 @@ priv fn hedges(d: f64, df: f64) -> Option<Effect> {
 
 /// Whether the mean is `against`, with Student's t.
 pub fn mean_test(xs: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    check(xs, 2)?
+    check_to_square(xs, 2)?
     let m = Moments.from_slice(xs)?
     let df = (m.n - 1).to_f64()
     let found = judge(m.mean(), m.standard_error()?, dist.StudentT { df }, o)?
@@ -89,10 +89,10 @@ pub fn pooled_contrast_test(groups: [Vec<f64>], weights: [f64], o: TestOptions =
 
 priv fn moments_to_weigh(groups: [Vec<f64>], weights: [f64]) -> Vec<Moments> fails { Error } {
     if groups.len() != weights.len() { fail .UnequalLengths { left: groups.len(), right: weights.len() } }
-    check(weights, 2)?
+    check_to_square(weights, 2)?
     let off = sum(weights)
     if off.abs() > 1.0e-12 * sum([w.abs() for w in weights]) { fail .OutOfRange { name: "sum of the weights", value: off, low: 0.0, high: 0.0 } }
-    for g in groups { check(g, 2)? }
+    for g in groups { check_to_square(g, 2)? }
     [Moments.from_slice(g)? for g in groups]
 }
 
@@ -118,8 +118,8 @@ priv fn count_of(all: [Moments]) -> u64 { let n: u64 = 0; for m in all { n += m.
 priv fn used(all: [Moments], weights: [f64]) -> u64 { let n: u64 = 0; for i in 0..all.len() { if weights[i] != 0.0 { n += all[i].n } }; n }
 
 priv fn two_groups(a: [f64], b: [f64]) -> (Moments, Moments) fails { Error } {
-    check(a, 2)?
-    check(b, 2)?
+    check_to_square(a, 2)?
+    check_to_square(b, 2)?
     (Moments.from_slice(a)?, Moments.from_slice(b)?)
 }
 

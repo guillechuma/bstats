@@ -25,10 +25,10 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
 /// One number: a straight line.
 priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let x = a.x[0].clone()
-    let _ = numbers_to_predict(t, a)?
+    let _ = numbers_or_words(t, t.find(a.y, "--y")?, "--y", CHANCE)?
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, x, a.y)?
-    note_two_outcomes(mut r, a.y, b.y)
+    if only_yes_or_no(b.y) { note_two_outcomes(mut r, a.y) }
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
     let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
     r.line = .Some(l)
@@ -42,6 +42,13 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     r
 }
 
+/// What `--is` is for here, as [[numbers_or_words]] says it.
+priv const CHANCE: str = "predict the chance of that"
+
+priv fn note_two_outcomes(mut r: Report, y: str) {
+    r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1")
+}
+
 priv fn note_outside(mut r: Report, name: str, x: f64) {
     for g in r.numbers {
         if g.column == name && (x < g.min || x > g.max) { r.note("outside_data", "${given(x)} is outside the data, which has $name from ${given(g.min)} to ${given(g.max)}. The relation may not go on like this", ""); return }
@@ -50,7 +57,9 @@ priv fn note_outside(mut r: Report, name: str, x: f64) {
 
 /// Categories, or several predictors at once.
 priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
-    let y = if a.r#is is .Some(yes) { outcomes(t, a.y, yes)? } else { numbers_to_predict(t, a)? }
+    let place = t.find(a.y, "--y")?
+    let y = if a.r#is is .Some(yes) { hits(t, place, yes) } else { numbers_or_words(t, place, "--y", CHANCE)? }
+    if a.r#is is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
     let numbers: Vec<Vec<Option<f64>>> = []
     let predictors: Vec<Predictor> = []
     for i in 0..places.len() {
@@ -85,9 +94,9 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     }
     for w in a.reference { let (name, _) = reference_of(w)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x $name, and --category $name if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
-    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, a.y, yes)?; chances(mut r, a, yes, predictors, columns, ys)?; return r }
+    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, columns, ys)?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
-    note_two_outcomes(mut r, a.y, ys)
+    if only_yes_or_no(ys) { note_two_outcomes(mut r, a.y) }
 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
         e => fail not_fitted(e, predictors, columns.len())
@@ -109,37 +118,6 @@ priv fn not_fitted(e: bstats.Error, predictors: [Predictor], coefficients: u64) 
         .TooFew { need, got } => Problem { code: "too_few", at: "--x", message: "with ${counted(coefficients, "coefficient")} this needs at least $need rows, and there are $got", suggest: "use fewer --x columns" }
         _ => explained(e, "--x")
     }
-}
-
-/// The numbers in y. Text there is often a yes or no that `--is` would take.
-priv fn numbers_to_predict(t: Table, a: FitArgs) -> Vec<Option<f64>> fails { Problem } {
-    let place = t.find(a.y, "--y")?
-    try { t.numbers(place, "--y")? } catch { e => {
-        let w = words(t, place)
-        fail if !t.any_number(place) && w.distinct == 2 { Problem { suggest: "--is ${w.common[1].value} to predict the chance of that", ..e } } else { e }
-    } }
-}
-
-priv fn note_two_outcomes(mut r: Report, y: str, ys: [f64]) {
-    for v in ys { if v != 0.0 && v != 1.0 { return } }
-    r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1")
-}
-
-/// 1 where y is `yes`, and 0 where it is anything else.
-priv fn outcomes(t: Table, y: str, yes: str) -> Vec<Option<f64>> fails { Problem } {
-    let place = t.find(y, "--y")?
-    let out: Vec<Option<f64>> = [if is_missing(t.cell(row, place)) { .None } else { .Some(if t.cell(row, place) == yes { 1.0 } else { 0.0 }) } for row in 0..t.rows]
-    if !out.contains(Option.Some(1.0f64)) {
-        let seen: Vec<str> = [c.value.clone() for c in words(t, place).common]
-        let near = closest(yes, seen)
-        fail Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `$y`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is $near" } else { "" } }
-    }
-    out
-}
-
-priv fn note_other_outcomes(mut r: Report, t: Table, y: str, yes: str) fails { Problem } {
-    let others: Vec<str> = [c.value.clone() for c in words(t, t.find(y, "--y")?).common if c.value != yes]
-    if others.len() > 1 { r.note("several_outcomes", "`$y` has more than two values. ${listed(others)} ${if others.len() > 3 { "and any others " } else { "" }}all count as not `$yes`", "empty those cells to leave the rows out instead") }
 }
 
 /// The chance of yes from the columns, by logistic regression.

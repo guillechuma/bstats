@@ -18,7 +18,7 @@ pub struct Overall {
 
 priv fn moments_of(groups: [Vec<f64>]) -> Vec<Moments> fails { Error } {
     if groups.len() < 2 { fail .TooFew { need: 2, got: groups.len() } }
-    for g in groups { check(g, 2)? }
+    for g in groups { check_to_square(g, 2)? }
     [Moments.from_slice(g)? for g in groups]
 }
 

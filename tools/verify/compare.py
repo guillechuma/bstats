@@ -6,7 +6,7 @@ LIMIT = 1e-9
 LOOSER = {"regress: NIST Filip": 3e-7}
 # Libraries that search for an answer and stop early, or use another approximation. Agreeing with one counts,
 # and disagreeing with one says nothing.
-ROUGH = {"R (search)", "pwr (other approximation)"}
+ROUGH = {"R (search)", "PropCIs (search)", "scipy (single precision)", "pwr (other approximation)"}
 load = lambda name: json.load(open(name + ".json"))
 exact, python, r = load("exact"), load("python"), load("r")
 kind = lambda i, k: (i.split(":")[0], re.sub(r"\d+(?=$|\.)", "", k))

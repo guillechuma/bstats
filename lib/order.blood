@@ -94,6 +94,8 @@ pub fn Sorted.round_edges(s: Sorted) -> Vec<f64> {
     let least_step = 1.0e-14 * least.abs().max(most.abs())
     if !(width > least_step) { width = if least == 0.0 { 1.0 } else { 0.1 * least.abs() } }
     if s.all_whole() && least_step < 1.0 { width = if range <= 10.0 { 1.0 } else { width.max(1.0) } }
+    // Below this there are no powers of ten left to divide by.
+    width = width.max(1.0e-290)
     let power = width.log10().floor()
     let digit = width / std.f64.pow(10.0, power)
     let step: f64 = if digit <= 1.0 + 1.0e-9 { 1.0 } else if digit <= 2.0 + 1.0e-9 { 2.0 } else if digit <= 5.0 + 1.0e-9 { 5.0 } else { 10.0 }

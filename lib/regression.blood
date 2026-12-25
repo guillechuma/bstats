@@ -39,6 +39,7 @@ pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Erro
     let many = columns.len()
     if many == 0 { fail .TooFew { need: 1, got: 0 } }
     for c in columns { check_pairs(c, ys, many + 2)? }
+    check_to_square(ys, 1)?
     let n = ys.len()
     let y = Moments.from_slice(ys)?
     let (centered, means, noise) = around_means(columns)?
@@ -67,6 +68,7 @@ priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, f64) fail
     let means: Vec<f64> = []
     let noise: f64 = 1.0
     for j in 0..columns.len() {
+        check_to_square(columns[j], 1)?
         let m = Moments.from_slice(columns[j])?
         if m.least == m.most { fail .Redundant { at: j } }
         // Large values with little spread have fewer digits left to tell predictors apart.
@@ -178,7 +180,7 @@ pub fn Regression.widening(r: Regression, at: [u64]) -> f64 fails { Error } {
 /// What the predictors give for these values, one for each predictor.
 pub fn Regression.at(r: Regression, xs: [f64]) -> f64 fails { Error } {
     if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
-    check(xs, 1)?
+    check_to_square(xs, 1)?
     let s = Sum.new()
     s.push(r.intercept)
     for j in 0..xs.len() { s.push_product(r.coefficients[j], xs[j]) }

@@ -117,6 +117,14 @@ pub struct Counts {
 @derive(std.Json)
 pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None }
 
+/// Whether the values of a group, or all of them, look normally distributed.
+@derive(std.Json)
+pub struct NormalityAnswer { says: str, @std.Json(omit_empty) group: str, @std.Json(flatten) found: bstats.Normality }
+
+/// How many subjects went from no to yes, and from yes to no, out of all.
+@derive(Copy, std.Json)
+pub struct Changed { gained: u64, lost: u64, n: u64 }
+
 @derive(std.Json)
 pub struct Report {
     ok: bool = true
@@ -128,6 +136,10 @@ pub struct Report {
     /// Whether there is any difference or relation at all.
     @std.Json(omit_empty) overall: Option<OverallAnswer>
     @std.Json(omit_empty) interaction: Option<InteractionAnswer> = .None
+    @std.Json(omit_empty) normality: Vec<NormalityAnswer> = []
+    /// Whether groups differ in spread, which is not about their means.
+    @std.Json(omit_empty) spread: Option<OverallAnswer> = .None
+    @std.Json(omit_empty) changed: Option<Changed> = .None
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) model: Option<Model>
@@ -326,6 +338,8 @@ fn Report.to_text(r: Report) -> str {
         parts.push(aligned(table, 1))
     }
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
+    for x in r.normality { parts.push(x.says.clone()) }
+    if r.spread is .Some(s) { parts.push(s.says.clone()) }
     if r.interaction is .Some(i) { parts.push(i.says.clone()); for c in r.categories { parts.push(c.says.clone()) } }
     for a in r.answers { parts.push(a.says.clone()) }
     if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }

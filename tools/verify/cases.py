@@ -53,6 +53,12 @@ for i in range(110):
     if any(len(set(x))<2 for x in X+[y]): continue
     add(f"rand logit {i} {sh}","logit",groups=X,a=y,b=[0,1] if k>1 else [],tail=T[i%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
+q=random.Random(80); state=r.getstate(); r.seed(81)
+for i in range(130):
+    n=3+i%10 if i%2 else q.choice([20,50,120,600,2000,5000]); a=draw(n,SH[i//2%5])
+    if len(set(a))>1: add(f"rand shape {i} {SH[i//2%5]}","shape",a=a)
+    n=q.choice([1,6,20,80,1000,200000]); x=min(q.choice([0,1,5,n//3,n]),n); y=min(q.choice([0,2,9,n//4,n]),n-x); add(f"rand change {i}","change",counts=[[x,y,n]],tail=T[i%3],level=L[i%4])
+r.setstate(state)
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
     if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):

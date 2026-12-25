@@ -15,7 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -30,6 +30,7 @@ PROGRAM = [
     "describe cars.csv --column mpg --by cyl --quantile 0.05 --quantile 0.95 --level 0.9 --geometric",
     "compare tooth.csv --value len --by supp --by dose", "compare tooth.csv --value len --by supp --by dose --group dose=2 --group dose=0.5 --method pooled",
     "fit cars.csv --y vs --is 1 --x mpg --x am --category am --at mpg=20,am=0",
+    "check air.csv --value Ozone --by Month", "paired pairs.csv --before am --after vs --is 1",
 ]
 
 
@@ -57,7 +58,7 @@ with ThreadPoolExecutor(8) as pool:
         r("-e", f'install.packages(strsplit("{" ".join(PACKAGES)}", " ")[[1]], lib="/v/rlib", quiet=TRUE, Ncpus=8)')
     data = pool.submit(r, "/s/real_data.R")
     # One after the other, because they share a build folder.
-    run("blood", "build", "--release", "verify.main", "-o", WORK / "runner", cwd=ROOT)
+    run("blood", "build", "--release", "runner.main", "-o", WORK / "runner", cwd=ROOT)
     run("blood", "build", "--release", "bstats_cli.main", "-o", WORK / "bstats", cwd=ROOT)
     data.result()
     run(sys.executable, HERE / "cases.py")

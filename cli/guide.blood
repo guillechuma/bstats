@@ -45,8 +45,10 @@ priv const CHOOSE: str = """
 | Does the treatment work differently for men and women? | `compare FILE --value score --by treatment --by sex` |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
+| Do more of the same subjects pass, or say yes, than before? | `paired FILE --before first --after second --is yes` |
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
 | The same, when each measurement has its own row? | `repeated FILE --value score --subject id --time week`, or `paired` with those and `--before 0 --after 8` |
+| Do values look normally distributed? Do groups have the same spread? | `check FILE --value mass --by sex`, but not to choose a test |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
 | Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
@@ -74,6 +76,9 @@ Watch out for:
   can happen by chance. `interaction` tests whether the two differences differ. A high p there doesn't show that
   they are the same either: finding an interaction as large as the difference itself takes about four times as
   many rows.
+- **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
+  simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
+  another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
   worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
 - **An odds ratio of 2 is not twice the chance.** From 50% it goes to 67%, and from 1% to nearly 2%. Use `--at` to
@@ -100,6 +105,9 @@ priv const REPORTS: str = """
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
 | `interaction` | From `compare` with two categories: whether the difference one makes depends on the other. With two groups in each, `difference` says by how much. Read it first |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
+| `normality` | From `check`, for each group. `statistic` is W, from 0 to 1 for a perfect fit. A low `p` means the values stray from a normal distribution, not by how much |
+| `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
+| `changed` | From `paired --is`: how many `gained` the value, how many `lost` it, and out of how many |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
 | `answers[].says` | The answer as a sentence |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
@@ -148,6 +156,10 @@ priv const METHODS: str = """
 - **welch** doesn't take the groups to have the same spread. **pooled** does, and is there to
   reproduce older results.
 - **paired** and **repeated** treat changes that differ only by rounding as equal, such as 0.9 - 0.2 and 0.8 - 0.1.
+- **paired --is** is McNemar's test, in its exact form. Only subjects who changed count for p. The interval is Tango's,
+  about the change in the proportion of all subjects.
+- **check** has Shapiro and Wilk's test in Royston's version, for 3 to 5000 values, and Levene's test with distances
+  from the median (Brown and Forsythe's version), which also works for long tails.
 - **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
   distribution with corrections for ties and steps otherwise. Their estimate is the median of all pairwise
   differences (Hodges-Lehmann), which is not the difference of the medians.
@@ -192,12 +204,17 @@ The parts the tests are made of are there to build with:
 | `Sum`, `Moments`, `Comoments` | Totals, spread and covariance that don't lose digits. `Sum` and `Moments` also take one value at a time, and merge |
 | `changes` | After minus before, with ties that rounding would hide |
 | `Sorted`, `Ranks` | Quantiles, medians, outliers, counts between edges, and ranks with ties |
+| `normal_scores` | Where sorted values are expected on a normal distribution, for a Q-Q plot |
+| `distances_from_median` | How far each value is from the median, with ties that rounding would hide |
+| `crossing` | Where a rising function passes 0, for intervals and plans without a formula |
 | `geometric_mean` | The middle and spread of values that differ by factors |
 | `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
 | `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
 | `welch_two_way`, `pooled_two_way` | Two categories at once: each one, and their interaction |
 | `contrast_test`, `pooled_contrast_test` | Any weighted difference between the means of several groups, with an interval |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
+| `proportion_change_test` | Yes or no before and after (McNemar) |
+| `shapiro_wilk_test`, `levene_test` | Whether values look normally distributed, and whether groups have the same spread |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
 | `means_power`, `mean_power`, `groups_power`, `proportions_power`, `correlation_power` | The chance that a test finds a difference |
 | `smallest_n`, `smallest_effect` | Plan with any of those, or with your own function |

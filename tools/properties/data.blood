@@ -1,0 +1,75 @@
+/// Awkward input, and what every answer has to be like. Kept apart from `lib`, so that using it needs no other package.
+namespace properties
+
+/// One number from a family where something is awkward about each: ties, decimals that rounding changes, neighbors
+/// that differ in their last digit, large values close together, and sizes near the ends of what a number can hold.
+fn number(mut t: std.Tape, family: u64) -> f64 {
+    let k = t.pick(9).to_f64() - 4.0
+    match family {
+        0 => k
+        1 => 0.1 * k
+        2 => 1.0 + k * std.f64.EPSILON
+        3 => 1.0e9 + 0.1 * k
+        4 => k * k * k * 12345.678
+        5 => k * 1.0e-9 + (if k > 2.0 { 1.0e9 } else { 0.0 })
+        6 => k * std.f64.pow(10.0, t.int_span(-80, 80).to_f64())
+        7 => k * std.f64.pow(10.0, t.int_span(-300, 300).to_f64())
+        _ => [std.f64.NAN, std.f64.INFINITY, std.f64.MAX, -std.f64.MAX, 5.0e-324, 1.0, 2.0, 3.0, -0.0][t.pick(9)]
+    }
+}
+
+fn numbers(mut t: std.Tape, n: u64) -> Vec<f64> {
+    let family = t.pick(9)
+    [number(mut t, family) for _ in 0..n]
+}
+
+/// Up to `most` lists. Now and then one has too few values.
+fn lists(mut t: std.Tape, most: u64) -> Vec<Vec<f64>> {
+    let k = t.pick(most + 1)
+    [{ let n = t.pick(9); numbers(mut t, n) } for _ in 0..k]
+}
+
+/// Lists of one length.
+fn table(mut t: std.Tape, most: u64, rows: u64) -> Vec<Vec<f64>> {
+    let k = t.pick(most) + 1
+    [numbers(mut t, rows) for _ in 0..k]
+}
+
+/// Mostly ordinary options, and some that have to be refused.
+fn options(mut t: std.Tape) -> bstats.TestOptions {
+    bstats.TestOptions {
+        tail: [bstats.dist.Tail.TwoSided, .Less, .Greater][t.pick(3)]
+        level: [0.95f64, 0.5, 0.999999, 0.01, 1.0, std.f64.NAN][t.pick(6)]
+        against: [0.0f64, 0.0, 0.0, 0.3, -1.0e12, 1.0e300, std.f64.NAN][t.pick(7)]
+    }
+}
+
+priv fn share(x: f64) -> bool { x >= 0.0 && x <= 1.0 }
+
+fn sane(e: bstats.Estimate) -> bool {
+    let i = e.interval
+    !e.value.is_nan() && i.low <= i.high && match e.error { .Some(s) => s > 0.0 && s.is_finite(), .None => true }
+}
+
+/// A clear error, or an answer with a real p-value, an interval in order, and nothing that is not a number.
+fn finding(r: Result<bstats.Finding, bstats.Error>) -> bool {
+    match r {
+        .Err(e) => e.message().len() > 0
+        .Ok(f) => sane(f.estimate) && share(f.p) && !f.statistic.is_nan() && (f.df ?? 1.0) > 0.0 && match f.effect { .Some(e) => effect(e), .None => true }
+    }
+}
+
+fn overall(r: Result<bstats.Overall, bstats.Error>) -> bool {
+    match r {
+        .Err(e) => e.message().len() > 0
+        .Ok(f) => share(f.p) && f.statistic >= 0.0 && f.df > 0.0 && (f.df2 ?? 1.0) > 0.0 && effect(f.effect)
+    }
+}
+
+/// Every effect size but one is a share.
+priv fn effect(e: bstats.Effect) -> bool {
+    match e {
+        .HedgesG(g) => !g.is_nan()
+        .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => share(x)
+    }
+}

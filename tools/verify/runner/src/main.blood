@@ -1,4 +1,4 @@
-namespace verify
+namespace runner
 
 @derive(std.Json)
 struct Case { id: str, kind: str, name: str, a: Vec<f64>, b: Vec<f64>, groups: Vec<Vec<f64>>, counts: Vec<Vec<u64>>, tail: bstats.dist.Tail, level: f64, against: f64, q: Vec<f64> }
@@ -111,6 +111,14 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
         }
         "prop" => o.finding("prop", try bstats.proportion_test(c.counts[0][0], c.counts[0][1], c.against, t))
         "props" => o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+        "change" => o.finding("change", try bstats.proportion_change_test(c.counts[0][0], c.counts[0][1], c.counts[0][2], t))
+        "shape" => {
+            let f = bstats.shapiro_wilk_test(c.a)?
+            o.put("shape.w", f.statistic)
+            o.put("shape.p", f.p)
+            let scores = bstats.normal_scores(c.a.len())
+            for i in 0..std.num.min(c.a.len(), 60) { o.put("score$i", scores[i]) }
+        }
         "logit" => {
             let r = match (try bstats.LogisticRegression.fit(c.groups, [y > 0.5 for y in c.a])) { .Ok(r) => r, .Err(e) => { o.errors.push("logit ${e.code()}"); return } }
             o.put("log.intercept", r.intercept)
@@ -160,6 +168,7 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.overall("welch", try bstats.welch_anova(c.groups))
             o.overall("pooled", try bstats.pooled_anova(c.groups))
             o.overall("kw", try bstats.kruskal_wallis_test(c.groups))
+            o.overall("levene", try bstats.levene_test(c.groups))
         }
         "crossed" => {
             let wide = c.q[1].to_u64()

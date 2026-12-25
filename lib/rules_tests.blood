@@ -279,6 +279,52 @@ test "several groups without an answer fail with a reason" {
 
 priv fn code_of(f: Result<Finding, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
 
+test "a crossing is found to the last digit, and stays inside the ends" {
+    assert (crossing(0.0, 2.0) { x => x * x - 2.0 } - 2.0f64.sqrt()).abs() < 4.0e-16
+    assert crossing(1.0, 3.0) { _ => 1.0 } < 1.0 + 1.0e-15 && crossing(1.0, 3.0) { _ => -1.0 } == 3.0 && crossing(2.0, 2.0) { x => x } == 2.0
+    // The end it gives is the one where the function has passed 0.
+    assert crossing(0.0, 1.0) { x => x - 0.3 } >= 0.3
+}
+
+test "normality doesn't depend on order, place, unit or direction" (seed: u64) {
+    for n in [3u64, 4, 5, 6, 11, 12, 13, 80] {
+        let xs = some_values(seed + n, n, 0.0)
+        let f = shapiro_wilk_test(xs)?
+        assert f.p > 0.0 && f.p <= 1.0 && f.statistic > 0.5 && f.statistic <= 1.0
+        for (scale, shift) in [(-1.0f64, 0.0f64), (3.0, 7.0), (1.0e200, 0.0), (1.0e-200, 0.0)] {
+            let g = shapiro_wilk_test([scale * xs[n - 1 - i] + shift for i in 0..n])?
+            assert close(f.p, g.p) && close(f.statistic, g.statistic)
+        }
+        // Values at the scores themselves fit as well as values can.
+        assert shapiro_wilk_test(normal_scores(n))?.statistic > 0.99
+    }
+    let scores = normal_scores(7)
+    assert scores[3] == 0.0 && scores[0] == -scores[6] && scores[1] == -scores[5] && normal_scores(0).len() == 0
+}
+
+test "a test of spread doesn't see where groups are, and sees through rounding" (seed: u64) {
+    let (a, b) = (some_values(seed, 14, 0.0), [3.0 * x for x in some_values(seed + 100, 19, 1.0)])
+    let f = levene_test([a.clone(), b.clone()])?
+    let g = levene_test([[x + 50.0 for x in b], [-x for x in a]])?
+    assert close(f.p, g.p) && close(f.p, pooled_test(distances_from_median(a)?, distances_from_median(b)?)?.p)
+    // Two values are equally far from their median, however the decimals are rounded.
+    assert distances_from_median([0.1, 0.4])? == [distances_from_median([0.1, 0.4])?[0], distances_from_median([0.1, 0.4])?[0]]
+    assert code_of_overall(try levene_test([[0.1, 0.4], [0.3, 1.0], [7.1, 7.3]])) == "no_spread"
+}
+
+test "a changed proportion turns around with yes and no" {
+    for (x, y, n) in [(12u64, 3u64, 80u64), (6, 0, 6), (0, 0, 9), (40, 41, 300)] {
+        let (f, g) = (proportion_change_test(x, y, n)?, proportion_change_test(y, x, n)?)
+        assert f.estimate.value == -g.estimate.value && close(f.p, g.p) && close(f.estimate.interval.low, -g.estimate.interval.high)
+        assert f.estimate.interval.low <= f.estimate.value && f.estimate.interval.high >= f.estimate.value && f.estimate.interval.low >= -1.0 && f.estimate.interval.high <= 1.0
+        assert close(proportion_change_test(x, y, n, tail: .Less)?.p, proportion_change_test(y, x, n, tail: .Greater)?.p)
+    }
+    // Only those who changed count for p, and nobody changing says how large a change can still be.
+    assert proportion_change_test(12, 3, 80)?.p == proportion_change_test(12, 3, 8000)?.p && close(proportion_change_test(6, 0, 6)?.p, 2.0 / 64.0)
+    let (still, z) = (proportion_change_test(0, 0, 9)?, dist.Normal {}.quantile(0.975))
+    assert still.p == 1.0 && close(still.estimate.interval.high, z * z / (9.0 + z * z))
+}
+
 test "data without an answer fails with a reason" {
     let (one, same, bad, fine): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = ([1.0], [2.0, 2.0, 2.0, 2.0], [1.0, std.f64.NAN, 3.0, 4.0], [1.0, 2.0, 3.0, 5.0])
     assert code_of(try welch_test(one, fine)) == "too_few"
@@ -291,7 +337,43 @@ test "data without an answer fails with a reason" {
     assert code_of(try pearson_test(same, fine)) == "no_spread"
     assert code_of(try proportion_test(5, 4, 0.5)) == "out_of_range"
     assert (try Sorted.from_slice(bad)) is .Err(.NotFinite { at: 1 })
+    assert (try shapiro_wilk_test([1.0, 2.0])) is .Err(.TooFew { need: 3, got: 2 }) && (try shapiro_wilk_test(same)) is .Err(.NoSpread) && (try shapiro_wilk_test(bad)) is .Err(.NotFinite { at: 1 })
+    assert (try shapiro_wilk_test([i.to_f64() for i in 0..5001u64])) is .Err(.OutOfRange { .. })
+    assert code_of_overall(try levene_test([fine.clone()])) == "too_few" && code_of_overall(try levene_test([fine.clone(), one.clone()])) == "too_few" && code_of_overall(try levene_test([same.clone(), same.clone()])) == "no_spread"
+    assert code_of(try proportion_change_test(3, 4, 6)) == "out_of_range" && code_of(try proportion_change_test(std.u64.MAX, 1, 6)) == "out_of_range" && code_of(try proportion_change_test(0, 0, 0)) == "too_few" && code_of(try proportion_change_test(1, 2, 6, against: 0.1)) == "out_of_range"
     assert (try mean([])) is .Err(.TooFew { need: 1, got: 0 })
+}
+
+test "sizes that can't be squared fail with a reason, and nearly as large ones don't" {
+    // Found by tools/properties: these used to stop the program.
+    let (huge, tiny): (Vec<Vec<f64>>, Vec<Vec<f64>>) = ([[1.0e160, 1.0], [0.0, 1.0e160], [0.0, 1.0e160]], [[2.0e-160, 0.0], [2.0e-160, 0.0], [1.0e-160, 3.0e-160]])
+    for g in [huge, tiny] {
+        for f in [try welch_anova(g), try pooled_anova(g), try repeated_anova(g)] { assert code_of_overall(f) == "extreme" }
+        for f in [try welch_test(g[0], g[1]), try pooled_test(g[0], g[1]), try paired_test(g[0], g[2]), try mean_test(g[0]), try contrast_test(g, [1.0, 1.0, -2.0])] { assert code_of(f) == "extreme" }
+        assert (try sd(g[0])) is .Err(.Extreme { .. })
+        // Methods that only use the order have no such limit.
+        assert code_of(try mann_whitney_test(g[0], g[1])) == "ok" && code_of_overall(try kruskal_wallis_test(g)) == "ok"
+    }
+    assert (try mean([1.0e301])) is .Err(.Extreme { .. }) && code_of(try mean_test([1.0, 2.0, 4.0], against: std.f64.NAN)) == "out_of_range"
+    // Inside the limits only the unit changes.
+    let groups: Vec<Vec<f64>> = [[1.0, 2.0, 4.0], [3.0, 5.0, 4.0], [9.0, 5.0, 6.0]]
+    for unit in [1.0e55f64, 1.0e-55] {
+        let scaled: Vec<Vec<f64>> = [[x * unit for x in g] for g in groups]
+        for (f, g) in [(welch_anova(groups)?, welch_anova(scaled)?), (pooled_anova(groups)?, pooled_anova(scaled)?), (repeated_anova(groups)?, repeated_anova(scaled)?)] { assert close(f.p, g.p) && close(f.statistic, g.statistic) }
+    }
+}
+
+test "an interval for few values can ask for more pairs than there are" {
+    let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 1.0], [1.0, 2.0, 2.0])
+    let i = mann_whitney_test(a, b, level: 0.999999)?.estimate.interval
+    assert i.low == -1.0 && i.high == 0.0
+    let j = signed_rank_test(a, [2.0, 2.0], level: 0.999999)?.estimate.interval
+    assert j.low == 1.0 && j.high == 1.0
+}
+
+test "the smallest number there is has a bin" {
+    let s = Sorted.from_slice([5.0e-324])?
+    assert s.counts_between(s.round_edges())? == [1]
 }
 
 test "a perfect order of a few pairs is not certain" {

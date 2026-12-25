@@ -68,6 +68,10 @@ run <- function(c) { o <- list(); lib <- "R"
     lib <- "DescTools"; put_("chi", effect=DescTools::CramerV(m)) }
   if (k=="fisher") { m <- do.call(rbind, lapply(c$counts, n1)); r <- fisher.test(m, alternative=t, conf.level=lv); put_("fisher", p=r$p.value); lib <- "R (search)"; put_("fisher", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]) }
   if (k=="adjust") for (m in c("holm","bonferroni","BH")) { p <- p.adjust(a, m); for (i in seq_along(p)) o[[paste0("R|", tolower(m), i-1)]] <- p[i] }
+  if (k=="shape") { r <- shapiro.test(a); put_("shape", w=r$statistic, p=r$p.value); s <- qnorm(ppoints(length(a), 3/8)); for (i in seq_len(min(60, length(a)))) o[[paste0("R|score", i-1)]] <- s[i] }
+  if (k=="change") { h <- n1(c$counts); if (h[1]+h[2] > 0) { lib <- "exact2x2"; r <- exact2x2::exact2x2(matrix(c(h[3]-h[1]-h[2], h[2], h[1], 0), 2), alternative=t, paired=TRUE, conf.int=FALSE); put_("change", p=r$p.value) }
+    if (t=="two.sided" && h[1]+h[2] > 0) { lib <- "PropCIs (search)"; go("tango", { r <- PropCIs::scoreci.mp(h[1], h[2], h[3], lv)$conf.int; put_("change", low=-r[2], high=-r[1]) }) } }
+  if (k=="several") { v <- n1(c$groups); g <- factor(rep(seq_along(c$groups), lengths(c$groups))); lib <- "car"; r <- car::leveneTest(v, g, center=median); put_("levene", stat=r[1,2], p=r[1,3], df=r[1,1], df2=r[2,1]) }
   if (k=="power") { n <- c$name; al <- 1-lv; one <- if (t=="two.sided") "two.sided" else "one.sided"; d <- abs(q[1]); pw <- function(l, v) o[[paste0(l, "|power ", n)]] <<- as.numeric(v)
     if (n=="means") { pw("pwr", pwr::pwr.t2n.test(q[2], q[3], q[1], al, alternative=t)$power); if (q[2]==q[3]) pw("R", power.t.test(q[2], d, 1, al, type="two.sample", alternative=one, strict=TRUE)$power) }
     if (n=="mean") pw("R", power.t.test(q[2], d, 1, al, type="one.sample", alternative=one, strict=TRUE)$power)

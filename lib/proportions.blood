@@ -31,15 +31,16 @@ pub fn proportion_test(hits: u64, n: u64, against: f64, o: TestOptions = TestOpt
     let interval = wilson_interval(hits, n, o)?
     if o.against != 0.0 { fail .OutOfRange { name: "options.against", value: o.against, low: 0.0, high: 0.0 } }
     if !(against >= 0.0 && against <= 1.0) { fail .OutOfRange { name: "against", value: against, low: 0.0, high: 1.0 } }
-    let d = dist.Binomial { trials: n, p: against }
-    let at_least = if hits == 0 { 1.0 } else { d.sf(hits - 1) }
-    let p = match o.tail {
-        .Less => d.cdf(hits)
-        .Greater => at_least
-        .TwoSided => as_unlikely(d, hits)
-    }
     let estimate = Estimate { value: hits.to_f64() / n.to_f64(), error: .None, interval }
-    Judgement { estimate, p, statistic: hits.to_f64() }.finding(.BinomialExact, .Proportion, TestOptions { against, ..o }, .None, .None, n)
+    Judgement { estimate, p: exact_p(dist.Binomial { trials: n, p: against }, hits, o.tail), statistic: hits.to_f64() }.finding(.BinomialExact, .Proportion, TestOptions { against, ..o }, .None, .None, n)
+}
+
+priv fn exact_p(d: dist.Binomial, k: u64, tail: dist.Tail) -> f64 {
+    match tail {
+        .Less => d.cdf(k)
+        .Greater => if k == 0 { 1.0 } else { d.sf(k - 1) }
+        .TwoSided => as_unlikely(d, k)
+    }
 }
 
 /// The probability of all counts that are no more likely than `k`: the side k is on, and the part of the
@@ -80,4 +81,43 @@ pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, 
     let statistic = value / error
     let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
     Judgement { estimate, p: dist.p_value(dist.Normal {}, statistic, o.tail), statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
+}
+
+/// How much a proportion changed when the same `n` subjects answered twice: `gained` went from no to yes, and `lost`
+/// from yes to no. The p-value is exact (McNemar's test), and only about those who changed. The interval is Tango's,
+/// which also works when nobody did. `against` has to stay 0.
+///
+///     bstats.proportion_change_test(12, 3, 80)?.estimate.value
+pub fn proportion_change_test(gained: u64, lost: u64, n: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    check_share("level", o.level)?
+    if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
+    if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    if gained > n || lost > n - gained { fail .OutOfRange { name: "gained + lost", value: gained.to_f64() + lost.to_f64(), low: 0.0, high: n.to_f64() } }
+    let changed = gained + lost
+    // Without a difference, everyone who changed was as likely to go either way.
+    let p = if changed == 0 { 1.0 } else { exact_p(dist.Binomial { trials: changed, p: 0.5 }, gained, o.tail) }
+    let (left, right) = o.outside()
+    let interval = Interval {
+        low: if left > 0.0 { let z = dist.Normal {}.upper_quantile(left); crossing(-1.0, 1.0) { d => z - change_score(gained, lost, n, d) } } else { -1.0 }
+        high: if right > 0.0 { let z = dist.Normal {}.quantile(right); crossing(-1.0, 1.0) { d => z - change_score(gained, lost, n, d) } } else { 1.0 }
+        level: o.level
+    }
+    let estimate = Estimate { value: (gained.to_f64() - lost.to_f64()) / n.to_f64(), error: .None, interval }
+    Judgement { estimate, p, statistic: gained.to_f64() }.finding(.McNemarExact, .ProportionDifference, o, .None, .None, n)
+}
+
+/// How many standard errors the change seen is above a true change of `d`, for a `d` between -1 and 1.
+priv fn change_score(gained: u64, lost: u64, n: u64, d: f64) -> f64 {
+    let whole = n.to_f64()
+    let far = (gained.to_f64() - lost.to_f64()) / whole - d
+    if far == 0.0 { return 0.0 }
+    // Those who changed in the direction of `d`, and those who went against it.
+    let (along, back) = if d < 0.0 { (lost.to_f64(), gained.to_f64()) } else { (gained.to_f64(), lost.to_f64()) }
+    let size = d.abs()
+    // The likeliest share of going against it, if the true change is `d`, solves a quadratic equation.
+    let b = (2.0 * whole - along + back) * size - along - back
+    let c = back * size * (1.0 - size)
+    let root = (b * b + 8.0 * whole * c).sqrt()
+    let share = if b > 0.0 { 2.0 * c / (b + root) } else { (root - b) / (4.0 * whole) }
+    far * (whole / (2.0 * share + size * (1.0 - size))).sqrt()
 }

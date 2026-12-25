@@ -13,9 +13,9 @@ something that isn't here can put it together instead of waiting for it.
   none, so quantiles can't fail and nothing is sorted twice.
 - **`Moments` and `Sum` merge.** They work for one value at a time, for parts of a file, and for a list.
 - **Distributions share a trait.** `quantile` comes from `pdf` and `tails`, so a new one needs four small functions.
-- **Two kinds of answer.** A test with an estimate gives a `Finding`. A test of whether there is any difference
+- **Kinds of answer.** A test with an estimate gives a `Finding`. A test of whether there is any difference
   at all gives an `Overall`, which has no estimate or interval, because no single number describes how several
-  groups differ.
+  groups differ. `Normality` is one that has no effect size either.
 
 ## Estimates before p-values
 
@@ -38,6 +38,8 @@ writes that sentence, because it is what people copy into reports.
 | A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
 | Welch and James for two categories | With uneven spreads and sizes, classic analysis of variance had p < 0.05 in 12% to 27% of simulations without a difference. This had 4% to 6% with 8 or more values in each combination |
 | Few rows in perfect order get an interval below 1 | From 1 to 1 it held the truth in 45% to 86% of simulations with 4 rows, for true rank correlations from 0.48 to 0.95. Half a step short of perfect, 99% or more |
+| `check` never chooses a test | With no real difference, 8 values with a spread of 1.7 and 24 with a spread of 1, choosing between Student's and Welch's test by Levene's had p < 0.05 in 10% of simulations. Always Welch's had 5.2% |
+| McNemar's test is exact, with Tango's interval | The usual chi-squared version is rough for few changes. No exact interval for the difference is simple, so a note says when the two disagree |
 | Logistic regression compares likelihoods | A standard error can grow faster than a strong effect, which then looks like none |
 | Separated predictors are an error | The odds ratio is infinite, and stopping halfway gives a large number that means nothing |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
@@ -54,13 +56,21 @@ On NIST's eight harder sets every coefficient has at least 14 digits of the exac
 On the hardest, a polynomial of degree 10, R's `lm` gets 7 and statsmodels none. The errors of its coefficients
 have 8 digits, because they are not solved for again.
 
-`tools/verify` compares about 2,500 cases with R, Python and NIST's certified data. Where they disagree, exact
+`tools/verify` compares about 3,000 cases with R, Python and NIST's certified data. Where they disagree, exact
 fractions or long integrals decide. Two differences have no exact answer, and were settled by simulation:
 
 - **Welch's omega squared** uses the number of observations. R's `effectsize` uses the second degrees of freedom,
   and gave 0.33 on average where the truth was 0.085, with groups of 8, 40 and 80. This one gave 0.09.
 - **The bootstrap** counts half of the draws equal to the estimate as below it, as SciPy does. R's `boot` counts
   none, and its 95% interval for a median of whole numbers held the truth 81% to 93% of the time, against 93% to 96%.
+
+`tools/properties` makes up awkward data and asks of every test that it gives a clear error or a sensible answer. Its
+first run found tests that stopped the program on values around 1e160, intervals of a logistic regression that were
+not a number, a rank test on 5 values that asked for more pairs than there are, and a plan for 2 values that never
+finished. It is a package of its own, so that using the library brings nothing else along.
+
+Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
+fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.
 
 ## Not here yet
 
