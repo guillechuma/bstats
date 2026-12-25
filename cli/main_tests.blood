@@ -37,7 +37,8 @@ test "every command answers in JSON and in text" {
             ["crosstab", "g.csv", "--rows", "g", "--columns", "h"], ["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"]
             ["relate", "d.csv"], ["describe", "d.csv", "--histogram", "--geometric", "--quantile", "0.9", "--level", "0.9"], ["relate", "d.csv", "--x", "mass", "--y", "later"], ["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"]
             ["fit", "d.csv", "--x", "mass", "--x", "sex", "--y", "later", "--at", "sex=f,mass=3"], ["fit", "d.csv", "--x", "sex", "--y", "later", "--at", "m"]
-            ["adjust", "0.01", "0.04"], ["dist", "normal", "--p", "0.975"]
+            ["adjust", "0.01", "0.04"], ["dist", "normal", "--p", "0.975"], ["dist", "poisson", "--mean", "3", "--at", "2", "--random", "3"]
+            ["resemble", "d.csv", "--value", "mass"]
         ]
         for c in commands {
             std.sys.Stdio.Capture.set_tty(false)
@@ -453,6 +454,35 @@ test "power answers how many, how likely and how small" {
     }
 }
 
+test "resemble puts the best distribution first, and says what is left out or doubtful" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (waits, falls, two) = ("wait\n", "falls\n", "x\n")
+        for x in bstats.dist.draws(bstats.dist.Gamma { shape: 2.0, scale: 5.0 }, 400) { waits.push("$x\n") }
+        for k in bstats.dist.count_draws(bstats.dist.NegativeBinomial { successes: 0.5, p: 0.1 }, 400) { falls.push("$k\n") }
+        for i in 0..200u64 { let side: f64 = if i % 2 == 0 { -50.0 } else { 50.0 }; two.push("${side + (i % 7).to_f64() * 0.31}\n") }
+        std.sys.Fs.write("waits.csv", std.bytes.of_str(waits))?
+        std.sys.Fs.write("falls.csv", std.bytes.of_str(falls))?
+        std.sys.Fs.write("two.csv", std.bytes.of_str(two))?
+        let (_, wait) = bstats_with(["resemble", "waits.csv", "--value", "wait"])?
+        assert wait.contains(r#""resembles":[{"says":"wait against gamma with shape "#) && !wait.contains("poor_fit") && wait.contains(r#""look_up":"bstats dist gamma --a "#)
+        let (_, fall) = bstats_with(["resemble", "falls.csv", "--value", "falls", "--counts"])?
+        assert fall.contains(r#""resembles":[{"says":"falls against negative-binomial"#)
+        assert bstats_with(["resemble", "falls.csv", "--value", "falls"])?.1.contains("left_out")
+        let (_, both) = bstats_with(["resemble", "two.csv", "--value", "x"])?
+        assert both.contains("poor_fit") && both.contains("gamma: `x` has ")
+    }
+}
+
+test "dist looks up both kinds and draws" {
+    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+        let (_, coin) = bstats_with(["dist", "binomial", "--trials", "10", "--chance", "0.5", "--at", "3", "--p", "0.5"])?
+        assert coin.contains(r#""exactly":0.11718"#) && coin.contains(r#""at_most":0.17187"#) && coin.contains(r#""at_least":0.9453125"#) && coin.contains(r#""quantile":5.0"#)
+        let (_, usual) = bstats_with(["dist", "exponential", "--mean", "2", "--random", "3"])?
+        assert usual == bstats_with(["dist", "exponential", "--mean", "2", "--random", "3", "--seed", "1"])?.1 && usual != bstats_with(["dist", "exponential", "--mean", "2", "--random", "3", "--seed", "2"])?.1
+        assert bstats_with(["dist", "t", "--df", "1", "--p", "0.9"])?.1.contains("no_mean")
+    }
+}
+
 test "cross tables count, test and warn" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\nc,z\n"))?
@@ -474,7 +504,9 @@ test "problems exit with 1, a code and what to do" {
             (["mean", "d.csv", "--value", "mass", "--level", "95"], r#""suggest":"--level 0.95""#)
             (["proportion", "d.csv", "--value", "sex", "--is", "F"], r#""suggest":"--is f""#)
             (["compare", "d.csv", "--value", "mass", "--by", "sex", "--group", "f", "--group", "x"], "unknown_group")
-            (["relate", "d.csv", "--x", "mass", "--y", "mass"], "same_column"), (["dist", "t", "--p", "0.5"], "missing_option"), (["adjust", "2"], "out_of_range")
+            (["relate", "d.csv", "--x", "mass", "--y", "mass"], "same_column"), (["dist", "t", "--p", "0.5"], "missing_option"), (["dist", "normal", "--df", "3"], "unused_option"), (["dist", "normal", "--seed", "3"], "unused_option")
+            (["dist", "binomial", "--trials", "10", "--chance", "30"], "write 0.3"), (["dist", "poisson", "--mean", "2", "--at", "1.5"], "not_counts"), (["dist", "uniform", "--low", "2"], "out_of_range"), (["dist", "normal", "--at", "inf"], "out_of_range"), (["dist", "beta", "--a", "1e300", "--b", "1", "--p", "0.5"], "out_of_range")
+            (["resemble", "d.csv", "--value", "sex"], "not_numbers"), (["resemble", "d.csv", "--value", "mass", "--counts"], "not_counts"), (["adjust", "2"], "out_of_range")
         ]
         for (args, want) in cases {
             let (code, out) = bstats_with(args)?
@@ -511,7 +543,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 25
+        assert ran == 29
     }
 }
 

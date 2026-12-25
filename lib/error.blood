@@ -28,6 +28,8 @@ pub enum Error {
     /// The best estimate is about 10 to this power, which no number here can hold. A predictor varies far less than the
     /// 1 more that its ratio is for, so another unit helps, or the place asked about is far outside the data.
     Beyond { power: f64 }
+    /// Counts vary no more than independent events do, so there is no extra spread to describe.
+    NoExtraSpread { mean: f64, variance: f64 }
     /// No number of observations, or no effect in range, gives a test this power.
     Unreachable { power: f64 }
 }
@@ -44,6 +46,7 @@ pub fn Error.code(e: Error) -> str {
         .Redundant { .. } => "redundant"
         .Separated { .. } => "separated"
         .Beyond { .. } => "beyond"
+        .NoExtraSpread { .. } => "no_extra_spread"
         .Unreachable { .. } => "unreachable"
     }
 }
@@ -60,6 +63,7 @@ pub fn Error.message(e: Error) -> str {
         .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
         .Separated { at } => "the predictors tell yes from no, or where nothing happens at all, without a mistake in at least some rows. Predictor ${at + 1} does most of it, so its ratio has no end"
         .Beyond { power } => "the best estimate is about 10 to the power of ${power.round()}, which is too far to work with"
+        .NoExtraSpread { mean, variance } => "counts with a mean of $mean and a variance of $variance vary no more than independent events do, which Poisson describes"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }
 }
@@ -68,7 +72,7 @@ pub fn Error.message(e: Error) -> str {
 priv const TO_ADD: f64 = 1.0e300
 
 /// Values up to this, and differences down to one over it, can be squared, multiplied by each other and squared again.
-priv const TO_SQUARE: f64 = 1.0e60
+const TO_SQUARE: f64 = 1.0e60
 
 /// Fails unless there are at least `need` values, all of them finite and none above 1e300.
 pub fn check(xs: [f64], need: u64) fails { Error } {
@@ -81,7 +85,7 @@ pub fn check(xs: [f64], need: u64) fails { Error } {
 
 /// The same for methods that need squares, such as those with a standard deviation: no value above 1e60, and no
 /// spread that is there but below 1e-60.
-priv fn check_to_square(xs: [f64], need: u64) fails { Error } {
+fn check_to_square(xs: [f64], need: u64) fails { Error } {
     check(xs, need)?
     let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
     for x in xs { low = low.min(x); high = high.max(x) }

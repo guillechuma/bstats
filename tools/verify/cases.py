@@ -31,7 +31,8 @@ for i in range(120):
     p=r.choice([.1,.3,.5]); d=r.choice([.05,.15,.3]); n=r.choice([20,100,600]); add(f"power props {i}","power",name="props",q=([p,p+d] if sg<0 else [p+d,p])+[n,n],tail=t,level=lv)
     add(f"power corr {i}","power",name="corr",q=[sg*r.choice([.1,.3,.6]),r.choice([10,30,85,500])],tail=t,level=lv)
 D={"normal":[(0,1),(3,.5)],"t":[(1,),(2.5,),(9,),(300,)],"chi2":[(1,),(4,),(55.5,),(1000,)],"f":[(1,5),(3,20),(12,7.5),(200,300)],"beta":[(.5,.5),(2,7),(80,30)],"gamma":[(.3,1),(5,2),(400,.1)],"nct":[(5,1),(30,3),(100,-2)],"ncf":[(2,20,5),(5,60,20)],
-   "binom":[(10,.3),(500,.02),(1000,.5)],"poisson":[(.5,),(12,),(900,)],"hyper":[(10,7,8),(300,500,60)]}
+   "binom":[(10,.3),(500,.02),(1000,.5)],"poisson":[(.5,),(12,),(900,)],"hyper":[(10,7,8),(300,500,60)],
+   "unif":[(0,1),(-3,5.5)],"exp":[(1,),(250,)],"weibull":[(.5,1),(1.7,30),(12,5),(300,2)],"lnorm":[(0,1),(3,.25),(-2,2)],"geom":[(.5,),(.03,)],"nbinom":[(.3,.1),(12.5,.2),(400,.75)]}
 for name,ps in D.items():
     for q in ps:
         for p in (1e-10,1e-4,.03,.3,.5,.8,.999): add(f"dist {name} {q} {p}","dist",name=name,q=list(q),a=[p])
@@ -67,6 +68,13 @@ for i in range(140):
     if any(len(set(x))<2 for x in X) or not sum(y): continue
     add(f"rand counts {i} {sh}","counts",name="poisson" if i%3==0 else "measured",groups=X,counts=[y],a=per,b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
+q=random.Random(84)
+for i in range(60):
+    n=q.choice([4,9,20,60,300]); size=q.choice([.01,1,500]); v=q.choice([.4,1,2.5,20])
+    xs=[[lambda:q.gammavariate(v,size),lambda:q.lognormvariate(0,min(v,2))*size,lambda:q.weibullvariate(size,v),lambda:size*(5+q.gauss(0,1)),lambda:float(1+int(q.expovariate(.2)))][i%5]() for _ in range(n)]
+    if min(xs)>0 and len(set(xs))>1: add(f"rand fitted {i}","fitted",a=xs)
+    m,clumps=q.choice([.4,3,40]),q.choice([.3,1,3]); ks=[poisson(m*q.gammavariate(1/clumps,clumps)) for _ in range(n)]
+    if sum(ks): add(f"rand tally {i}","tally",counts=[ks])
 q=random.Random(80); state=r.getstate(); r.seed(81)
 for i in range(130):
     n=3+i%10 if i%2 else q.choice([20,50,120,600,2000,5000]); a=draw(n,SH[i//2%5])

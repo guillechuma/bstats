@@ -51,6 +51,25 @@ pub struct Correlations { columns: Vec<str>, values: Vec<Vec<Option<f64>>> }
 @derive(std.Json)
 pub struct Count { value: str, rows: u64 }
 
+/// A number that a distribution is given by.
+@derive(std.Json)
+pub struct Parameter { name: str, value: f64 }
+
+/// A distribution fitted to a column.
+@derive(std.Json)
+pub struct Resembles {
+    says: str
+    distribution: str
+    parameters: Vec<Parameter>
+    /// The command that looks up its probabilities.
+    look_up: str
+    log_likelihood: f64
+    aic: f64
+    /// How much higher that is than for the best one.
+    aic_difference: f64
+    gap: f64
+}
+
 /// A column of words.
 @derive(std.Json)
 pub struct Words { column: str, n: u64, missing: u64, distinct: u64, common: Vec<Count> }
@@ -153,10 +172,12 @@ pub struct Report {
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
+    /// Distributions fitted to a column, from the best to the worst.
+    @std.Json(omit_empty) resembles: Vec<Resembles>
     @std.Json(omit_empty) notes: Vec<Problem>
 }
 
-fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, correlations: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, notes: [] } }
+fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, correlations: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, resembles: [], notes: [] } }
 
 fn Report.note(mut r: Report, code: str, message: str, suggest: str) {
     r.notes.push(Problem { code: code.clone(), message: message.clone(), suggest: suggest.clone() })
@@ -351,6 +372,7 @@ fn Report.to_text(r: Report) -> str {
     for a in r.answers { parts.push(a.says.clone()) }
     if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
+    if r.resembles.len() > 0 { parts.push(r.resembling()) }
     for p in r.predicted {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
         let place = if p.x is .Some(x) { given(x) } else { p.at.clone() }

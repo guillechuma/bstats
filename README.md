@@ -37,6 +37,10 @@ f.estimate.interval.low
 
 let t = bstats.dist.StudentT { df: 9.0 }              // or the parts
 t.quantile(0.975)
+bstats.dist.draws(t, 1000, 7)                         // random values, the same for the same seed
+
+let g = bstats.dist.Gamma.fit(waits)?                 // what the data most likely came from
+g.distribution.sf(60.0)
 
 let s = bstats.Sorted.from_slice(xs)?
 (s.median(), s.iqr())

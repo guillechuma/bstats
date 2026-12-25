@@ -18,7 +18,7 @@ pub enum RepeatedMethod { Anova, Friedman }
 @std.Json(rename_all: "snake_case")
 pub enum Planned { Compare, Paired, Mean, Proportion, Relate }
 @derive(Copy, Eq, Show, cli.Value)
-pub enum DistName { Normal, T, ChiSquared, F, Beta, Gamma }
+pub enum DistName { Normal, T, ChiSquared, F, Beta, Gamma, Uniform, Exponential, Weibull, LogNormal, Binomial, Poisson, Geometric, NegativeBinomial, Hypergeometric }
 
 /// Answer statistical questions about a CSV or TSV file.
 @derive(cli.Command)
@@ -50,7 +50,11 @@ Examples (from the repository root):
   bstats power compare --difference 5 --sd 10
   bstats power proportion --proportion 0.2 --proportion 0.3 --n 150
   bstats adjust 0.01 0.04 0.03 --method holm
+  bstats resemble examples/penguins.csv --value body_mass_g
+  bstats resemble examples/falls.csv --value falls --counts
   bstats dist t --df 9 --p 0.975
+  bstats dist binomial --trials 10 --chance 0.5 --at 3
+  bstats dist gamma --a 2 --b 5 --random 4 --seed 7
 
 Exit codes: 0 done, 1 a problem with the data or the question, 2 wrong command-line use.
 Output is text in a terminal, and JSON when piped or with --json.
@@ -80,7 +84,9 @@ pub enum Bstats {
     Power(PowerArgs)
     /// Correct p-values for having looked at many.
     Adjust(AdjustArgs)
-    /// Look up a probability or a quantile of a distribution.
+    /// Which distribution do the values of a column look like?
+    Resemble(ResembleArgs)
+    /// Look up a probability or a quantile of a distribution, or draw random values from it.
     Dist(DistArgs)
     /// Explain how to use bstats and which method to choose. Agents should start with `bstats guide quick`.
     Guide {
@@ -238,16 +244,34 @@ pub struct AdjustArgs {
 }
 
 @derive(cli.Command)
+pub struct ResembleArgs {
+    @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
+    @cli.Command(help: "The values count how often something happened: compare distributions of counts") pub counts: bool
+    @cli.Command(help: "Print JSON") pub json: bool
+}
+
+@derive(cli.Command)
 pub struct DistArgs {
     @cli.Command(positional: true, value_name: "NAME", help: "Which distribution") pub name: DistName
-    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Give the density at x and the probability on both sides") pub at: Option<f64>
-    @cli.Command(value_name: "P", help: "Give the value with this probability below it") pub p: Option<f64>
+    @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Give the probability on both sides of x, and the density. For counts: of exactly, at most and at least x") pub at: Option<f64>
+    @cli.Command(value_name: "P", help: "Give the value with this probability below it. For counts: the lowest one with at least this probability of it or less") pub p: Option<f64>
+    @cli.Command(value_name: "N", help: "Draw this many random values") pub random: Option<u64>
+    @cli.Command(value_name: "N", help: "With --random: another seed gives other values, and the same one the same. 1 unless given") pub seed: Option<u64>
     @cli.Command(help: "Degrees of freedom, for t, chi-squared and f") pub df: Option<f64>
     @cli.Command(help: "The second degrees of freedom of f") pub df2: Option<f64>
-    @cli.Command(allow_hyphen_values: true, help: "For normal", default: "0") pub mean: f64
-    @cli.Command(help: "For normal", default: "1") pub sd: f64
-    @cli.Command(help: "First shape of beta, or shape of gamma") pub a: Option<f64>
-    @cli.Command(help: "Second shape of beta, or scale of gamma") pub b: Option<f64>
+    @cli.Command(allow_hyphen_values: true, help: "For normal (0 unless given), exponential, poisson and negative-binomial. For log-normal the mean of the logs (0 unless given)") pub mean: Option<f64>
+    @cli.Command(help: "For normal, and for log-normal that of the logs. 1 unless given") pub sd: Option<f64>
+    @cli.Command(help: "First shape of beta, or shape of gamma and weibull") pub a: Option<f64>
+    @cli.Command(help: "Second shape of beta, or scale of gamma and weibull (1 unless given)") pub b: Option<f64>
+    @cli.Command(allow_hyphen_values: true, help: "Where uniform starts. 0 unless given") pub low: Option<f64>
+    @cli.Command(allow_hyphen_values: true, help: "Where uniform ends. 1 unless given") pub high: Option<f64>
+    @cli.Command(help: "For binomial: how many times it is tried") pub trials: Option<u64>
+    @cli.Command(help: "For binomial, geometric and negative-binomial: the chance of a success each time, from 0 to 1") pub chance: Option<f64>
+    @cli.Command(help: "For negative-binomial, which counts the failures before this many successes. Give --chance or --mean as well") pub successes: Option<f64>
+    @cli.Command(help: "For hypergeometric: how many there are of the kind that is counted") pub marked: Option<u64>
+    @cli.Command(help: "For hypergeometric: how many others there are") pub others: Option<u64>
+    @cli.Command(help: "For hypergeometric: how many are taken, without putting any back") pub taken: Option<u64>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -269,7 +293,8 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats fit FILE --y COLUMN --is yes --x COLUMN      what goes with a yes or a no?
   bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times
-  bstats dist NAME                                    probabilities and quantiles
+  bstats resemble FILE --value NUMBER                 which distribution do values look like?
+  bstats dist NAME                                    probabilities, quantiles and random values
 
 All options: bstats COMMAND --help
 
@@ -305,6 +330,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Power(a) => a.json
         .Adjust(a) => a.json
         .Dist(a) => a.json
+        .Resemble(a) => a.json
         .Guide { .. } => false
     }
     let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
@@ -330,6 +356,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
         .Relate(a) => relate(load(a.file)?, a)?
         .Fit(a) => fit(load(a.file)?, a)?
         .Power(a) => power(a)?
+        .Resemble(a) => resemble(load(a.file)?, a)?
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)

@@ -1,0 +1,204 @@
+/// The distribution of a kind that data most likely came from.
+///
+///     let g = bstats.dist.Gamma.fit(waits)?
+///     g.distribution.sf(60.0)                         // the chance of waiting for more than an hour
+///     g.aic() < bstats.dist.Normal.fit(waits)?.aic()  // does it describe them better than this one?
+///
+/// `fit` takes the parameters that make the data as likely as possible (maximum likelihood). It always finds some,
+/// so look at `gap` as well, or at a histogram.
+namespace bstats.dist
+
+@derive(Copy, Eq, Show)
+pub struct Fitted<D> {
+    pub distribution: D
+    pub n: u64
+    /// How many numbers of the distribution come from the data.
+    pub parameters: u64
+    /// The log of how likely the data is. For continuous distributions it depends on the unit.
+    pub log_likelihood: f64
+    /// The largest difference, for any x, between the proportion of the data up to x and the probability of at most x
+    /// (Kolmogorov and Smirnov's distance). Its usual p-values are wrong here, because the data chose the distribution.
+    pub gap: f64
+}
+
+/// Akaike's criterion. Of several distributions fitted to the same data, the one with the lowest describes it best, and
+/// a difference below 2 says little.
+pub fn Fitted.aic<D: ?Discard>(f: Fitted<D>) -> f64 { 2.0 * f.parameters.to_f64() - 2.0 * f.log_likelihood }
+
+priv fn fitted<D: Continuous + Copy>(d: D, xs: [f64], parameters: u64, log_likelihood: f64) -> Fitted<D> fails { bstats.Error } {
+    let s = bstats.Sorted.from_slice(xs)?
+    let values = s.as_slice()
+    let n = values.len().to_f64()
+    let (gap, i): (f64, u64) = (0.0, 0)
+    while i < values.len() {
+        let below = i
+        while i < values.len() && values[i] == values[below] { i += 1 }
+        let p = d.cdf(values[below])
+        gap = gap.max(p - below.to_f64() / n).max(i.to_f64() / n - p)
+    }
+    Fitted { distribution: d, n: xs.len(), parameters, log_likelihood, gap }
+}
+
+/// Fails unless there are two different values to measure a spread with.
+priv fn check_spread(xs: [f64]) -> bstats.Moments fails { bstats.Error } {
+    bstats.check_to_square(xs, 2)?
+    let m = bstats.Moments.from_slice(xs)?
+    if m.min() == m.max() { fail .NoSpread }
+    m
+}
+
+/// The most likely standard deviation divides by n, so it is a little below that of [[bstats.sd]].
+pub fn Normal.fit(xs: [f64]) -> Fitted<Normal> fails { bstats.Error } {
+    let m = check_spread(xs)?
+    let n = xs.len().to_f64()
+    let sd = (m.m2 / n).sqrt()
+    fitted(Normal { mean: m.mean(), sd }, xs, 2, -n * (0.5 * (std.f64.TAU.ln() + 1.0) + sd.ln()))?
+}
+
+/// For values from 0.
+pub fn Exponential.fit(xs: [f64]) -> Fitted<Exponential> fails { bstats.Error } {
+    bstats.check_to_square(xs, 1)?
+    for x in xs { if x < 0.0 { fail .OutOfRange { name: "value", value: x, low: 0.0, high: std.f64.INFINITY } } }
+    let mean = bstats.mean(xs)?
+    if mean < 1.0 / bstats.TO_SQUARE { fail .NoSpread }
+    fitted(Exponential { mean }, xs, 1, -xs.len().to_f64() * (mean.ln() + 1.0))?
+}
+
+/// The logs of values above 0, each as a distance from the log of their mean. That keeps their digits when they are
+/// close together.
+priv struct Logs { center: f64, around: Vec<f64>, moments: bstats.Moments }
+
+priv fn logs_of(xs: [f64]) -> Logs fails { bstats.Error } {
+    let m = check_spread(xs)?
+    for x in xs { if x <= 0.0 { fail .OutOfRange { name: "value", value: x, low: 0.0, high: std.f64.INFINITY } } }
+    let mean = m.mean()
+    let around: Vec<f64> = [if off.abs() < 0.5 * mean { std.f64.log1p(off / mean) } else { (off / mean + 1.0).ln() } for off in m.distances(xs)]
+    // A distance from the mean has no digits left for values that are far below it.
+    for i in 0..xs.len() { if xs[i] < 0.5 * mean { around[i] = xs[i].ln() - mean.ln() } }
+    let moments = bstats.Moments.from_slice(around)?
+    if moments.min() == moments.max() { fail .NoSpread }
+    Logs { center: mean.ln(), around: move around, moments }
+}
+
+/// For values above 0.
+pub fn LogNormal.fit(xs: [f64]) -> Fitted<LogNormal> fails { bstats.Error } {
+    let logs = logs_of(xs)?
+    let n = xs.len().to_f64()
+    let sd_log = (logs.moments.m2 / n).sqrt()
+    let mean_log = logs.center + logs.moments.mean()
+    fitted(LogNormal { mean_log, sd_log }, xs, 2, -n * (0.5 * (std.f64.TAU.ln() + 1.0) + sd_log.ln() + mean_log))?
+}
+
+/// From this shape on a gamma distribution looks like a normal one, and takes long to work out.
+priv const LARGEST_SHAPE: f64 = 100000.0
+
+/// For values above 0. When they vary by less than about 0.3% of their mean this fails with `OutOfRange`, and
+/// [[Normal]] is the same.
+pub fn Gamma.fit(xs: [f64]) -> Fitted<Gamma> fails { bstats.Error } {
+    let logs = logs_of(xs)?
+    // How far the log of the mean is above the mean of the logs.
+    let above = -logs.moments.mean()
+    if !(above > 0.5 / LARGEST_SHAPE) { fail .OutOfRange { name: "shape", value: 0.5 / above, low: 0.0, high: LARGEST_SHAPE } }
+    let shape = bstats.crossing(0.5 / above, 1.0 / above) { k => above - bstats.special.ln_minus_digamma(k) }
+    let each = 0.5 * (shape / std.f64.TAU).ln() - logs.center - (shape - 1.0) * above - bstats.special.stirling_error(shape)
+    fitted(Gamma { shape, scale: logs.center.exp() / shape }, xs, 2, xs.len().to_f64() * each)?
+}
+
+/// For values above 0.
+pub fn Weibull.fit(xs: [f64]) -> Fitted<Weibull> fails { bstats.Error } {
+    let logs = logs_of(xs)?
+    let n = xs.len().to_f64()
+    let (most, middle) = (logs.moments.max(), logs.moments.mean())
+    // The mean of the logs, with the values to the power k as weights, is 1 / k above the plain one.
+    let high = 1.0 / (logs.moments.m2 / n).sqrt()
+    let low = high
+    while lean(logs.around, most, middle, high) < 0.0 { high *= 2.0 }
+    while lean(logs.around, most, middle, low) >= 0.0 { low *= 0.5 }
+    let shape = bstats.crossing(low, high) { k => lean(logs.around, most, middle, k) }
+    let scale_log = most + (bstats.sum([(shape * (l - most)).exp() for l in logs.around]) / n).ln() / shape
+    fitted(Weibull { shape, scale: (logs.center + scale_log).exp() }, xs, 2, n * (shape.ln() - logs.center - middle + shape * (middle - scale_log) - 1.0))?
+}
+
+priv fn lean(logs: [f64], most: f64, middle: f64, k: f64) -> f64 {
+    let (whole, off) = (bstats.Sum.new(), bstats.Sum.new())
+    for l in logs {
+        let weight = (k * (l - most)).exp()
+        whole.push(weight)
+        off.push(weight * (l - middle))
+    }
+    off.total() / whole.total() - 1.0 / k
+}
+
+/// Counts and how often each of them is there, from low to high.
+priv struct Tally { counts: Vec<(u64, u64)>, n: u64, moments: bstats.Moments }
+
+priv fn tally(counts: [u64]) -> Tally fails { bstats.Error } {
+    for c in counts { if c > bstats.MOST_EVENTS { fail .Extreme { low: 0.0, high: c.to_f64() } } }
+    let s = bstats.Sorted.from_vec([c.to_f64() for c in counts])?
+    let found: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    let values = s.as_slice()
+    while i < values.len() {
+        let first = i
+        while i < values.len() && values[i] == values[first] { i += 1 }
+        found.push((values[first].to_u64(), i - first))
+    }
+    Tally { counts: move found, n: counts.len(), moments: bstats.Moments.from_slice(values)? }
+}
+
+priv fn count_fitted<D: Discrete + Copy>(d: D, t: Tally, parameters: u64, log_pmf: u64 -> f64) -> Fitted<D> {
+    let n = t.n.to_f64()
+    let total = bstats.Sum.new()
+    let (gap, seen): (f64, u64) = (0.0, 0)
+    for (c, times) in t.counts {
+        total.push(times.to_f64() * log_pmf(c))
+        if c > 0 { gap = gap.max((d.cdf(c - 1) - seen.to_f64() / n).abs()) }
+        seen += times
+        gap = gap.max((d.cdf(c) - seen.to_f64() / n).abs())
+    }
+    Fitted { distribution: d, n: t.n, parameters, log_likelihood: total.total(), gap }
+}
+
+pub fn Poisson.fit(counts: [u64]) -> Fitted<Poisson> fails { bstats.Error } {
+    let t = tally(counts)?
+    let d = Poisson { mean: t.moments.mean() }
+    count_fitted(d, t, 1) { k => bstats.special.ln_poisson_term(k.to_f64(), d.mean) }
+}
+
+pub fn Geometric.fit(counts: [u64]) -> Fitted<Geometric> fails { bstats.Error } {
+    let t = tally(counts)?
+    let d = Geometric { p: 1.0 / (1.0 + t.moments.mean()) }
+    count_fitted(d, t, 1) { k => d.p.ln() + if k == 0 { 0.0 } else { k.to_f64() * std.f64.log1p(-d.p) } }
+}
+
+/// Fails with `NoExtraSpread` when the counts vary no more than those of [[Poisson]], which this one then gets ever closer to.
+pub fn NegativeBinomial.fit(counts: [u64]) -> Fitted<NegativeBinomial> fails { bstats.Error } {
+    let t = tally(counts)?
+    let (mean, n) = (t.moments.mean(), t.n.to_f64())
+    let extra = t.moments.m2 / n - mean
+    if !(extra > 0.0) { fail .NoExtraSpread { mean, variance: t.moments.m2 / n } }
+    let high = mean * mean / extra
+    let low = high
+    while downhill(t, mean, high) < 0.0 {
+        high *= 2.0
+        // Rounding hides which way is up.
+        if high > 1.0e12 * (mean + 1.0) { fail .NoExtraSpread { mean, variance: t.moments.m2 / n } }
+    }
+    while downhill(t, mean, low) >= 0.0 { low *= 0.5 }
+    let d = NegativeBinomial.with_mean(mean, bstats.crossing(low, high) { r => downhill(t, mean, r) })
+    count_fitted(d, t, 2) { k =>
+        let whole = d.successes + k.to_f64()
+        (d.successes / whole).ln() + bstats.special.ln_binomial_term(d.successes, whole, d.p, 1.0 - d.p)
+    }
+}
+
+/// How fast the log of the likelihood falls as the number of successes grows, with the mean where it is.
+priv fn downhill(t: Tally, mean: f64, successes: f64) -> f64 {
+    let total = bstats.Sum.new()
+    let start = bstats.special.ln_minus_digamma(successes)
+    for (c, times) in t.counts {
+        let k = c.to_f64()
+        total.push(times.to_f64() * (bstats.special.ln_minus_digamma(successes + k) - start - std.f64.log1p((k - mean) / (successes + mean))))
+    }
+    total.total()
+}

@@ -143,6 +143,22 @@ _Avoid_: Percentile, which counts from 0 to 100
 How far values typically are from their middle. The standard deviation measures it.
 _Avoid_: Variability, scatter, and dispersion, which is about counts
 
+**Distribution**:
+How likely each value is, as a rule with a few parameters such as a mean. The normal, binomial and gamma distributions are some.
+_Avoid_: Using it for the histogram of a sample
+
+**Random value**:
+A number drawn from a distribution. The same seed gives the same ones.
+_Avoid_: Sample, simulation
+
+**Fitted**:
+Of a distribution: with the parameters that make the data as likely as possible. It says nothing about whether it describes them well.
+_Avoid_: Using it for a good fit
+
+**Gap**:
+The largest difference, for any value, between the proportion of the data up to it and the probability that a distribution gives to that.
+_Avoid_: Kolmogorov-Smirnov statistic, distance
+
 **Normal**:
 Following the bell curve that is fixed by a mean and a standard deviation. It says nothing about being usual or healthy.
 _Avoid_: Gaussian, parametric

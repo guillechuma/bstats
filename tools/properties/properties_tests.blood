@@ -207,6 +207,16 @@ priv fn fits<D: bstats.dist.Continuous>(d: D, p: f64, back: f64) -> bool {
     (e.lower + e.upper - 1.0).abs() < 1.0e-12 && d.pdf(x) >= 0.0 && (e.lower / p - 1.0).abs() < back
 }
 
+/// The same for whole numbers, where the quantile is the lowest one that is enough. Random ones are possible.
+priv fn counts_fit<D: bstats.dist.Discrete>(d: D, p: f64, seed: u64) -> bool {
+    let k = d.quantile(p) ?? return false
+    let (low, high) = d.support()
+    let e = d.tails(k)
+    let enough = e.lower >= p * (1.0 - 1.0e-9) && (k == low || d.cdf(k - 1) < p * (1.0 + 1.0e-9))
+    let drawn = bstats.dist.count_draws(d, 3, seed)
+    enough && (e.lower + e.upper - 1.0).abs() < 1.0e-9 && d.pmf(k) >= 0.0 && d.variance() >= 0.0 && drawn.all({ x => x >= low && x <= (high ?? x) })
+}
+
 test "distributions" {
     verify.property(seed: 13, trials: 3000) { mut t =>
         let a = t.uint_span(1, 100).to_f64() * std.f64.pow(10.0, t.int_span(-3, 5).to_f64())
@@ -215,6 +225,52 @@ test "distributions" {
         t.show("a, b, p", (a, b, p))
         fits(bstats.dist.Normal { mean: a, sd: b }, p, 1.0e-3) && fits(bstats.dist.StudentT { df: a.max(1.0) }, p, 1.0e-6) && fits(bstats.dist.ChiSquared { df: a }, p, 1.0e-6)
             && fits(bstats.dist.FisherF { df1: a, df2: b }, p, 1.0e-6) && fits(bstats.dist.Gamma { shape: a, scale: b }, p, 1.0e-6) && fits(bstats.dist.Beta { a: a.max(1.0), b: b.max(1.0) }, p, 1.0e-3)
+            && fits(bstats.dist.Uniform { low: -a, high: b }, p, 1.0e-3) && fits(bstats.dist.Exponential { mean: a }, p, 1.0e-6) && fits(bstats.dist.Weibull { shape: a.min(1.0e4), scale: b }, p, 1.0e-6)
+            && fits(bstats.dist.LogNormal { mean_log: a.min(100.0), sd_log: b.min(5.0).max(0.01) }, p, 1.0e-6)
+    }
+}
+
+test "distributions of counts" {
+    verify.property(seed: 21, trials: 3000) { mut t =>
+        let (n, m, k) = (t.pick(200), t.pick(200), t.pick(200))
+        let size = t.uint_span(1, 100).to_f64() * std.f64.pow(10.0, t.int_span(-3, 6).to_f64())
+        let chance = [1.0e-6f64, 0.01, 0.3, 0.5, 0.97, 1.0][t.pick(6)]
+        let p = [1.0e-12f64, 0.001, 0.3, 0.5, 0.9, 0.999][t.pick(6)]
+        let seed = t.pick(1000)
+        t.show("n, m, k", (n, m, k))
+        t.show("size, chance, p", (size, chance, p))
+        counts_fit(bstats.dist.Binomial { trials: n, p: chance }, p, seed) && counts_fit(bstats.dist.Binomial { trials: size.to_u64(), p: chance }, p, seed) && counts_fit(bstats.dist.Poisson { mean: size }, p, seed)
+            && counts_fit(bstats.dist.Geometric { p: chance }, p, seed) && counts_fit(bstats.dist.NegativeBinomial { successes: size, p: chance }, p, seed)
+            && counts_fit(bstats.dist.Hypergeometric { marked: n, others: m, draws: std.num.min(k, n + m) }, p, seed)
+    }
+}
+
+/// A fit is an answer with a gap that is possible, or an error.
+priv fn fitting<D>(r: Result<bstats.dist.Fitted<D>, bstats.Error>, parameters: D -> [f64; 2]) -> bool {
+    match r {
+        .Ok(f) => f.gap >= 0.0 && f.gap <= 1.0 && f.log_likelihood.is_finite() && parameters(f.distribution).all({ x => x.is_finite() })
+        .Err(_) => true
+    }
+}
+
+/// `a` has the other one inside it, so it can't describe the same data worse.
+priv fn at_least_as_likely<A, B>(a: Result<bstats.dist.Fitted<A>, bstats.Error>, b: Result<bstats.dist.Fitted<B>, bstats.Error>) -> bool {
+    match (a, b) { (.Ok(x), .Ok(y)) => x.log_likelihood >= y.log_likelihood - 1.0e-9 * (1.0 + y.log_likelihood.abs()), _ => true }
+}
+
+test "fitted distributions" {
+    verify.property(seed: 22, trials: 3000) { mut t =>
+        let n = t.pick(12)
+        let raw = numbers(mut t, n)
+        let xs: Vec<f64> = if t.pick(3) == 0 { raw } else { [x.abs() for x in raw] }
+        let ks: Vec<u64> = [[t.pick(3), t.pick(30), t.pick(3) * 1000000, t.pick(100000)][t.pick(4)] for _ in 0..n]
+        t.show("xs", xs)
+        t.show("ks", ks)
+        let (gamma, weibull, exponential) = ((try bstats.dist.Gamma.fit(xs)), (try bstats.dist.Weibull.fit(xs)), (try bstats.dist.Exponential.fit(xs)))
+        let (poisson, geometric, negative) = ((try bstats.dist.Poisson.fit(ks)), (try bstats.dist.Geometric.fit(ks)), (try bstats.dist.NegativeBinomial.fit(ks)))
+        fitting((try bstats.dist.Normal.fit(xs))) { d => [d.mean, d.sd] } && fitting((try bstats.dist.LogNormal.fit(xs))) { d => [d.mean_log, d.sd_log] } && fitting(exponential) { d => [d.mean, 0.0] }
+            && fitting(gamma) { d => [d.shape, d.scale] } && fitting(weibull) { d => [d.shape, d.scale] } && at_least_as_likely(gamma, exponential) && at_least_as_likely(weibull, exponential)
+            && fitting(poisson) { d => [d.mean, 0.0] } && fitting(geometric) { d => [d.p, 0.0] } && fitting(negative) { d => [d.successes, d.p] } && at_least_as_likely(negative, poisson) && at_least_as_likely(negative, geometric)
     }
 }
 

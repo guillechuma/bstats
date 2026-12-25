@@ -6,7 +6,7 @@ LIMIT = 1e-9
 LOOSER = {"regress: NIST Filip": 3e-7}
 # Libraries that search for an answer and stop early, or use another approximation. Agreeing with one counts,
 # and disagreeing with one says nothing.
-ROUGH = {"R (search)", "PropCIs (search)", "scipy (single precision)", "pwr (other approximation)"}
+ROUGH = {"scipy (search)", "R (search)", "PropCIs (search)", "scipy (single precision)", "pwr (other approximation)"}
 load = lambda name: json.load(open(name + ".json"))
 exact, python, r = load("exact"), load("python"), load("r")
 kind = lambda i, k: (i.split(":")[0], re.sub(r"\d+(?=$|\.)", "", k))
@@ -25,6 +25,8 @@ apart = collections.defaultdict(lambda: [0, 0.0])
 for case in load("bstats"):
     i = case["id"]
     for e in case["errors"]:
+        # R is only asked for a negative binomial distribution when counts vary more than a Poisson one does.
+        if e == "nbinom no_extra_spread" and not any("nbinom" in k for k in r[i]): continue
         failed[e] += 1
     outside = collections.defaultdict(dict)
     for source in (exact.get(i, {}), python[i], r[i] or {}):

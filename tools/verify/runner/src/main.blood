@@ -42,8 +42,23 @@ fn Out.look<D: bstats.dist.Continuous>(mut o: Out, d: D, p: f64) {
     o.put("pdf", d.pdf(x))
     o.put("cdf", d.cdf(x))
     o.put("sf", d.sf(x))
+    if d.mean() is .Some(m) && m.is_finite() { o.put("mean", m) }
+    if d.variance() is .Some(v) && v.is_finite() { o.put("var", v) }
 }
-fn Out.count<D: bstats.dist.Discrete>(mut o: Out, d: D, k: u64) {
+fn Out.fitted<D>(mut o: Out, k: str, r: Result<bstats.dist.Fitted<D>, bstats.Error>, parameters: D -> Vec<(str, f64)>) {
+    match r {
+        .Err(e) => o.errors.push("$k ${e.code()}")
+        .Ok(f) => {
+            for (name, value) in parameters(f.distribution) { o.put("$k.$name", value) }
+            o.put("$k.likely", f.log_likelihood)
+            o.put("$k.gap", f.gap)
+        }
+    }
+}
+fn Out.count<D: bstats.dist.Discrete>(mut o: Out, d: D, k: u64, p: f64) {
+    if d.quantile(p) is .Some(q) { o.put("quantile", q.to_f64()) }
+    o.put("mean", d.mean())
+    o.put("var", d.variance())
     o.put("k", k.to_f64())
     o.put("pdf", d.pmf(k))
     o.put("cdf", d.cdf(k))
@@ -54,6 +69,18 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
     let t = bstats.TestOptions { tail: c.tail, level: c.level }
     let q = c.q.view_of()
     match c.kind {
+        "fitted" => {
+            o.fitted("normal", (try bstats.dist.Normal.fit(c.a))) { d => [("mean", d.mean), ("sd", d.sd)] }
+            o.fitted("lnorm", (try bstats.dist.LogNormal.fit(c.a))) { d => [("mean", d.mean_log), ("sd", d.sd_log)] }
+            o.fitted("exp", (try bstats.dist.Exponential.fit(c.a))) { d => [("mean", d.mean)] }
+            o.fitted("gamma", (try bstats.dist.Gamma.fit(c.a))) { d => [("shape", d.shape), ("scale", d.scale)] }
+            o.fitted("weibull", (try bstats.dist.Weibull.fit(c.a))) { d => [("shape", d.shape), ("scale", d.scale)] }
+        }
+        "tally" => {
+            o.fitted("poisson", (try bstats.dist.Poisson.fit(c.counts[0]))) { d => [("mean", d.mean)] }
+            o.fitted("geom", (try bstats.dist.Geometric.fit(c.counts[0]))) { d => [("p", d.p)] }
+            o.fitted("nbinom", (try bstats.dist.NegativeBinomial.fit(c.counts[0]))) { d => [("successes", d.successes)] }
+        }
         "describe" => {
             let (m, s) = (bstats.Moments.from_slice(c.a)?, bstats.Sorted.from_slice(c.a)?)
             o.put("mean", m.mean())
@@ -238,9 +265,15 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
                 "gamma" => o.look(bstats.dist.Gamma { shape: q[0], scale: q[1] }, p)
                 "nct" => o.look(bstats.dist.NoncentralT { df: q[0], shift: q[1] }, p)
                 "ncf" => o.look(bstats.dist.NoncentralF { df1: q[0], df2: q[1], shift: q[2] }, p)
-                "binom" => o.count(bstats.dist.Binomial { trials: q[0].to_u64(), p: q[1] }, (p * q[0]).to_u64())
-                "poisson" => o.count(bstats.dist.Poisson { mean: q[0] }, (2.0 * p * q[0]).to_u64())
-                _ => o.count(bstats.dist.Hypergeometric { marked: q[0].to_u64(), others: q[1].to_u64(), draws: q[2].to_u64() }, (p * q[2]).to_u64())
+                "binom" => o.count(bstats.dist.Binomial { trials: q[0].to_u64(), p: q[1] }, (p * q[0]).to_u64(), p)
+                "poisson" => o.count(bstats.dist.Poisson { mean: q[0] }, (2.0 * p * q[0]).to_u64(), p)
+                "geom" => o.count(bstats.dist.Geometric { p: q[0] }, (2.0 * p / q[0]).to_u64(), p)
+                "nbinom" => o.count(bstats.dist.NegativeBinomial { successes: q[0], p: q[1] }, (2.0 * p * q[0] / q[1]).to_u64(), p)
+                "unif" => o.look(bstats.dist.Uniform { low: q[0], high: q[1] }, p)
+                "exp" => o.look(bstats.dist.Exponential { mean: q[0] }, p)
+                "weibull" => o.look(bstats.dist.Weibull { shape: q[0], scale: q[1] }, p)
+                "lnorm" => o.look(bstats.dist.LogNormal { mean_log: q[0], sd_log: q[1] }, p)
+                _ => o.count(bstats.dist.Hypergeometric { marked: q[0].to_u64(), others: q[1].to_u64(), draws: q[2].to_u64() }, (p * q[2]).to_u64(), p)
             }
         }
     }

@@ -7,6 +7,7 @@ import statsmodels.api as sm, pingouin as pg
 from statsmodels.stats import proportion as smp, multitest, oneway, power as smw
 from statsmodels.stats.contingency_tables import Table, mcnemar
 warnings.filterwarnings("ignore"); pg.options["round"]=None
+COUNTED=("binom","poisson","hyper","geom","nbinom")
 A={"two_sided":"two-sided","less":"less","greater":"greater"}; S={"two_sided":"two-sided","less":"smaller","greater":"larger"}
 def run(c):
     o={}; k=c["kind"]; t=A[c["tail"]]; lv=c["level"]; a,b=np.array(c["a"]),np.array(c["b"]); q=c["q"]
@@ -141,11 +142,20 @@ def run(c):
                "props":lambda:smp.power_proportions_2indep(q[0]-q[1],q[1],q[2],q[3]/q[2],al,alternative=s,return_results=False),
                "corr":lambda:smw.NormalIndPower(ddof=3).power(math.atanh(q[0]),q[1],al,ratio=0,alternative=s)}[n](); o["statsmodels|power "+n]=float(v)
         go(d)
+    elif k=="fitted":
+        def d():
+            for name,D,fixed,names in (("normal",stats.norm,{},(None,"mean","sd")),("exp",stats.expon,{"floc":0},(None,"mean")),("lnorm",stats.lognorm,{"floc":0},("sd",None,"mean")),("gamma",stats.gamma,{"floc":0},("shape",None,"scale")),("weibull",stats.weibull_min,{"floc":0},("shape",None,"scale"))):
+                f=D.fit(a,**fixed); lib="scipy (search)" if name in("gamma","weibull") else "scipy"; names=("mean","sd") if name=="normal" else (None,"mean") if name=="exp" else names
+                put(lib,**{f"{name}__{w}":math.log(v) if name=="lnorm" and w=="mean" else v for w,v in zip(names,f) if w},**{f"{name}__likely":D.logpdf(a,*f).sum(),f"{name}__gap":stats.kstest(a,D(*f).cdf).statistic})
+        go(d)
     elif k=="dist":
         def d():
             n=c["name"]; p=a[0]
-            D={"normal":lambda:stats.norm(*q),"t":lambda:stats.t(*q),"chi2":lambda:stats.chi2(*q),"f":lambda:stats.f(*q),"beta":lambda:stats.beta(*q),"gamma":lambda:stats.gamma(q[0],scale=q[1]),"nct":lambda:stats.nct(*q),"ncf":lambda:stats.ncf(*q),"binom":lambda:stats.binom(int(q[0]),q[1]),"poisson":lambda:stats.poisson(*q),"hyper":lambda:stats.hypergeom(int(q[0]+q[1]),int(q[0]),int(q[2]))}[n]()
-            if n in("binom","poisson","hyper"): x=int(p*q[0]) if n=="binom" else int(2*p*q[0]) if n=="poisson" else int(p*q[2]); put("scipy",k=x,pdf=D.pmf(x),cdf=D.cdf(x),sf=D.sf(x))
+            D={"normal":lambda:stats.norm(*q),"t":lambda:stats.t(*q),"chi2":lambda:stats.chi2(*q),"f":lambda:stats.f(*q),"beta":lambda:stats.beta(*q),"gamma":lambda:stats.gamma(q[0],scale=q[1]),"nct":lambda:stats.nct(*q),"ncf":lambda:stats.ncf(*q),"binom":lambda:stats.binom(int(q[0]),q[1]),"poisson":lambda:stats.poisson(*q),"hyper":lambda:stats.hypergeom(int(q[0]+q[1]),int(q[0]),int(q[2])),
+               "unif":lambda:stats.uniform(q[0],q[1]-q[0]),"exp":lambda:stats.expon(scale=q[0]),"weibull":lambda:stats.weibull_min(q[0],scale=q[1]),"lnorm":lambda:stats.lognorm(q[1],scale=math.exp(q[0])),"geom":lambda:stats.geom(q[0],loc=-1),"nbinom":lambda:stats.nbinom(q[0],q[1])}[n]()
+            if n in COUNTED: put("scipy",mean=D.mean(),var=D.var(),quantile=D.ppf(p))
+            elif math.isfinite(D.mean()) and math.isfinite(D.var()): put("scipy (search)" if n in("nct","ncf") else "scipy",mean=D.mean(),var=D.var())
+            if n in COUNTED: x=int(mine[c["id"]]["k"]); put("scipy",k=x,pdf=D.pmf(x),cdf=D.cdf(x),sf=D.sf(x))
             else: x=mine[c["id"]]["quantile"]; put("scipy",quantile=D.ppf(p),pdf=D.pdf(x),cdf=D.cdf(x),sf=D.sf(x))
         go(d)
     return c["id"],o

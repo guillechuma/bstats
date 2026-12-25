@@ -65,8 +65,11 @@ priv const CHOOSE: str = """
 | The same, when some were watched for longer? | add `--per days`, the column with how long or how much |
 | How many observations do I need to find a difference of 5? | `power compare --difference 5 --sd 10`, before collecting data |
 | What can 30 per group show? | `power compare --sd 10 --n 30` |
+| Which distribution do waiting times, or other numbers, look like? | `resemble FILE --value wait`, or with `--counts` for how often something happened |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
 | What is the critical value or the p-value? | `dist t --df 9 --p 0.975`, `dist t --df 9 --at 2.5` |
+| What is the chance of 3 or more out of 10? | `dist binomial --trials 10 --chance 0.2 --at 3`, and read `at_least` |
+| I need random values to try something out | `dist normal --mean 5 --sd 2 --random 100 --seed 1` |
 
 Choose before looking at p-values. Trying methods until one gives a low p-value makes it meaningless.
 
@@ -82,6 +85,8 @@ Watch out for:
 - **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
   simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
   another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
+- **`resemble` always has a first place**, also when no distribution fits. Look at its `gap` and the notes. With few
+  rows most of them fit, and with many none does exactly. What is known about where values come from counts for more.
 - **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
   worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
 - **An odds ratio of 2 is not twice the chance.** From 50% it goes to 67%, and from 1% to nearly 2%. Use `--at` to
@@ -118,6 +123,7 @@ priv const REPORTS: str = """
 | `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
 | `changed` | From `paired --is`: how many `gained` the value, how many `lost` it, and out of how many |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
+| `resembles` | From `resemble`: each distribution with its `parameters`, the best first. `aic_difference` is how much worse it is than the best, and below 2 that says little. `gap` is the largest difference between the proportion of the data up to a value and the probability of that. `look_up` is the command for its probabilities |
 | `answers[].says` | The answer as a sentence |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
@@ -182,6 +188,10 @@ priv const METHODS: str = """
 - **repeated** is analysis of variance for repeated measurements. Its degrees of freedom are always lowered by
   Greenhouse and Geisser's method, so they are rarely whole. Pairs get a paired t-test. With `friedman`, it is
   Friedman's test and pairs get signed ranks.
+- **resemble** takes the most likely parameters of each distribution (maximum likelihood), so a standard deviation
+  divides by n here. The order is by Akaike's criterion, which counts 2 for each parameter. The gap is Kolmogorov and
+  Smirnov's distance. It gets no p-value, because the usual one is wrong once the data chose the parameters.
+- **dist** counts failures, not tries, for `geometric` and `negative-binomial`. The same `--seed` always draws the same values.
 - **power** is exact for t-tests and analysis of variance with equal spreads (noncentral t and F). For
   proportions and correlations it uses the normal distribution, and a note says when that is rough.
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
@@ -224,8 +234,10 @@ The parts the tests are made of are there to build with:
 | `distances_from_median` | How far each value is from the median, with ties that rounding would hide |
 | `crossing` | Where a rising function passes 0, for intervals and plans without a formula |
 | `geometric_mean` | The middle and spread of values that differ by factors |
-| `dist.Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Beta`, `Gamma`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`. Add your own with `impl bstats.dist.Continuous` |
-| `dist.Binomial`, `Poisson`, `Hypergeometric` | `pmf`, `cdf`, `sf` |
+| `dist.Normal`, `LogNormal`, `Exponential`, `Gamma`, `Weibull`, `Beta`, `Uniform`, `StudentT`, `ChiSquared`, `FisherF`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`, `mean`, `variance`, `draw`. Add your own with `impl bstats.dist.Continuous` |
+| `dist.Binomial`, `Poisson`, `Geometric`, `NegativeBinomial`, `Hypergeometric` | The same for counts, with `pmf`. Your own with `impl bstats.dist.Discrete` |
+| `dist.draws`, `dist.count_draws` | Random values from any of them, the same for the same seed. `draw` takes one at a time from an `std.rand.Rng` |
+| `dist.Gamma.fit` and the same for `Normal`, `LogNormal`, `Exponential`, `Weibull`, `Poisson`, `Geometric`, `NegativeBinomial` | The one that data most likely came from, with its `aic()` and `gap` |
 | `welch_two_way`, `pooled_two_way` | Two categories at once: each one, and their interaction |
 | `contrast_test`, `pooled_contrast_test` | Any weighted difference between the means of several groups, with an interval |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |

@@ -24,6 +24,13 @@ test "distributions agree with exact answers, and quantiles find the way back" {
     for (v, s, x, p, l, u) in SHIFTED_T { if !agrees("t $v shifted $s", NoncentralT { df: v, shift: s }, x, p, l, u, 1.0e-12) { bad += 1 } }
     for (a, b, s, x, p, l, u) in SHIFTED_F { if !agrees("F $a $b shifted $s", NoncentralF { df1: a, df2: b, shift: s }, x, p, l, u, 1.0e-12) { bad += 1 } }
     for (a, b, x, p, l, u) in FISHER { if !agrees("F $a $b", FisherF { df1: a, df2: b }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (a, b, x, p, l, u) in UNIFORM { if !agrees("uniform $a $b", Uniform { low: a, high: b }, x, p, l, u, 1.0e-13) { bad += 1 } }
+    for (a, b, x, p, l, u) in WIDE_BETA { if !agrees("beta $a $b", Beta { a, b }, x, p, l, u, 1.0e-12) { bad += 1 } }
+    for (a, b, x, p, l, u) in WEIBULL {
+        if !agrees("weibull $a $b", Weibull { shape: a, scale: b }, x, p, l, u, 1.0e-13) { bad += 1 }
+        if a == 1.0 && !agrees("exponential $b", Exponential { mean: b }, x, p, l, u, 1.0e-13) { bad += 1 }
+    }
+    for (a, b, x, p, l, u) in LOG_NORMAL { if !agrees("log-normal $a $b", LogNormal { mean_log: a, sd_log: b }, x, p, l, u, 1.0e-13) { bad += 1 } }
     assert bad == 0
 }
 
@@ -41,6 +48,24 @@ test "counts agree with exact answers" {
         let worst = off(d.pmf(k.to_u64()), pmf).max(off(t.lower, l)).max(off(t.upper, u))
         if worst > 1.0e-13 { bad += 1; let _ = dbg("poisson $mean at $k is off by $worst") }
     }
+    for (p, k, pmf, l, u) in GEOMETRIC {
+        let d = Geometric { p }
+        let t = d.tails(k.to_u64())
+        let worst = off(d.pmf(k.to_u64()), pmf).max(off(t.lower, l)).max(off(t.upper, u))
+        if worst > 1.0e-13 { bad += 1; let _ = dbg("geometric $p at $k is off by $worst") }
+    }
+    for (r, p, k, pmf, l, u) in NEGATIVE_BINOMIAL {
+        let d = NegativeBinomial { successes: r, p }
+        let t = d.tails(k.to_u64())
+        let worst = off(d.pmf(k.to_u64()), pmf).max(off(t.lower, l)).max(off(t.upper, u))
+        if worst > 1.0e-13 { bad += 1; let _ = dbg("negative binomial $r $p at $k is off by $worst") }
+    }
+    for (a, z, pdf, l, u) in WIDE {
+        let d = Gamma { shape: a }
+        let x = a + z * a.sqrt()
+        let worst = off(d.pdf(x), pdf).max(off(d.cdf(x), l)).max(off(d.sf(x), u))
+        if worst > 2.0e-13 { bad += 1; let _ = dbg("gamma $a at $z is off by $worst") }
+    }
     for (a, b, gamma, beta, _) in LOGS {
         let worst = off(bstats.special.ln_gamma(a), gamma).max(off(bstats.special.ln_beta(a, b), beta))
         if worst > 1.0e-14 { bad += 1; let _ = dbg("logs of $a $b are off by $worst") }
@@ -55,4 +80,157 @@ test "quantiles at the ends" {
     assert ChiSquared { df: 3.0 }.quantile(0.0) == 0.0
     let (low, high) = central(StudentT { df: 9.0 }, 0.95)
     assert low == -high && (high - 2.2621571627982055).abs() < 1.0e-14
+}
+
+priv fn moments<D: Continuous>(d: D) -> (f64, f64) { (d.mean() ?? std.f64.NAN, d.variance() ?? std.f64.NAN) }
+priv fn count_moments<D: Discrete>(d: D) -> (f64, f64) { (d.mean(), d.variance()) }
+
+test "means and variances agree with integrals" {
+    let bad: u64 = 0
+    for (name, a, b, mean, variance) in MOMENTS {
+        let (one, two) = match name {
+            "normal" => moments(Normal { mean: a, sd: b })
+            "t" => moments(StudentT { df: a })
+            "chi-squared" => moments(ChiSquared { df: a })
+            "gamma" => moments(Gamma { shape: a, scale: b })
+            "beta" => moments(Beta { a, b })
+            "f" => moments(FisherF { df1: a, df2: b })
+            "shifted t" => moments(NoncentralT { df: a, shift: b })
+            "shifted f" => moments(NoncentralF { df1: a, df2: b, shift: 8.0 })
+            "uniform" => moments(Uniform { low: a, high: b })
+            "exponential" => moments(Exponential { mean: a })
+            "weibull" => moments(Weibull { shape: a, scale: b })
+            "log-normal" => moments(LogNormal { mean_log: a, sd_log: b })
+            "binomial" => count_moments(Binomial { trials: 60, p: b })
+            "poisson" => count_moments(Poisson { mean: a })
+            "geometric" => count_moments(Geometric { p: a })
+            "negative binomial" => count_moments(NegativeBinomial { successes: a, p: b })
+            _ => count_moments(Hypergeometric { marked: 10, others: 7, draws: 8 })
+        }
+        // A mean of 0 has no share to be off by.
+        let worst = if mean.abs() < 1.0e-20 { one.abs() } else { off(one, mean) }.max(off(two, variance))
+        if !(worst <= 2.0e-13) { bad += 1; let _ = dbg("$name $a $b: mean $one, variance $two, off by $worst") }
+    }
+    assert bad == 0
+}
+
+test "long tails have no mean or no variance" {
+    assert StudentT { df: 1.0 }.mean() is .None && StudentT { df: 1.0 }.variance() is .None
+    assert StudentT { df: 2.0 }.mean() == .Some(0.0) && StudentT { df: 2.0 }.variance() == .Some(std.f64.INFINITY)
+    assert FisherF { df1: 3.0, df2: 2.0 }.mean() == .Some(std.f64.INFINITY) && FisherF { df1: 3.0, df2: 2.0 }.variance() is .None
+}
+
+priv fn both<D: Discrete>(d: D, p: f64) -> (Option<u64>, Option<u64>) { (d.quantile(p), d.upper_quantile(1.0 - p)) }
+
+test "quantiles of counts are the lowest number that is enough" {
+    let bad: u64 = 0
+    for (name, a, b, p, k) in QUANTILES {
+        let (low, high) = match name {
+            "binomial" => both(Binomial { trials: a.to_u64(), p: b }, p)
+            "poisson" => both(Poisson { mean: a }, p)
+            "geometric" => both(Geometric { p: a }, p)
+            "negative binomial" => both(NegativeBinomial { successes: a, p: b }, p)
+            _ => both(Hypergeometric { marked: 10, others: 7, draws: 8 }, p)
+        }
+        if low != .Some(k) || high != .Some(k) { bad += 1; let _ = dbg("$name $a $b at $p should be $k") }
+    }
+    assert bad == 0
+    let coin = Binomial { trials: 10, p: 0.5 }
+    assert coin.quantile(0.0) == .Some(0) && coin.quantile(1.0) == .Some(10) && coin.quantile(1.5) is .None
+    assert Poisson { mean: 3.0 }.quantile(1.0) is .None && Poisson { mean: 0.0 }.quantile(0.5) == .Some(0)
+    // Exactly half is at most 0, also when it is rounded.
+    assert Geometric { p: 0.5 }.quantile(0.5) == .Some(0) && Geometric { p: 0.1 }.quantile(0.1) == .Some(0)
+}
+
+/// By chance alone, the largest gap of 20,000 draws is above this once in 1,000 times.
+priv const FAR: f64 = 0.0138
+
+priv fn follows<D: Continuous>(name: str, d: D) -> bool {
+    let s = (try bstats.Sorted.from_vec(draws(d, 20000, 3))).ok() ?? return false
+    let gap: f64 = 0.0
+    for i in 1..200 { gap = gap.max((d.cdf(s.as_slice()[i * 100]) - i.to_f64() / 200.0).abs()) }
+    if gap > FAR { let _ = dbg("draws of $name are off by $gap") }
+    gap <= FAR
+}
+
+priv fn count_follows<D: Discrete>(name: str, d: D) -> bool {
+    let seen = count_draws(d, 20000, 3)
+    let gap: f64 = 0.0
+    for k in 0..60u64 {
+        let below: u64 = 0
+        for x in seen { if x <= k { below += 1 } }
+        gap = gap.max((d.cdf(k) - below.to_f64() / 20000.0).abs())
+    }
+    if gap > FAR { let _ = dbg("draws of $name are off by $gap") }
+    gap <= FAR
+}
+
+test "random values follow their distribution" {
+    let ok = [
+        follows("normal", Normal { mean: 5.0, sd: 2.0 }), follows("t", StudentT { df: 2.5 }), follows("chi-squared", ChiSquared { df: 3.0 })
+        follows("small gamma", Gamma { shape: 0.2, scale: 3.0 }), follows("gamma", Gamma { shape: 7.0 }), follows("beta", Beta { a: 0.5, b: 0.7 }), follows("f", FisherF { df1: 4.0, df2: 9.0 })
+        follows("shifted t", NoncentralT { df: 6.0, shift: 1.5 }), follows("shifted f", NoncentralF { df1: 3.0, df2: 12.0, shift: 4.0 }), follows("uniform", Uniform { low: -1.0, high: 4.0 })
+        follows("exponential", Exponential { mean: 4.0 }), follows("weibull", Weibull { shape: 1.7, scale: 3.0 }), follows("log-normal", LogNormal { mean_log: 1.0, sd_log: 0.6 })
+        count_follows("binomial", Binomial { trials: 30, p: 0.3 }), count_follows("poisson", Poisson { mean: 6.0 }), count_follows("hypergeometric", Hypergeometric { marked: 20, others: 35, draws: 15 })
+        count_follows("larger binomial", Binomial { trials: 400, p: 0.09 }), count_follows("larger poisson", Poisson { mean: 47.0 }), count_follows("geometric", Geometric { p: 0.2 }), count_follows("negative binomial", NegativeBinomial { successes: 1.5, p: 0.2 })
+    ]
+    for one in ok { assert one }
+    // Large ones are as fast, and as far around their mean as they should be: within 5 standard errors.
+    for m in [bstats.Moments.from_slice([x.to_f64() for x in count_draws(Poisson { mean: 1.0e10 }, 20000, 5)])?, bstats.Moments.from_slice([x.to_f64() for x in count_draws(Binomial { trials: 20000000000, p: 0.5 }, 20000, 5)])?] {
+        assert (m.mean() - 1.0e10).abs() < 5.0 * m.standard_error()?
+    }
+    assert (bstats.sd([x.to_f64() for x in count_draws(Poisson { mean: 1.0e10 }, 20000, 5)])? / 1.0e5 - 1.0).abs() < 0.03
+    assert draws(Normal {}, 5, 9) == draws(Normal {}, 5, 9) && draws(Normal {}, 5, 9) != draws(Normal {}, 5, 8)
+}
+
+/// How far a fitted distribution, with these two parameters, is from the exact one.
+priv fn apart<D>(f: Fitted<D>, a: f64, b: f64, want: (f64, f64, f64, f64)) -> f64 {
+    let (first, second, likely, gap) = want
+    off(a, first).max(off(b, second)).max(off(f.log_likelihood, likely)).max((f.gap - gap).abs())
+}
+
+priv fn how_far(name: str, xs: [f64], want: (f64, f64, f64, f64)) -> f64 fails { bstats.Error } {
+    match name {
+        "normal" => { let f = Normal.fit(xs)?; apart(f, f.distribution.mean, f.distribution.sd, want) }
+        "log-normal" => { let f = LogNormal.fit(xs)?; apart(f, f.distribution.mean_log, f.distribution.sd_log, want) }
+        "exponential" => { let f = Exponential.fit(xs)?; apart(f, f.distribution.mean, 0.0, want) }
+        "gamma" => { let f = Gamma.fit(xs)?; apart(f, f.distribution.shape, f.distribution.scale, want) }
+        _ => { let f = Weibull.fit(xs)?; apart(f, f.distribution.shape, f.distribution.scale, want) }
+    }
+}
+
+priv fn count_how_far(name: str, ks: [u64], want: (f64, f64, f64, f64)) -> f64 fails { bstats.Error } {
+    match name {
+        "poisson" => { let f = Poisson.fit(ks)?; apart(f, f.distribution.mean, 0.0, want) }
+        "geometric" => { let f = Geometric.fit(ks)?; apart(f, f.distribution.p, 0.0, want) }
+        _ => { let f = NegativeBinomial.fit(ks)?; apart(f, f.distribution.successes, f.distribution.p, want) }
+    }
+}
+
+test "fitted distributions agree with exact answers" {
+    let bad: u64 = 0
+    for (name, xs, a, b, likely, gap) in FITS {
+        let worst = how_far(name, xs, (a, b, likely, gap))?
+        if !(worst <= 1.0e-12) { bad += 1; let _ = dbg("$name from ${xs[0]} is off by $worst") }
+    }
+    for (name, xs, a, b, likely, gap) in COUNT_FITS {
+        let worst = count_how_far(name, [x.to_u64() for x in xs], (a, b, likely, gap))?
+        if !(worst <= 1.0e-12) { bad += 1; let _ = dbg("$name from ${xs[0]} is off by $worst") }
+    }
+    assert bad == 0
+}
+
+test "data that a distribution can't describe fails" {
+    assert (try Normal.fit([2.0, 2.0, 2.0])) == .Err(.NoSpread) && (try Normal.fit([])) is .Err(.TooFew { .. })
+    assert (try Gamma.fit([0.0, 1.0])) is .Err(.OutOfRange { .. }) && (try LogNormal.fit([-1.0, 1.0])) is .Err(.OutOfRange { .. }) && (try Weibull.fit([0.0, 1.0])) is .Err(.OutOfRange { .. })
+    assert (try Exponential.fit([-1.0, 1.0])) is .Err(.OutOfRange { .. }) && (try Exponential.fit([0.0, 0.0])) == .Err(.NoSpread) && Exponential.fit([0.0, 2.0])?.distribution.mean == 1.0
+    assert (try Gamma.fit([1000.0, 1000.1, 1000.2])) is .Err(.OutOfRange { .. })
+    assert (try NegativeBinomial.fit([3, 4, 3, 4])) is .Err(.NoExtraSpread { .. }) && Poisson.fit([0, 0])?.distribution.mean == 0.0
+}
+
+test "fitting draws finds what they came from" {
+    let d = Gamma.fit(draws(Gamma { shape: 3.0, scale: 2.0 }, 20000))?.distribution
+    assert (d.shape - 3.0).abs() < 0.1 && (d.scale - 2.0).abs() < 0.07
+    let c = NegativeBinomial.fit(count_draws(NegativeBinomial { successes: 1.5, p: 0.2 }, 20000))?.distribution
+    assert (c.successes - 1.5).abs() < 0.07 && (c.p - 0.2).abs() < 0.01
 }

@@ -95,7 +95,7 @@ pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f
 }
 
 /// Above this, a number can't hold every count.
-priv const MOST_EVENTS: u64 = 1000000000000000
+const MOST_EVENTS: u64 = 1000000000000000
 
 priv fn PoissonRegression.method(r: PoissonRegression) -> Method { if r.spread is .Measured { .QuasiPoisson } else { .Poisson } }
 

@@ -42,6 +42,8 @@ writes that sentence, because it is what people copy into reports.
 | McNemar's test is exact, with Tango's interval | The usual chi-squared version is rough for few changes. No exact interval for the difference is simple, so a note says when the two disagree |
 | Logistic regression compares likelihoods | A standard error can grow faster than a strong effect, which then looks like none |
 | Separated predictors are an error | The odds ratio is infinite, and stopping halfway gives a large number that means nothing |
+| `resemble` gives no p-value | The usual one is for a distribution chosen beforehand. For a normal one fitted to 100 skewed values (gamma with shape 4) it was below 0.05 in only 8% of simulations. A note compares the gap with limits from simulating fits: 1.1 / √n for exponential and geometric, 0.95 / √n for the others. They are too wide for counts that are mostly 0 to 2 |
+| A geometric distribution counts failures | As in R. The others from 0 do as well, so they can be compared on the same counts |
 | Counts measure their own spread | Events come in clumps. With counts that vary 2 to 5 times as much as independent events, plain Poisson regression had p < 0.05 in 11% to 39% of simulations without a difference. This had about 5%, and 7.7% at worst, with averages of 0.5. With independent events it still had 5% |
 | Student's t and F for counts, and no lowest dispersion | With 6 values in each group, the normal distribution had p < 0.05 in up to 10% of simulations without a difference, and taking the dispersion to be at least 1 in 1.9% |
 | An interaction is asked for, one at a time | Trying them all finds some by chance, and with two of them no single place describes what a column does |
@@ -82,5 +84,6 @@ fail with `extreme` outside of that instead of giving an answer that lost its di
 ## Not here yet
 
 Repeated measurements in groups or with gaps (mixed models), density curves and loess, curved relations in `fit`,
-two categories by ranks, and times until something happens (survival). Another regression that compares likelihoods
+two categories by ranks, times until something happens (survival), fitting beta and uniform distributions, and
+uncertainty for the parameters of a fitted one. Another regression that compares likelihoods
 needs an `Outcome` for `lib/likelihood.blood`: how surprising a value is, and how that changes.

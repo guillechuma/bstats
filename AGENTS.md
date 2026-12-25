@@ -16,7 +16,7 @@ blood map --sig 'bstats.*'                               # every signature
 Each file uses only those above it.
 
 1. `error`, `sum`, `special`, `search`
-2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles
+2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
 4. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that the next two share), `logistic`, `poisson`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
 
@@ -41,6 +41,9 @@ Each file uses only those above it.
 5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Run it before a release.
 6. Offer it in `cli/commands.blood`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
+A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
+Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.
+
 ## Blood 0.0.22
 
 What the compiler's messages don't make obvious:
@@ -50,6 +53,7 @@ What the compiler's messages don't make obvious:
 - Closures can't be stored in a local. Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
 - `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.
 - A function that takes a closure which can fail writes `f: T -> U fails E` and `fails E` itself. `E` is not in the type parameters.
+- A named argument only sets a field of the last struct parameter. Plain parameters go by position.
 - A refined `f64` can't be a default field value, so options are plain `f64` and are checked.
 - A property that fails is made smaller, but one that traps is not: run it with fewer trials to find the input.
 - A path dependency only works inside one workspace. Other repositories use `.Git`.

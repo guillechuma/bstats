@@ -38,6 +38,7 @@ PROGRAM = [
     "fit warp.csv --y breaks --counts --x wool --x tension --interaction tension,wool",
     "fit insurance.csv --y Claims --counts --per Holders --x Group --x District --at Group=1l,District=2",
     "fit cars.csv --y carb --counts --spread poisson --x wt --x hp --interaction wt,hp --at wt=3,hp=150",
+    "resemble air.csv --value Wind", "resemble cars.csv --value carb --counts", "dist negative-binomial --successes 3 --mean 5 --at 4 --p 0.9",
 ]
 
 

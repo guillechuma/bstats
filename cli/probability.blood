@@ -1,0 +1,279 @@
+/// `resemble`, which distribution values look like, and `dist`, what a distribution says.
+namespace bstats_cli
+
+/// A difference in Akaike's criterion below this says little.
+priv const CLOSE: f64 = 2.0
+
+/// When whole numbers vary by less than this, the steps between them matter.
+priv const COARSE: f64 = 10.0
+
+/// More random values than this belong in a program.
+priv const MOST_RANDOM: u64 = 100000
+
+/// A shape above this makes a distribution normal, or a single value, for any purpose, and takes long to work out.
+priv const LARGEST: f64 = 1.0e12
+
+/// Adding up the hypergeometric distribution takes too long above this.
+priv const MOST_THINGS: u64 = 1000000
+
+/// Counts above this can't be told apart from their neighbors.
+priv const MOST_COUNTS: u64 = 1000000000000000
+
+// ---- resemble
+
+priv fn resemble(t: Table, a: ResembleArgs) -> Report fails { Problem } {
+    let values = t.numbers(t.find(a.value, "--value")?, "--value")?
+    let xs = [v ?? 0.0 for v in values if v is .Some(_)]
+    let name = a.value.clone()
+    if xs.len() == 0 { fail Problem { code: "too_few", at: "--value", message: "`$name` has no values" } }
+    let r = Report.new()
+    r.rows = .Some(Rows { read: t.rows, used: xs.len() })
+    r.numbers.push(try { summary(name, Group { name: "", values: xs.clone(), missing: t.rows - xs.len() })? } catch { e => fail explained(e, "--value") })
+    if a.counts {
+        for x in xs { if !is_count(x) { fail Problem { code: "not_counts", at: "--counts", message: "`$name` has ${given(x)}, and counts are whole numbers from 0", suggest: "leave out --counts" } } }
+        for x in xs { if x > MOST_COUNTS.to_f64() { fail explained(.Extreme { low: 0.0, high: x }, "--value") } }
+        let ks = [x.to_u64() for x in xs]
+        r.add(name, "poisson", (try bstats.dist.Poisson.fit(ks))) { d => [("mean", "--mean", d.mean)] }
+        r.add(name, "geometric", (try bstats.dist.Geometric.fit(ks))) { d => [("chance", "--chance", d.p)] }
+        r.add(name, "negative-binomial", (try bstats.dist.NegativeBinomial.fit(ks))) { d => [("successes", "--successes", d.successes), ("chance", "--chance", d.p)] }
+    } else {
+        r.add(name, "normal", (try bstats.dist.Normal.fit(xs))) { d => [("mean", "--mean", d.mean), ("sd", "--sd", d.sd)] }
+        r.add(name, "log-normal", (try bstats.dist.LogNormal.fit(xs))) { d => [("mean of the logs", "--mean", d.mean_log), ("sd of the logs", "--sd", d.sd_log)] }
+        r.add(name, "exponential", (try bstats.dist.Exponential.fit(xs))) { d => [("mean", "--mean", d.mean)] }
+        r.add(name, "gamma", (try bstats.dist.Gamma.fit(xs))) { d => [("shape", "--a", d.shape), ("scale", "--b", d.scale)] }
+        r.add(name, "weibull", (try bstats.dist.Weibull.fit(xs))) { d => [("shape", "--a", d.shape), ("scale", "--b", d.scale)] }
+        if xs.all({ x => is_count(x) }) && (r.numbers[0].sd ?? 0.0) < COARSE { r.note("maybe_counts", "`$name` only has whole numbers from 0. The distributions here also have everything in between", "--counts if `$name` says how often something happened") }
+    }
+    if r.resembles.len() == 0 { fail Problem { code: "no_fit", at: "--value", message: "no distribution can be fitted to `$name`: ${r.notes[0].message}", suggest: "check that this is the right column" } }
+    r.resembles.sort_by_key({ one => one.aic })
+    let best = r.resembles[0].aic
+    for one in mut r.resembles {
+        one.aic_difference = one.aic - best
+        one.says = "$name against ${one.distribution} with ${one.described()}: up to any value, the proportion of the data and the probability differ by at most ${percent(one.gap)}"
+    }
+    let near: Vec<str> = [one.distribution.clone() for one in r.resembles if one.aic_difference < CLOSE]
+    if near.len() > 1 { r.note("close", "${listed(near)} describe `$name` about as well as each other: their AICs differ by less than ${given(CLOSE)}", "choose by what is known about where the values come from") }
+    // Fitted to values of its own kind, a distribution has a larger gap than this in about 5% of simulations, and in fewer
+    // for small counts. The usual limit, 1.36, is for a distribution chosen beforehand.
+    let usual = (if r.resembles[0].distribution == "exponential" || r.resembles[0].distribution == "geometric" { 1.1 } else { 0.95 }) / xs.len().to_f64().sqrt()
+    if r.resembles[0].gap > usual { r.note("poor_fit", "even the best of these is not what `$name` came from: its gap is ${percent(r.resembles[0].gap)}, and chance alone seldom gives more than ${percent(usual)} with ${counted(xs.len(), "value")}", "look at the shape with `bstats describe --histogram`. There can be several groups in it") }
+    if xs.len() < FEW_VALUES { r.note("few_values", "with fewer than $FEW_VALUES values many distributions fit, so this shows little", "") }
+    note_missing(mut r, t.rows - xs.len(), "had no `$name`")
+    r
+}
+
+/// Adds a fitted distribution, or a note about why it is not there. `parameters` gives each a name and an option of `dist`.
+priv fn Report.add<D>(mut r: Report, column: str, name: str, found: Result<bstats.dist.Fitted<D>, bstats.Error>, parameters: D -> Vec<(str, str, f64)>) {
+    match found {
+        .Ok(f) => {
+            let look_up = "bstats dist $name"
+            let shown: Vec<Parameter> = []
+            for (label, option, value) in parameters(f.distribution) {
+                look_up.push(" $option ${given(value)}")
+                shown.push(Parameter { name: label.clone(), value })
+            }
+            r.resembles.push(Resembles { says: "", distribution: name.clone(), parameters: move shown, look_up: move look_up, log_likelihood: f.log_likelihood, aic: f.aic(), aic_difference: 0.0, gap: f.gap })
+        }
+        .Err(e) => {
+            let why = match e {
+                .OutOfRange { name: "shape", .. } => "`$column` varies so little that it is the same as normal"
+                .OutOfRange { value, .. } => "`$column` has ${given(value)}, and it only has values ${if name == "exponential" { "from 0" } else { "above 0" }}"
+                .NoExtraSpread { .. } => "`$column` varies no more than poisson does"
+                _ => e.message()
+            }
+            r.note("left_out", "$name: $why", "")
+        }
+    }
+}
+
+priv fn Resembles.described(one: Resembles) -> str { let shown: Vec<str> = ["${p.name} ${short(p.value)}" for p in one.parameters]; std.text.join(shown, ", ") }
+
+/// The table, and the best one in words.
+fn Report.resembling(r: Report) -> str {
+    let rows: Vec<Vec<str>> = [["distribution", "parameters", "AIC above best", "gap"]]
+    for one in r.resembles { rows.push([one.distribution.clone(), one.described(), short(one.aic_difference), percent(one.gap)]) }
+    let best = r.resembles[0]
+    "${aligned(rows, 2)}\n${best.says}\n  its probabilities: ${best.look_up} --at X"
+}
+
+// ---- dist
+
+@derive(std.Json)
+struct LookedUp {
+    ok: bool = true
+    distribution: str
+    parameters: Vec<Parameter>
+    /// Whether it is about counts.
+    whole: bool = false
+    /// These two are left out when they are infinite, or when there is none.
+    @std.Json(omit_empty) mean: Option<f64> = .None
+    @std.Json(omit_empty) sd: Option<f64> = .None
+    @std.Json(omit_empty) x: Option<f64> = .None
+    @std.Json(omit_empty) density: Option<f64> = .None
+    @std.Json(omit_empty) below: Option<f64> = .None
+    @std.Json(omit_empty) above: Option<f64> = .None
+    /// The probabilities of a count, which can be `x` itself.
+    @std.Json(omit_empty) exactly: Option<f64> = .None
+    @std.Json(omit_empty) at_most: Option<f64> = .None
+    @std.Json(omit_empty) at_least: Option<f64> = .None
+    /// The value with probability `p` below it.
+    @std.Json(omit_empty) p: Option<f64> = .None
+    @std.Json(omit_empty) quantile: Option<f64> = .None
+    @std.Json(omit_empty) seed: Option<u64> = .None
+    @std.Json(omit_empty) random: Vec<f64> = []
+    @std.Json(omit_empty) notes: Vec<Problem> = []
+}
+
+/// The parameters that were asked for, so that they can be shown, and so that others are not left out in silence.
+struct Given { shown: Vec<Parameter>, options: Vec<str> }
+
+priv fn Given.take(mut a: Given, x: Option<f64>, option: str, otherwise: Option<f64> = .None) -> f64 fails { Problem } {
+    a.options.push(option.clone())
+    let v = x ?? otherwise ?? fail Problem { code: "missing_option", at: option.clone(), message: "this distribution needs $option" }
+    if !v.is_finite() { fail Problem { code: "out_of_range", at: option.clone(), message: "$v is not a finite number" } }
+    a.shown.push(Parameter { name: "${option[2..]}", value: v })
+    v
+}
+
+priv fn Given.above_zero(mut a: Given, x: Option<f64>, option: str, otherwise: Option<f64> = .None) -> f64 fails { Problem } {
+    let v = a.take(x, option, otherwise)?
+    if !(v > 0.0) { fail Problem { code: "out_of_range", at: option.clone(), message: "${given(v)} has to be above 0" } }
+    v
+}
+
+/// Degrees of freedom and the like.
+priv fn Given.shape(mut a: Given, x: Option<f64>, option: str) -> f64 fails { Problem } {
+    let v = a.above_zero(x, option)?
+    if v > LARGEST { fail Problem { code: "out_of_range", at: option.clone(), message: "${given(v)} has to be at most ${given(LARGEST)}" } }
+    v
+}
+
+priv fn Given.chance(mut a: Given, x: Option<f64>, zero: bool) -> f64 fails { Problem } {
+    let v = a.take(x, "--chance")?
+    if !(v <= 1.0 && (v > 0.0 || (zero && v == 0.0))) { fail Problem { code: "out_of_range", at: "--chance", message: "${given(v)} has to be ${if zero { "from 0" } else { "above 0" }} to 1", suggest: if v > 1.0 && v <= 100.0 { "for ${given(v)}% write ${given(v / 100.0)}" } else { "" } } }
+    v
+}
+
+priv fn Given.whole(mut a: Given, x: Option<u64>, option: str, most: u64) -> u64 fails { Problem } {
+    let v = a.take(if x is .Some(n) { .Some(n.to_f64()) } else { .None }, option)?
+    if v > most.to_f64() { fail Problem { code: "out_of_range", at: option.clone(), message: "${given(v)} has to be at most $most" } }
+    v.to_u64()
+}
+
+priv fn look_up(a: DistArgs, json: bool) -> str fails { Problem } {
+    let q = Given { shown: [], options: [] }
+    let found = match a.name {
+        .Normal => ask(bstats.dist.Normal { mean: q.take(a.mean, "--mean", .Some(0.0))?, sd: q.above_zero(a.sd, "--sd", .Some(1.0))? }, a)?
+        .T => ask(bstats.dist.StudentT { df: q.shape(a.df, "--df")? }, a)?
+        .ChiSquared => ask(bstats.dist.ChiSquared { df: q.shape(a.df, "--df")? }, a)?
+        .F => ask(bstats.dist.FisherF { df1: q.shape(a.df, "--df")?, df2: q.shape(a.df2, "--df2")? }, a)?
+        .Beta => ask(bstats.dist.Beta { a: q.shape(a.a, "--a")?, b: q.shape(a.b, "--b")? }, a)?
+        .Gamma => ask(bstats.dist.Gamma { shape: q.shape(a.a, "--a")?, scale: q.above_zero(a.b, "--b", .Some(1.0))? }, a)?
+        .Weibull => ask(bstats.dist.Weibull { shape: q.shape(a.a, "--a")?, scale: q.above_zero(a.b, "--b", .Some(1.0))? }, a)?
+        .Exponential => ask(bstats.dist.Exponential { mean: q.above_zero(a.mean, "--mean")? }, a)?
+        .LogNormal => ask(bstats.dist.LogNormal { mean_log: q.take(a.mean, "--mean", .Some(0.0))?, sd_log: q.above_zero(a.sd, "--sd", .Some(1.0))? }, a)?
+        .Uniform => {
+            let d = bstats.dist.Uniform { low: q.take(a.low, "--low", .Some(0.0))?, high: q.take(a.high, "--high", .Some(1.0))? }
+            if !(d.low < d.high) { fail Problem { code: "out_of_range", at: "--high", message: "${given(d.high)} has to be above --low, which is ${given(d.low)}" } }
+            ask(d, a)?
+        }
+        .Binomial => ask_count(bstats.dist.Binomial { trials: q.whole(a.trials, "--trials", MOST_COUNTS)?, p: q.chance(a.chance, true)? }, a)?
+        .Poisson => {
+            let mean = q.take(a.mean, "--mean")?
+            if !(mean >= 0.0 && mean <= MOST_COUNTS.to_f64()) { fail Problem { code: "out_of_range", at: "--mean", message: "${given(mean)} has to be from 0 to $MOST_COUNTS" } }
+            ask_count(bstats.dist.Poisson { mean }, a)?
+        }
+        .Geometric => ask_count(bstats.dist.Geometric { p: q.chance(a.chance, false)? }, a)?
+        .NegativeBinomial => {
+            if a.chance is .Some(_) && a.mean is .Some(_) { fail Problem { code: "conflicting_options", at: "--mean", message: "--chance already fixes the mean", suggest: "leave out one of them" } }
+            let successes = q.shape(a.successes, "--successes")?
+            ask_count(if a.mean is .Some(_) { bstats.dist.NegativeBinomial.with_mean(q.above_zero(a.mean, "--mean")?, successes) } else { bstats.dist.NegativeBinomial { successes, p: q.chance(a.chance, false)? } }, a)?
+        }
+        .Hypergeometric => {
+            let d = bstats.dist.Hypergeometric { marked: q.whole(a.marked, "--marked", MOST_THINGS)?, others: q.whole(a.others, "--others", MOST_THINGS)?, draws: q.whole(a.taken, "--taken", 2 * MOST_THINGS)? }
+            if d.draws > d.marked + d.others { fail Problem { code: "out_of_range", at: "--taken", message: "${d.draws} can't be taken from ${d.marked + d.others}" } }
+            if (a.random ?? 0) * d.draws > 1000 * MOST_THINGS { fail Problem { code: "out_of_range", at: "--random", message: "this would take too long", suggest: "a lower --random" } }
+            ask_count(d, a)?
+        }
+    }
+    let given_ones = [
+        ("--df", a.df is .Some(_)), ("--df2", a.df2 is .Some(_)), ("--mean", a.mean is .Some(_)), ("--sd", a.sd is .Some(_)), ("--a", a.a is .Some(_)), ("--b", a.b is .Some(_)), ("--low", a.low is .Some(_)), ("--high", a.high is .Some(_))
+        ("--trials", a.trials is .Some(_)), ("--chance", a.chance is .Some(_)), ("--successes", a.successes is .Some(_)), ("--marked", a.marked is .Some(_)), ("--others", a.others is .Some(_)), ("--taken", a.taken is .Some(_))
+    ]
+    for (option, there) in given_ones { if there && !q.options.contains(option) { fail Problem { code: "unused_option", at: option.clone(), message: "this distribution has no $option. It takes ${std.text.join(q.options, " and ")}" } } }
+    if a.seed is .Some(_) && a.random is .None { fail Problem { code: "unused_option", at: "--seed", message: "this is only for random values", suggest: "--random 10" } }
+    found.distribution = name_of(a.name)
+    found.parameters = move q.shown
+    if json { std.json.encode(found) } else { found.to_text() }
+}
+
+/// As it is written on the command line.
+priv fn name_of(d: DistName) -> str {
+    match d {
+        .Normal => "normal", .T => "t", .ChiSquared => "chi-squared", .F => "f", .Beta => "beta", .Gamma => "gamma", .Uniform => "uniform", .Exponential => "exponential", .Weibull => "weibull", .LogNormal => "log-normal"
+        .Binomial => "binomial", .Poisson => "poisson", .Geometric => "geometric", .NegativeBinomial => "negative-binomial", .Hypergeometric => "hypergeometric"
+    }
+}
+
+/// What all distributions have. The rest is asked of each kind in its own way.
+priv fn started(mean: Option<f64>, variance: Option<f64>, a: DistArgs) -> LookedUp fails { Problem } {
+    if a.p is .Some(p) { if !(p >= 0.0 && p <= 1.0) { fail Problem { code: "out_of_range", at: "--p", message: "${given(p)} has to be from 0 to 1" } } }
+    if a.at is .Some(x) { if !x.is_finite() { fail Problem { code: "out_of_range", at: "--at", message: "$x is not a finite number" } } }
+    if a.random is .Some(n) { if n > MOST_RANDOM { fail Problem { code: "out_of_range", at: "--random", message: "$n has to be at most $MOST_RANDOM", suggest: "`draw` in the library has no limit. See `bstats guide library`" } } }
+    let out = LookedUp { distribution: "", parameters: [], x: a.at, p: a.p }
+    if mean is .Some(m) && m.is_finite() { out.mean = .Some(m) } else { out.notes.push(Problem { code: "no_mean", message: "the tails are so long that there is no finite mean" }) }
+    if variance is .Some(v) && v.is_finite() { out.sd = .Some(v.sqrt()) } else { out.notes.push(Problem { code: "no_sd", message: "the tails are so long that there is no finite standard deviation" }) }
+    if a.random is .Some(_) { out.seed = .Some(a.seed ?? 1) }
+    out
+}
+
+/// A quantile or a random value that is there but too large for a number.
+priv fn LookedUp.checked(move out: LookedUp) -> LookedUp fails { Problem } {
+    if out.density is .Some(d) && !d.is_finite() { out.density = .None; out.notes.push(Problem { code: "no_density", message: "the density is infinite here" }) }
+    if out.quantile is .Some(q) && !q.is_finite() { out.quantile = .None; out.notes.push(Problem { code: "no_quantile", message: "there is no finite value with this probability below it" }) }
+    if !out.random.all({ x => x.is_finite() }) { fail Problem { code: "extreme", at: "--random", message: "some of the values are too large for a number" } }
+    out
+}
+
+priv fn ask<D: bstats.dist.Continuous>(d: D, a: DistArgs) -> LookedUp fails { Problem } {
+    let out = started(d.mean(), d.variance(), a)?
+    if a.at is .Some(x) {
+        let t = d.tails(x)
+        out.density = .Some(d.pdf(x))
+        out.below = .Some(t.lower)
+        out.above = .Some(t.upper)
+    }
+    if a.p is .Some(p) { out.quantile = .Some(d.quantile(p)) }
+    if a.random is .Some(n) { out.random = bstats.dist.draws(d, n, a.seed ?? 1) }
+    out.checked()?
+}
+
+priv fn ask_count<D: bstats.dist.Discrete>(d: D, a: DistArgs) -> LookedUp fails { Problem } {
+    let out = started(.Some(d.mean()), .Some(d.variance()), a)?
+    out.whole = true
+    if a.at is .Some(x) {
+        if !(is_count(x) && x <= MOST_COUNTS.to_f64()) { fail Problem { code: "not_counts", at: "--at", message: "${given(x)} is not a whole number from 0 to $MOST_COUNTS, and this distribution is about counts" } }
+        let k = x.to_u64()
+        out.exactly = .Some(d.pmf(k))
+        out.at_most = .Some(d.cdf(k))
+        out.at_least = .Some(if k == 0 { 1.0 } else { d.sf(k - 1) })
+    }
+    if a.p is .Some(p) { out.quantile = .Some(if d.quantile(p) is .Some(k) { k.to_f64() } else { std.f64.INFINITY }) }
+    if a.random is .Some(n) { out.random = [k.to_f64() for k in bstats.dist.count_draws(d, n, a.seed ?? 1)] }
+    out.checked()?
+}
+
+priv fn LookedUp.to_text(f: LookedUp) -> str {
+    let shown: Vec<str> = ["${p.name} ${given(p.value)}" for p in f.parameters]
+    let middle = if f.mean is .Some(m) { ": mean ${short(m)}${if f.sd is .Some(s) { ", standard deviation ${short(s)}" } else { "" }}" } else { "" }
+    let lines: Vec<str> = ["${f.distribution} with ${std.text.join(shown, ", ")}$middle"]
+    if f.x is .Some(x) {
+        if f.exactly is .Some(e) { lines.push("At ${given(x)}: ${share(e)} for exactly this, ${share(f.at_most ?? 0.0)} for at most this, ${share(f.at_least ?? 0.0)} for at least this") } else {
+            lines.push("At ${given(x)}: ${share(f.below ?? 0.0)} below, ${share(f.above ?? 0.0)} above${if f.density is .Some(d) { ", density ${short(d)}" } else { "" }}")
+        }
+    }
+    if f.p is .Some(p) && f.quantile is .Some(q) { lines.push(if f.whole { "${given(q)} is the lowest number with a probability of at least ${given(p)} for it or less" } else { "${given(p)} is below ${short(q)}" }) }
+    if f.random.len() > 0 { lines.push(std.text.join([given(x) for x in f.random], "\n")) }
+    for n in f.notes { lines.push(problem_text("note", n)) }
+    std.text.join(lines, "\n")
+}

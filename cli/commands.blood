@@ -15,6 +15,7 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .OutOfRange { name, .. } => if name == "level" { "--level 0.95" } else { "" }
         .Unreachable { .. } => "a larger effect, or a lower --power"
         .Separated { .. } => "leave it out, or join groups"
+        .NoExtraSpread { .. } => "use poisson"
         .NotFinite { .. } | .UnequalLengths { .. } => ""
     }
     let place = if e is .OutOfRange { name, .. } && name == "level" { "--level" } else { at }
@@ -576,54 +577,4 @@ priv fn adjusted(a: AdjustArgs, json: bool) -> str fails { Problem } {
     let rows: Vec<Vec<str>> = [["p", "adjusted"]]
     for i in 0..fixed.len() { rows.push([given(a.ps[i]), short(fixed[i])]) }
     aligned(rows, 0)
-}
-
-@derive(std.Json)
-struct LookedUp {
-    ok: bool = true
-    @std.Json(omit_empty) x: Option<f64>
-    @std.Json(omit_empty) density: Option<f64>
-    @std.Json(omit_empty) below: Option<f64>
-    @std.Json(omit_empty) above: Option<f64>
-    /// The value with probability `p` below it.
-    @std.Json(omit_empty) p: Option<f64>
-    @std.Json(omit_empty) quantile: Option<f64>
-}
-
-priv fn look_up(a: DistArgs, json: bool) -> str fails { Problem } {
-    let found = match a.name {
-        .Normal => ask(bstats.dist.Normal { mean: a.mean, sd: above_zero(.Some(a.sd), "--sd")? }, a)?
-        .T => ask(bstats.dist.StudentT { df: above_zero(a.df, "--df")? }, a)?
-        .ChiSquared => ask(bstats.dist.ChiSquared { df: above_zero(a.df, "--df")? }, a)?
-        .F => ask(bstats.dist.FisherF { df1: above_zero(a.df, "--df")?, df2: above_zero(a.df2, "--df2")? }, a)?
-        .Beta => ask(bstats.dist.Beta { a: above_zero(a.a, "--a")?, b: above_zero(a.b, "--b")? }, a)?
-        .Gamma => ask(bstats.dist.Gamma { shape: above_zero(a.a, "--a")?, scale: above_zero(.Some(a.b ?? 1.0), "--b")? }, a)?
-    }
-    if json { return std.json.encode(found) }
-    let lines: Vec<str> = []
-    if found.x is .Some(x) { lines.push("At ${given(x)}: ${share(found.below ?? 0.0)} below, ${share(found.above ?? 0.0)} above, density ${short(found.density ?? 0.0)}") }
-    if found.p is .Some(p) { lines.push("${given(p)} is below ${short(found.quantile ?? 0.0)}") }
-    std.text.join(lines, "\n")
-}
-
-priv fn above_zero(x: Option<f64>, at: str) -> f64 fails { Problem } {
-    let v = x ?? fail Problem { code: "missing_option", at: at.clone(), message: "this distribution needs $at" }
-    if !(v > 0.0 && v.is_finite()) { fail Problem { code: "out_of_range", at: at.clone(), message: "$v has to be above 0" } }
-    v
-}
-
-priv fn ask<D: bstats.dist.Continuous>(d: D, a: DistArgs) -> LookedUp fails { Problem } {
-    if a.at is .None && a.p is .None { fail Problem { code: "missing_option", message: "say what to look up", suggest: "--at X for probabilities, or --p P for a quantile" } }
-    let out = LookedUp { x: a.at, density: .None, below: .None, above: .None, p: a.p, quantile: .None }
-    if a.at is .Some(x) {
-        let t = d.tails(x)
-        out.density = .Some(d.pdf(x))
-        out.below = .Some(t.lower)
-        out.above = .Some(t.upper)
-    }
-    if a.p is .Some(p) {
-        if !(p >= 0.0 && p <= 1.0) { fail Problem { code: "out_of_range", at: "--p", message: "$p has to be from 0 to 1" } }
-        out.quantile = .Some(d.quantile(p))
-    }
-    out
 }

@@ -34,6 +34,32 @@ pub fn ln_gamma(x: f64) -> f64 requires x > 0.0 {
     (x - 0.5) * x.ln() - x + LN_SQRT_TAU + stirling_error(x)
 }
 
+/// Riemann's zeta function at 2, 3 and on.
+priv const ZETA: [f64; 17] = [1.6449340668482264, 1.2020569031595943, 1.0823232337111382, 1.0369277551433699, 1.0173430619844491, 1.0083492773819228, 1.0040773561979443, 1.0020083928260822, 1.0009945751278181, 1.0004941886041195, 1.000246086553308, 1.0001227133475785, 1.0000612481350587, 1.000030588236307, 1.0000152822594087, 1.0000076371976379, 1.000003817293265]
+
+/// `ln_gamma(1 + 2 x) - 2 ln_gamma(1 + x)` for x > 0, which the two of them lose the digits of when x is small.
+pub fn ln_gamma_bend(x: f64) -> f64 requires x > 0.0 {
+    if x > 0.05 { return ln_gamma(1.0 + 2.0 * x) - 2.0 * ln_gamma(1.0 + x) }
+    let (total, power, two): (f64, f64, f64) = (0.0, -x, 2.0)
+    for i in 0..ZETA.len() {
+        power *= -x
+        two *= 2.0
+        total += ZETA[i] * (two - 2.0) / (i + 2).to_f64() * power
+    }
+    total
+}
+
+/// How far the log of x is above the slope of [[ln_gamma]] at x (the digamma function), for x > 0. About `1 / (2 x)`.
+pub fn ln_minus_digamma(x: f64) -> f64 requires x > 0.0 {
+    let (at, steps): (f64, f64) = (x, 0.0)
+    while at < 16.0 {
+        steps += 1.0 / at - std.f64.log1p(1.0 / at)
+        at += 1.0
+    }
+    let s = 1.0 / (at * at)
+    steps + 0.5 / at + s * (1.0 / 12.0 - s * (1.0 / 120.0 - s * (1.0 / 252.0 - s * (1.0 / 240.0 - s * (1.0 / 132.0 - s * 691.0 / 32760.0)))))
+}
+
 /// The log of `a / (a + b)`, also when that is almost 1.
 priv fn ln_share(a: f64, b: f64) -> f64 { if a > b { -std.f64.log1p(b / a) } else { (a / (a + b)).ln() } }
 
@@ -50,10 +76,13 @@ pub fn ln_choose(n: u64, k: u64) -> f64 requires k <= n {
 }
 
 /// `x ln(x / m) + m - x`, without losing digits when x is close to m.
-fn deviance(x: f64, m: f64) -> f64 {
-    if (x - m).abs() < 0.1 * (x + m) {
-        let v = (x - m) / (x + m)
-        let s = (x - m) * v
+fn deviance(x: f64, m: f64) -> f64 { deviance_by(x, m, x - m) }
+
+/// The same when `off`, which is `x - m`, is known better than x and m are.
+priv fn deviance_by(x: f64, m: f64, off: f64) -> f64 {
+    if off.abs() < 0.1 * (x + m) {
+        let v = off / (x + m)
+        let s = off * v
         let term = 2.0 * x * v
         for j in 1..1000 {
             term *= v * v
@@ -63,19 +92,33 @@ fn deviance(x: f64, m: f64) -> f64 {
         }
         return s
     }
-    x * (x / m).ln() + m - x
+    x * (x / m).ln() - off
+}
+
+/// `a b - c d`, also when the two are almost equal (Kahan's method).
+priv fn difference_of_products(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    let second = c * d
+    std.f64.fma(a, b, -second) - std.f64.fma(c, d, -second)
 }
 
 /// The binomial probability of `x` out of `n`, for any numbers and not only whole ones. `q` is `1 - p`.
+pub fn binomial_term(x: f64, n: f64, p: f64, q: f64) -> f64 { if x < 0.0 || x > n { 0.0 } else { split_term(x, n - x, p, q) } }
+
+/// The same for `hits` and `misses`, which keeps the digits of the smaller one when the other is much larger.
 /// Loader's method, which R uses too.
-pub fn binomial_term(x: f64, n: f64, p: f64, q: f64) -> f64 {
-    if x < 0.0 || x > n { return 0.0 }
-    if p == 0.0 { return if x == 0.0 { 1.0 } else { 0.0 } }
-    if q == 0.0 { return if x == n { 1.0 } else { 0.0 } }
-    if x == 0.0 { return if n == 0.0 { 1.0 } else { (n * if p < 0.1 { std.f64.log1p(-p) } else { q.ln() }).exp() } }
-    if x == n { return (n * if q < 0.1 { std.f64.log1p(-q) } else { p.ln() }).exp() }
-    let off = stirling_error(n) - stirling_error(x) - stirling_error(n - x) - deviance(x, n * p) - deviance(n - x, n * q)
-    off.exp() * (n / (std.f64.TAU * x * (n - x))).sqrt()
+pub fn split_term(hits: f64, misses: f64, p: f64, q: f64) -> f64 {
+    if p == 0.0 { return if hits == 0.0 { 1.0 } else { 0.0 } }
+    if q == 0.0 { return if misses == 0.0 { 1.0 } else { 0.0 } }
+    if hits == 0.0 { return if misses == 0.0 { 1.0 } else { (misses * if p < 0.1 { std.f64.log1p(-p) } else { q.ln() }).exp() } }
+    if misses == 0.0 { return (hits * if q < 0.1 { std.f64.log1p(-q) } else { p.ln() }).exp() }
+    split_exponent(hits, misses, p, q).exp() * ((hits + misses) / (std.f64.TAU * hits * misses)).sqrt()
+}
+
+priv fn split_exponent(hits: f64, misses: f64, p: f64, q: f64) -> f64 {
+    let n = hits + misses
+    // How many more hits than expected, which is how many fewer misses.
+    let more = difference_of_products(hits, q, misses, p)
+    stirling_error(n) - stirling_error(hits) - stirling_error(misses) - deviance_by(hits, n * p, more) - deviance_by(misses, n * q, -more)
 }
 
 /// The Poisson probability of `x` when `mean` are expected, for any x >= 0.
@@ -86,6 +129,17 @@ pub fn poisson_term(x: f64, mean: f64) -> f64 {
     (-stirling_error(x) - deviance(x, mean)).exp() / (std.f64.TAU * x).sqrt()
 }
 
+/// The logs of those two, also where they are too small for a number. x is between 0 and n, or above 0.
+pub fn ln_binomial_term(x: f64, n: f64, p: f64, q: f64) -> f64 {
+    if x <= 0.0 || x >= n || p == 0.0 || q == 0.0 { return binomial_term(x, n, p, q).ln() }
+    split_exponent(x, n - x, p, q) + 0.5 * (n / (std.f64.TAU * x * (n - x))).ln()
+}
+
+pub fn ln_poisson_term(x: f64, mean: f64) -> f64 {
+    if x <= 0.0 || mean == 0.0 { return if x == 0.0 { -mean } else { std.f64.NEG_INFINITY } }
+    -stirling_error(x) - deviance(x, mean) - 0.5 * (std.f64.TAU * x).ln()
+}
+
 priv const TINY: f64 = 1.0e-300
 priv const LONGEST: u64 = 1000000
 
@@ -94,7 +148,7 @@ priv fn away_from_zero(x: f64) -> f64 { if x.abs() < TINY { TINY } else { x } }
 /// The continued fraction of the incomplete beta function, by Lentz's method. It takes two of the usual
 /// steps at once and uses y directly, so it stays exact when x is almost 1.
 priv fn beta_fraction(a: f64, b: f64, x: f64, y: f64) -> f64 {
-    let off = a * y - b * x + 1.0
+    let off = difference_of_products(a, y, b, x) + 1.0
     let value = away_from_zero(a * off / (a + 1.0))
     let (c, d): (f64, f64) = (value, 0.0)
     for i in 1..LONGEST {
@@ -112,12 +166,12 @@ priv fn beta_fraction(a: f64, b: f64, x: f64, y: f64) -> f64 {
 }
 
 /// The regularized incomplete beta function and what is left of 1. `y` is `1 - x`, given separately so
-/// that an x close to 1 keeps its digits.
+/// that an x close to 1 keeps its digits. It takes ever longer for an a or b above 1e12.
 pub fn beta_tails(a: f64, b: f64, x: f64, y: f64) -> Tails requires a > 0.0 && b > 0.0 {
     if x <= 0.0 { return Tails { lower: 0.0, upper: 1.0 } }
     if y <= 0.0 { return Tails { lower: 1.0, upper: 0.0 } }
     // x^a * y^b / B(a, b)
-    let front = a * (b / (a + b)) * binomial_term(a, a + b, x, y)
+    let front = a * (b / (a + b)) * split_term(a, b, x, y)
     if x <= (a + 1.0) / (a + b + 2.0) {
         let lower = (front * beta_fraction(a, b, x, y)).min(1.0)
         Tails { lower, upper: 1.0 - lower }
@@ -127,10 +181,23 @@ pub fn beta_tails(a: f64, b: f64, x: f64, y: f64) -> Tails requires a > 0.0 && b
     }
 }
 
+/// From here on the series below would need very many terms, and Temme's expansion needs very few.
+priv const ALMOST_NORMAL: f64 = 1.0e9
+
+/// The normal distribution and the first part of what is left, which is below 1e-14 of it after that.
+priv fn gamma_tails_wide(a: f64, x: f64) -> Tails {
+    let far = deviance(a, x)
+    let side: f64 = if x < a { -1.0 } else { 1.0 }
+    let off = side * (2.0 * far / a).sqrt().min(1.0)
+    let left = (-far).exp() / (std.f64.TAU * a).sqrt() * (-1.0 / 3.0 + off * (1.0 / 12.0 - off * (2.0 / 135.0 - off / 864.0)))
+    Tails { lower: 0.5 * std.f64.erfc(-side * far.sqrt()) - left, upper: 0.5 * std.f64.erfc(side * far.sqrt()) + left }
+}
+
 /// The regularized incomplete gamma function and what is left of 1.
 pub fn gamma_tails(a: f64, x: f64) -> Tails requires a > 0.0 {
     if x <= 0.0 { return Tails { lower: 0.0, upper: 1.0 } }
     if x == std.f64.INFINITY { return Tails { lower: 1.0, upper: 0.0 } }
+    if a > ALMOST_NORMAL { return gamma_tails_wide(a, x) }
     let term = poisson_term(a, x)
     if x < a + 1.0 {
         let (step, series): (f64, f64) = (1.0, 1.0)

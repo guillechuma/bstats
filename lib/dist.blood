@@ -4,6 +4,7 @@
 ///     t.quantile(0.975)                               // 2.262157...
 ///     bstats.dist.p_value(t, 2.5, .TwoSided)
 ///     bstats.dist.central(t, 0.95)                    // the middle 95%
+///     bstats.dist.draws(t, 1000, 7)                   // values to simulate with
 namespace bstats.dist
 
 /// Which outcomes count as at least as extreme as the one seen.
@@ -29,6 +30,12 @@ pub trait Continuous {
     fn quantile(d: Self, p: f64) -> f64 { solve(d, p, false) }
     /// The value with probability p above it.
     fn upper_quantile(d: Self, p: f64) -> f64 { solve(d, p, true) }
+    /// The average of endlessly many values. `.None` when the tails are so long that it never settles.
+    fn mean(d: Self) -> Option<f64>;
+    /// The square of the standard deviation. It can be infinite, and is `.None` when there is no mean.
+    fn variance(d: Self) -> Option<f64>;
+    /// A random value.
+    fn draw(d: Self, mut r: std.rand.Rng) -> f64 { d.quantile(above_none(mut r)) }
 }
 
 /// A distribution over whole numbers from 0.
@@ -39,6 +46,46 @@ pub trait Discrete {
     fn tails(d: Self, k: u64) -> bstats.special.Tails;
     fn cdf(d: Self, k: u64) -> f64 { d.tails(k).lower }
     fn sf(d: Self, k: u64) -> f64 { d.tails(k).upper }
+    /// The lowest and the highest possible number. `.None` when there is no highest.
+    fn support(d: Self) -> (u64, Option<u64>);
+    fn mean(d: Self) -> f64;
+    /// The square of the standard deviation.
+    fn variance(d: Self) -> f64;
+    /// The lowest number with a probability of at least p to get it or less. `.None` when p is not between 0 and 1, or
+    /// when there is no such number below 2^53.
+    fn quantile(d: Self, p: f64) -> Option<u64> { solve_whole(d, p, false) }
+    /// The lowest number with a probability of at most p to get more.
+    fn upper_quantile(d: Self, p: f64) -> Option<u64> { solve_whole(d, p, true) }
+    /// A random number, of at most 2^53.
+    fn draw(d: Self, mut r: std.rand.Rng) -> u64 { d.quantile(above_none(mut r)) ?? MOST }
+}
+
+/// The largest whole number that every number below it can be told apart from.
+priv const MOST: u64 = 9007199254740992
+
+/// Below this many trials or events, looking for the quantile of a random probability is fast enough.
+priv const SMALL: u64 = 40
+
+/// A random number between 0 and 1, and never 0 itself.
+priv fn above_none(mut r: std.rand.Rng) -> f64 {
+    while true {
+        let u = r.unit()
+        if u > 0.0 { return u }
+    }
+    0.5
+}
+
+/// `n` random values. The same seed always gives the same ones. To mix distributions, call `draw` with one
+/// `std.rand.seeded(seed)`.
+pub fn draws<D: Continuous>(d: D, n: u64, seed: u64 = 1) -> Vec<f64> {
+    let r = std.rand.seeded(seed)
+    [d.draw(mut r) for _ in 0..n]
+}
+
+/// The same for whole numbers.
+pub fn count_draws<D: Discrete>(d: D, n: u64, seed: u64 = 1) -> Vec<u64> {
+    let r = std.rand.seeded(seed)
+    [d.draw(mut r) for _ in 0..n]
 }
 
 /// The probability of a result at least as extreme as `x`. Two-sided doubles the smaller side, which is
@@ -82,6 +129,46 @@ priv fn solve<D: Continuous + ?Discard>(d: D, p: f64, upper: bool) -> f64 {
     x
 }
 
+/// Goes from the mean in steps that double until the number is passed, and halves from there.
+priv fn solve_whole<D: Discrete + ?Discard>(d: D, p: f64, upper: bool) -> Option<u64> {
+    let (low, high) = d.support()
+    if !(p >= 0.0 && p <= 1.0) { return .None }
+    if (p == 0.0 && upper) || (p == 1.0 && !upper) { return high }
+    let top = high ?? MOST
+    let step = std.num.max(d.variance().sqrt().min(1.0e15).to_u64(), 1)
+    let at = std.num.min(std.num.max(d.mean().min(9.0e15).to_u64(), low), top)
+    // `yes` is enough and `no` is not.
+    let (no, yes) = (at, at)
+    if is_enough(d, at, p, upper) {
+        while true {
+            if yes == low { return .Some(low) }
+            no = if yes - low > step { yes - step } else { low }
+            if !is_enough(d, no, p, upper) { break }
+            yes = no
+            step *= 2
+        }
+    } else {
+        while true {
+            if no == top { return high }
+            yes = if top - no > step { no + step } else { top }
+            if is_enough(d, yes, p, upper) { break }
+            no = yes
+            step *= 2
+        }
+    }
+    while yes - no > 1 {
+        let mid = no + (yes - no) / 2
+        if is_enough(d, mid, p, upper) { yes = mid } else { no = mid }
+    }
+    .Some(yes)
+}
+
+/// Rounding in the last digits doesn't push the answer to the next number.
+priv fn is_enough<D: Discrete + ?Discard>(d: D, k: u64, p: f64, upper: bool) -> bool {
+    let slack = 64.0 * std.f64.EPSILON
+    if upper { d.sf(k) <= p * (1.0 + slack) } else { d.cdf(k) >= p * (1.0 - slack) }
+}
+
 /// A place between two ends, of which one can be infinite.
 priv fn between(low: f64, high: f64) -> f64 {
     if high == std.f64.INFINITY { low + low.abs() + 1.0 } else if low == std.f64.NEG_INFINITY { high - high.abs() - 1.0 } else { low + 0.5 * (high - low) }
@@ -104,6 +191,9 @@ impl Continuous for Normal {
         let z = (x - d.mean) / d.sd / 2.0f64.sqrt()
         bstats.special.Tails { lower: 0.5 * std.f64.erfc(-z), upper: 0.5 * std.f64.erfc(z) }
     }
+    fn mean(d: Normal) -> Option<f64> { .Some(d.mean) }
+    fn variance(d: Normal) -> Option<f64> { .Some(d.sd * d.sd) }
+    fn draw(d: Normal, mut r: std.rand.Rng) -> f64 { d.mean + d.sd * r.normal() }
 }
 
 /// Student's t distribution. `df` doesn't have to be whole. Below 1, tails so long that x is above 1e154 count as 0.
@@ -125,6 +215,9 @@ impl Continuous for StudentT {
         let t = bstats.special.Tails { lower: 1.0 - outside, upper: outside }
         if x < 0.0 { t.flip() } else { t }
     }
+    fn mean(d: StudentT) -> Option<f64> { if d.df > 1.0 { .Some(0.0) } else { .None } }
+    fn variance(d: StudentT) -> Option<f64> { if d.df > 2.0 { .Some(d.df / (d.df - 2.0)) } else if d.df > 1.0 { .Some(std.f64.INFINITY) } else { .None } }
+    fn draw(d: StudentT, mut r: std.rand.Rng) -> f64 { r.normal() / spread_drawn(d.df, mut r) }
 }
 
 /// The gamma distribution.
@@ -140,6 +233,9 @@ impl Continuous for Gamma {
         bstats.special.poisson_term(d.shape, x / d.scale) * d.shape / x
     }
     fn tails(d: Gamma, x: f64) -> bstats.special.Tails { bstats.special.gamma_tails(d.shape, x / d.scale) }
+    fn mean(d: Gamma) -> Option<f64> { .Some(d.shape * d.scale) }
+    fn variance(d: Gamma) -> Option<f64> { .Some(d.shape * d.scale * d.scale) }
+    fn draw(d: Gamma, mut r: std.rand.Rng) -> f64 { d.scale * ln_gamma_drawn(d.shape, mut r).exp() }
 }
 
 /// The chi-squared distribution.
@@ -153,6 +249,9 @@ impl Continuous for ChiSquared {
     fn middle(d: ChiSquared) -> f64 { d.df }
     fn pdf(d: ChiSquared, x: f64) -> f64 { d.as_gamma().pdf(x) }
     fn tails(d: ChiSquared, x: f64) -> bstats.special.Tails { d.as_gamma().tails(x) }
+    fn mean(d: ChiSquared) -> Option<f64> { d.as_gamma().mean() }
+    fn variance(d: ChiSquared) -> Option<f64> { d.as_gamma().variance() }
+    fn draw(d: ChiSquared, mut r: std.rand.Rng) -> f64 { d.as_gamma().draw(mut r) }
 }
 
 /// The beta distribution, over 0 to 1.
@@ -168,9 +267,12 @@ impl Continuous for Beta {
             let power = if x == 0.0 { d.a } else { d.b }
             return if power < 1.0 { std.f64.INFINITY } else if power > 1.0 { 0.0 } else { if x == 0.0 { d.b } else { d.a } }
         }
-        bstats.special.binomial_term(d.a, d.a + d.b, x, 1.0 - x) * d.a * (d.b / (d.a + d.b)) / (x * (1.0 - x))
+        bstats.special.split_term(d.a, d.b, x, 1.0 - x) * d.a * (d.b / (d.a + d.b)) / (x * (1.0 - x))
     }
     fn tails(d: Beta, x: f64) -> bstats.special.Tails { bstats.special.beta_tails(d.a, d.b, x, 1.0 - x) }
+    fn mean(d: Beta) -> Option<f64> { .Some(d.a / (d.a + d.b)) }
+    fn variance(d: Beta) -> Option<f64> { let whole = d.a + d.b; .Some(d.a / whole * (d.b / whole) / (whole + 1.0)) }
+    fn draw(d: Beta, mut r: std.rand.Rng) -> f64 { let (a, b) = (ln_gamma_drawn(d.a, mut r), ln_gamma_drawn(d.b, mut r)); 1.0 / (1.0 + (b - a).exp()) }
 }
 
 /// Fisher's F distribution, for a ratio of variances.
@@ -185,7 +287,7 @@ impl Continuous for FisherF {
         if x == 0.0 { return if d.df1 < 2.0 { std.f64.INFINITY } else if d.df1 == 2.0 { 1.0 } else { 0.0 } }
         let whole = d.df2 + d.df1 * x
         let (a, b) = (0.5 * d.df1, 0.5 * d.df2)
-        bstats.special.binomial_term(a, a + b, d.df1 * x / whole, d.df2 / whole) * a * (b / (a + b)) / x
+        bstats.special.split_term(a, b, d.df1 * x / whole, d.df2 / whole) * a * (b / (a + b)) / x
     }
     fn tails(d: FisherF, x: f64) -> bstats.special.Tails {
         if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
@@ -193,12 +295,18 @@ impl Continuous for FisherF {
         let whole = d.df2 + d.df1 * x
         bstats.special.beta_tails(0.5 * d.df1, 0.5 * d.df2, d.df1 * x / whole, d.df2 / whole)
     }
+    fn mean(d: FisherF) -> Option<f64> { .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) } else { std.f64.INFINITY }) }
+    fn variance(d: FisherF) -> Option<f64> { NoncentralF { df1: d.df1, df2: d.df2, shift: 0.0 }.variance() }
+    fn draw(d: FisherF, mut r: std.rand.Rng) -> f64 { (ln_gamma_drawn(0.5 * d.df1, mut r) - ln_gamma_drawn(0.5 * d.df2, mut r)).exp() * d.df2 / d.df1 }
 }
 
 /// What Student's t is distributed as when there is a difference, `shift` standard errors large. Tests take
 /// the shift to be 0, and the power of a test is a tail of this.
 @derive(Copy, Eq, Show)
 pub struct NoncentralT { pub df: f64, pub shift: f64 }
+
+/// The mean for each 1 of shift, which is a little above 1.
+priv fn NoncentralT.stretch(d: NoncentralT) -> f64 { (0.5 * d.df / std.f64.PI).sqrt() * bstats.special.ln_beta(0.5 * (d.df - 1.0), 0.5).exp() }
 
 /// Adds up `f(s)` over every spread `s` a sample can have, as a part of the true one, weighted by how likely
 /// it is. `f` has to be between 0 and `s + 1`.
@@ -230,6 +338,14 @@ impl Continuous for NoncentralT {
     fn tails(d: NoncentralT, x: f64) -> bstats.special.Tails {
         bstats.special.Tails { lower: d.over_spreads(x) { s => Normal {}.cdf(x * s - d.shift) }, upper: d.over_spreads(x) { s => Normal {}.sf(x * s - d.shift) } }
     }
+    fn mean(d: NoncentralT) -> Option<f64> { if d.df > 1.0 { .Some(d.shift * d.stretch()) } else { .None } }
+    fn variance(d: NoncentralT) -> Option<f64> {
+        if d.df <= 1.0 { return .None }
+        if d.df <= 2.0 { return .Some(std.f64.INFINITY) }
+        let whole = d.df / (d.df - 2.0)
+        .Some(whole + d.shift * d.shift * (whole - d.stretch() * d.stretch()))
+    }
+    fn draw(d: NoncentralT, mut r: std.rand.Rng) -> f64 { (r.normal() + d.shift) / spread_drawn(d.df, mut r) }
 }
 
 /// What F is distributed as when groups do differ. `shift` is the sum of the squared distances of the true
@@ -277,7 +393,115 @@ impl Continuous for NoncentralF {
             upper: d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.tails(d.df1 * x / more).upper }
         }
     }
+    fn mean(d: NoncentralF) -> Option<f64> { .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) * ((d.df1 + d.shift) / d.df1) } else { std.f64.INFINITY }) }
+    fn variance(d: NoncentralF) -> Option<f64> {
+        if d.df2 <= 2.0 { return .None }
+        if d.df2 <= 4.0 { return .Some(std.f64.INFINITY) }
+        let (whole, left) = (d.df1 + d.shift, d.df2 - 2.0)
+        .Some(2.0 * (d.df2 / d.df1 / left) * (d.df2 / d.df1 / left) * (whole * whole + (d.df1 + 2.0 * d.shift) * left) / (d.df2 - 4.0))
+    }
+    fn draw(d: NoncentralF, mut r: std.rand.Rng) -> f64 {
+        let extra = Poisson { mean: 0.5 * d.shift }.draw(mut r).to_f64()
+        (ln_gamma_drawn(0.5 * d.df1 + extra, mut r) - ln_gamma_drawn(0.5 * d.df2, mut r)).exp() * d.df2 / d.df1
+    }
 }
+
+/// Any number between two others, all equally likely.
+@derive(Copy, Eq, Show)
+pub struct Uniform { pub low: f64 = 0.0, pub high: f64 = 1.0 }
+
+impl Continuous for Uniform {
+    fn support(d: Uniform) -> (f64, f64) { (d.low, d.high) }
+    fn middle(d: Uniform) -> f64 { d.low + 0.5 * (d.high - d.low) }
+    fn pdf(d: Uniform, x: f64) -> f64 { if x < d.low || x > d.high { 0.0 } else { 1.0 / (d.high - d.low) } }
+    fn tails(d: Uniform, x: f64) -> bstats.special.Tails {
+        if x <= d.low { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        if x >= d.high { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        bstats.special.Tails { lower: (x - d.low) / (d.high - d.low), upper: (d.high - x) / (d.high - d.low) }
+    }
+    fn mean(d: Uniform) -> Option<f64> { .Some(d.middle()) }
+    fn variance(d: Uniform) -> Option<f64> { .Some((d.high - d.low) * (d.high - d.low) / 12.0) }
+}
+
+/// How long it takes until something happens that is as likely at any moment, when it takes `mean` on average.
+@derive(Copy, Eq, Show)
+pub struct Exponential { pub mean: f64 = 1.0 }
+
+impl Continuous for Exponential {
+    fn support(d: Exponential) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: Exponential) -> f64 { d.mean }
+    fn pdf(d: Exponential, x: f64) -> f64 { if x < 0.0 { 0.0 } else { (-x / d.mean).exp() / d.mean } }
+    fn tails(d: Exponential, x: f64) -> bstats.special.Tails { surviving(x / d.mean) }
+    fn mean(d: Exponential) -> Option<f64> { .Some(d.mean) }
+    fn variance(d: Exponential) -> Option<f64> { .Some(d.mean * d.mean) }
+    fn draw(d: Exponential, mut r: std.rand.Rng) -> f64 { -d.mean * above_none(mut r).ln() }
+}
+
+/// Both sides when `exp(-worn)` is still there.
+priv fn surviving(worn: f64) -> bstats.special.Tails {
+    if worn <= 0.0 { bstats.special.Tails { lower: 0.0, upper: 1.0 } } else { bstats.special.Tails { lower: -std.f64.expm1(-worn), upper: (-worn).exp() } }
+}
+
+/// How long something lasts. With a `shape` above 1 it wears out, with one below 1 the weak ones go first, and 1 is
+/// [[Exponential]]. 63.2% are gone at `scale`.
+@derive(Copy, Eq, Show)
+pub struct Weibull { pub shape: f64, pub scale: f64 = 1.0 }
+
+impl Continuous for Weibull {
+    fn support(d: Weibull) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: Weibull) -> f64 { d.scale }
+    fn pdf(d: Weibull, x: f64) -> f64 {
+        if x < 0.0 { return 0.0 }
+        if x == 0.0 { return if d.shape < 1.0 { std.f64.INFINITY } else if d.shape == 1.0 { 1.0 / d.scale } else { 0.0 } }
+        let worn = std.f64.pow(x / d.scale, d.shape)
+        if worn == std.f64.INFINITY { 0.0 } else { d.shape / x * worn * (-worn).exp() }
+    }
+    fn tails(d: Weibull, x: f64) -> bstats.special.Tails { if x <= 0.0 { surviving(0.0) } else { surviving(std.f64.pow(x / d.scale, d.shape)) } }
+    fn mean(d: Weibull) -> Option<f64> { .Some(d.scale * bstats.special.ln_gamma(1.0 + 1.0 / d.shape).exp()) }
+    fn variance(d: Weibull) -> Option<f64> {
+        let one = bstats.special.ln_gamma(1.0 + 1.0 / d.shape)
+        .Some(d.scale * d.scale * (2.0 * one).exp() * std.f64.expm1(bstats.special.ln_gamma_bend(1.0 / d.shape)))
+    }
+    fn draw(d: Weibull, mut r: std.rand.Rng) -> f64 { d.scale * std.f64.pow(-above_none(mut r).ln(), 1.0 / d.shape) }
+}
+
+/// Values whose logs are normal, with this mean and standard deviation: they differ by factors, and are above 0.
+@derive(Copy, Eq, Show)
+pub struct LogNormal { pub mean_log: f64 = 0.0, pub sd_log: f64 = 1.0 }
+
+/// The distribution of the logs.
+pub fn LogNormal.logs(d: LogNormal) -> Normal { Normal { mean: d.mean_log, sd: d.sd_log } }
+
+impl Continuous for LogNormal {
+    fn support(d: LogNormal) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: LogNormal) -> f64 { d.mean_log.exp() }
+    fn pdf(d: LogNormal, x: f64) -> f64 { if x <= 0.0 { 0.0 } else { d.logs().pdf(x.ln()) / x } }
+    fn tails(d: LogNormal, x: f64) -> bstats.special.Tails { if x <= 0.0 { surviving(0.0) } else { d.logs().tails(x.ln()) } }
+    fn quantile(d: LogNormal, p: f64) -> f64 { d.logs().quantile(p).exp() }
+    fn upper_quantile(d: LogNormal, p: f64) -> f64 { d.logs().upper_quantile(p).exp() }
+    fn mean(d: LogNormal) -> Option<f64> { .Some((d.mean_log + 0.5 * d.sd_log * d.sd_log).exp()) }
+    fn variance(d: LogNormal) -> Option<f64> { let v = d.sd_log * d.sd_log; .Some(std.f64.expm1(v) * (2.0 * d.mean_log + v).exp()) }
+    fn draw(d: LogNormal, mut r: std.rand.Rng) -> f64 { d.logs().draw(mut r).exp() }
+}
+
+/// The log of a random value from a gamma distribution, since the value itself can be too small for a number when the
+/// shape is. Marsaglia and Tsang's method.
+priv fn ln_gamma_drawn(shape: f64, mut r: std.rand.Rng) -> f64 {
+    if shape < 1.0 { return ln_gamma_drawn(shape + 1.0, mut r) + above_none(mut r).ln() / shape }
+    let d = shape - 1.0 / 3.0
+    let c = 1.0 / (9.0 * d).sqrt()
+    while true {
+        let x = r.normal()
+        let side = 1.0 + c * x
+        if side <= 0.0 { continue }
+        let v = side * side * side
+        if above_none(mut r).ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) { return (d * v).ln() }
+    }
+    d.ln()
+}
+
+/// The standard deviation of a random sample with this many degrees of freedom, when the true one is 1.
+priv fn spread_drawn(df: f64, mut r: std.rand.Rng) -> f64 { (0.5 * (ln_gamma_drawn(0.5 * df, mut r) - (0.5 * df).ln())).exp() }
 
 // ---- Discrete
 
@@ -290,6 +514,21 @@ impl Discrete for Binomial {
     fn tails(d: Binomial, k: u64) -> bstats.special.Tails {
         if k >= d.trials { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         bstats.special.beta_tails(k.to_f64() + 1.0, (d.trials - k).to_f64(), d.p, 1.0 - d.p).flip()
+    }
+    fn support(d: Binomial) -> (u64, Option<u64>) { (0, .Some(d.trials)) }
+    fn mean(d: Binomial) -> f64 { d.trials.to_f64() * d.p }
+    fn variance(d: Binomial) -> f64 { d.trials.to_f64() * d.p * (1.0 - d.p) }
+    fn draw(d: Binomial, mut r: std.rand.Rng) -> u64 {
+        // Each trial succeeds when a random number from 0 to 1 is below p. The middle one of those numbers follows a
+        // beta distribution, and says of half of the trials what they are.
+        let (hits, left) = (0u64, d)
+        while left.trials > SMALL && left.p > 0.0 && left.p < 1.0 {
+            let below = left.trials / 2
+            let above = left.trials - below - 1
+            let x = Beta { a: below.to_f64() + 1.0, b: above.to_f64() + 1.0 }.draw(mut r)
+            if x < left.p { hits += below + 1; left = Binomial { trials: above, p: ((left.p - x) / (1.0 - x)).min(1.0) } } else { left = Binomial { trials: below, p: (left.p / x).min(1.0) } }
+        }
+        hits + (left.quantile(above_none(mut r)) ?? 0)
     }
 }
 
@@ -322,6 +561,24 @@ impl Discrete for Hypergeometric {
         for i in low..=high { if i <= k { lower.push(d.pmf(i)) } else { upper.push(d.pmf(i)) } }
         bstats.special.Tails { lower: lower.total().min(1.0), upper: upper.total().min(1.0) }
     }
+    fn support(d: Hypergeometric) -> (u64, Option<u64>) { let (low, high) = d.range(); (low, .Some(high)) }
+    fn mean(d: Hypergeometric) -> f64 {
+        let whole = d.marked.to_f64() + d.others.to_f64()
+        if whole == 0.0 { 0.0 } else { d.draws.to_f64() * (d.marked.to_f64() / whole) }
+    }
+    fn variance(d: Hypergeometric) -> f64 {
+        let whole = d.marked.to_f64() + d.others.to_f64()
+        if whole <= 1.0 { 0.0 } else { d.mean() * (d.others.to_f64() / whole) * ((whole - d.draws.to_f64()) / (whole - 1.0)) }
+    }
+    /// Takes them one by one.
+    fn draw(d: Hypergeometric, mut r: std.rand.Rng) -> u64 {
+        let (marked, all, hits) = (d.marked, d.marked + d.others, 0u64)
+        for _ in 0..std.num.min(d.draws, all) {
+            if r.below(all) < marked { marked -= 1; hits += 1 }
+            all -= 1
+        }
+        hits
+    }
 }
 
 /// How many events happen when `mean` are expected.
@@ -331,4 +588,54 @@ pub struct Poisson { pub mean: f64 }
 impl Discrete for Poisson {
     fn pmf(d: Poisson, k: u64) -> f64 { bstats.special.poisson_term(k.to_f64(), d.mean) }
     fn tails(d: Poisson, k: u64) -> bstats.special.Tails { bstats.special.gamma_tails(k.to_f64() + 1.0, d.mean).flip() }
+    fn support(d: Poisson) -> (u64, Option<u64>) { (0, .None) }
+    fn mean(d: Poisson) -> f64 { d.mean }
+    fn variance(d: Poisson) -> f64 { d.mean }
+    fn draw(d: Poisson, mut r: std.rand.Rng) -> u64 {
+        // How long it takes until a given event follows a gamma distribution.
+        let (events, left) = (0u64, d.mean)
+        while left > SMALL.to_f64() && left < MOST.to_f64() {
+            let next = (0.875 * left).to_u64()
+            let time = Gamma { shape: next.to_f64() }.draw(mut r)
+            if time > left { return events + Binomial { trials: next - 1, p: left / time }.draw(mut r) }
+            events += next
+            left -= time
+        }
+        events + (Poisson { mean: left }.quantile(above_none(mut r)) ?? MOST)
+    }
+}
+
+/// How often something fails before it first succeeds, when it does so each time with probability `p`. Some books count
+/// the success as well, which gives 1 more.
+@derive(Copy, Eq, Show)
+pub struct Geometric { pub p: f64 }
+
+impl Discrete for Geometric {
+    fn pmf(d: Geometric, k: u64) -> f64 { if k == 0 { d.p } else { d.p * (k.to_f64() * std.f64.log1p(-d.p)).exp() } }
+    fn tails(d: Geometric, k: u64) -> bstats.special.Tails { surviving(-(k.to_f64() + 1.0) * std.f64.log1p(-d.p)) }
+    fn support(d: Geometric) -> (u64, Option<u64>) { (0, .None) }
+    fn mean(d: Geometric) -> f64 { (1.0 - d.p) / d.p }
+    fn variance(d: Geometric) -> f64 { (1.0 - d.p) / d.p / d.p }
+}
+
+/// How often something fails before it has succeeded `successes` times, each with probability `p`. It is also used for
+/// counts that vary more than independent events, and then `successes` doesn't have to be whole.
+///
+///     bstats.dist.NegativeBinomial.with_mean(4.0, 1.5)
+@derive(Copy, Eq, Show)
+pub struct NegativeBinomial { pub successes: f64, pub p: f64 }
+
+/// Counts with this mean. Their variance is `mean + mean^2 / successes`, so fewer successes give more spread.
+pub fn NegativeBinomial.with_mean(mean: f64, successes: f64) -> NegativeBinomial { NegativeBinomial { successes, p: successes / (successes + mean) } }
+
+impl Discrete for NegativeBinomial {
+    fn pmf(d: NegativeBinomial, k: u64) -> f64 {
+        let whole = d.successes + k.to_f64()
+        d.successes / whole * bstats.special.split_term(d.successes, k.to_f64(), d.p, 1.0 - d.p)
+    }
+    fn tails(d: NegativeBinomial, k: u64) -> bstats.special.Tails { bstats.special.beta_tails(d.successes, k.to_f64() + 1.0, d.p, 1.0 - d.p) }
+    fn support(d: NegativeBinomial) -> (u64, Option<u64>) { (0, .None) }
+    fn mean(d: NegativeBinomial) -> f64 { d.successes * (1.0 - d.p) / d.p }
+    fn variance(d: NegativeBinomial) -> f64 { d.successes * (1.0 - d.p) / d.p / d.p }
+    fn draw(d: NegativeBinomial, mut r: std.rand.Rng) -> u64 { Poisson { mean: Gamma { shape: d.successes, scale: (1.0 - d.p) / d.p }.draw(mut r) }.draw(mut r) }
 }

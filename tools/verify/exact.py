@@ -52,6 +52,13 @@ for i,c in C.items():
         judge(i,"quantile",x-(lo-m.mpf(c["a"][0]))/pd)
 m.mp.dps=50
 for i,c in C.items():
+    if c["kind"]=="fitted" and "weibull.shape" in B[i]:
+        # R and SciPy search for these, and stop early now and then.
+        x=[m.mpf(v) for v in c["a"]]; n=len(x); logs=[m.log(v) for v in x]; mid=sum(logs)/n; top=max(logs)
+        def lean(k): w=[m.exp(k*(l-top)) for l in logs]; return sum(p*l for p,l in zip(w,logs))/sum(w)-mid-1/k
+        k=m.findroot(lean,B[i]["weibull.shape"]); s=(sum(v**k for v in x)/n)**(1/k); below=lambda v:1-m.exp(-(v/s)**k)
+        judge(i,"weibull.shape",k); judge(i,"weibull.scale",s); judge(i,"weibull.likely",sum(m.log(k/s)+(k-1)*m.log(v/s)-(v/s)**k for v in x))
+        judge(i,"weibull.gap",max(max(below(v)-m.mpf(sum(w<v for w in x))/n,m.mpf(sum(w<=v for w in x))/n-below(v)) for v in x))
     if c["kind"]=="pairs":
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; n=len(x); (mx,sx),(my,sy)=mom(x),mom(y); sxy=sum((p-mx)*(q-my) for p,q in zip(x,y)); s=sxy/sx; rss=sy-s*sxy
         judge(i,"slope.value",s); judge(i,"line.intercept",my-s*mx); se=root(rss/(n-2)/sx); judge(i,"slope.stat",m.mpf(s.numerator)/s.denominator/se); judge(i,"line.r2",sxy*sxy/sx/sy)

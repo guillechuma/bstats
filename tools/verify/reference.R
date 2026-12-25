@@ -85,9 +85,16 @@ run <- function(c) { o <- list(); lib <- "R"
     if (n=="groups") pw("R", power.anova.test(length(q)-2, q[2], var(q[-(1:2)]), q[1]^2, al)$power)
     if (n=="props") pw("R", power.prop.test(q[3], q[1], q[2], al, alternative=one, strict=TRUE)$power)
     if (n=="corr") pw("pwr (other approximation)", pwr::pwr.r.test(q[2], q[1], al, alternative=t)$power) }
+  if (k=="fitted") { n <- length(a); fit <- function(name, l, gap, ...) { v <- list(...); do.call(put_, c(list(name), v)); put_(name, likely=as.numeric(l), gap=suppressWarnings(gap)$statistic) }
+    f <- MASS::fitdistr(a, "normal"); e <- f$estimate; fit("normal", f$loglik, ks.test(a, "pnorm", e[1], e[2]), mean=e[1], sd=e[2])
+    f <- MASS::fitdistr(a, "lognormal"); e <- f$estimate; fit("lnorm", f$loglik, ks.test(a, "plnorm", e[1], e[2]), mean=e[1], sd=e[2]); f <- MASS::fitdistr(a, "exponential"); e <- f$estimate; fit("exp", f$loglik, ks.test(a, "pexp", e[1]), mean=1/e[1])
+    go("gamma", { g <- glm(a ~ 1, Gamma("log")); h <- MASS::gamma.shape(g, it.lim=200, eps.max=1e-13)$alpha; fit("gamma", sum(dgamma(a, h, h/mean(a), log=TRUE)), ks.test(a, "pgamma", h, h/mean(a)), shape=h, scale=mean(a)/h) })
+    go("weibull", { w <- survival::survreg(survival::Surv(a) ~ 1, dist="weibull", control=survival::survreg.control(maxiter=300, rel.tolerance=1e-15)); h <- 1/w$scale; u <- exp(coef(w)); fit("weibull", w$loglik[1], ks.test(a, "pweibull", h, u), shape=h, scale=u) }) }
+  if (k=="tally") { y <- n1(c$counts[[1]]); m <- mean(y); n <- length(y); ks <- 0:max(y); F <- ecdf(y)(ks); put_("poisson", mean=m, likely=sum(dpois(y, m, log=TRUE)), gap=max(abs(F-ppois(ks, m)))); p <- MASS::fitdistr(y, "geometric"); e <- p$estimate; put_("geom", p=e, likely=p$loglik, gap=max(abs(F-pgeom(ks, e))))
+    if (var(y)*(n-1)/n > m) go("nbinom", { h <- as.numeric(MASS::theta.ml(y, rep(m, n), n, limit=500, eps=1e-13)); if (is.null(attr(h, "warn"))) put_("nbinom", successes=h, likely=sum(dnbinom(y, h, mu=m, log=TRUE)), gap=max(abs(F-pnbinom(ks, h, mu=m)))) }) }
   if (k=="dist") { n <- c$name; p <- a[1]; x <- X[[c$id]]; at <- as.numeric(if (is.null(x$quantile)) x$k else x$quantile)
-    f <- switch(n, normal="norm", t="t", chi2="chisq", f="f", beta="beta", gamma="gamma", nct="t", ncf="f", binom="binom", poisson="pois", hyper="hyper"); ar <- as.list(if (n=="gamma") c(q[1], 1/q[2]) else q)
-    cl <- function(l, x, ...) do.call(paste0(l, f), c(list(x), ar, list(...))); put(pdf=cl("d", at), cdf=cl("p", at), sf=cl("p", at, lower.tail=FALSE)); if (is.null(x$k)) put(quantile=cl("q", p)) }
+    f <- switch(n, normal="norm", t="t", chi2="chisq", f="f", beta="beta", gamma="gamma", nct="t", ncf="f", binom="binom", poisson="pois", hyper="hyper", unif="unif", exp="exp", weibull="weibull", lnorm="lnorm", geom="geom", nbinom="nbinom"); ar <- as.list(if (n=="gamma") c(q[1], 1/q[2]) else if (n=="exp") 1/q else q)
+    cl <- function(l, x, ...) do.call(paste0(l, f), c(list(x), ar, list(...))); put(pdf=cl("d", at), cdf=cl("p", at), sf=cl("p", at, lower.tail=FALSE)); put(quantile=cl("q", p)) }
   o }
 R <- mclapply(C, function(c) tryCatch(run(c), error=function(e) setNames(list(0), paste("error| whole", c$kind, conditionMessage(e)))), mc.cores=14)
 names(R) <- sapply(C, `[[`, "id"); write(toJSON(R, auto_unbox=TRUE, digits=I(17), na="null"), "/v/r.json")

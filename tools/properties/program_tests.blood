@@ -3,7 +3,7 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 36] = [
+priv const COMMANDS: [str; 38] = [
     "describe f.csv --histogram --geometric --quantile 0.1", "describe f.csv --column a --by g", "compare f.csv --value a --by g", "compare f.csv --value a --by g --method pooled"
     "compare f.csv --value a --by g --method mann-whitney", "compare f.csv --value a --by g --by b", "compare f.csv --value a --by g --by b --method pooled", "check f.csv --value a --by g", "check f.csv --value a"
     "paired f.csv --before a --after b", "paired f.csv --before a --after b --method signed-rank", "paired f.csv --before a --after b --is 1", "paired f.csv --before c --after g --is yes"
@@ -13,7 +13,15 @@ priv const COMMANDS: [str; 36] = [
     "fit f.csv --x a --y g --is yes --at a=1", "fit f.csv --x a --x c --y b --is 1"
     "fit f.csv --x a --y b --counts --at 1", "fit f.csv --x a --x g --y b --counts --per c --spread poisson", "fit f.csv --x a --x g --y b --interaction a,g --at a=1,g=yes"
     "fit f.csv --x a --x g --y b --interaction g,a", "fit f.csv --x a --x c --y b --counts --interaction a,c", "fit f.csv --x c --x g --y a --is 1 --category c --interaction g,c"
+    "resemble f.csv --value a", "resemble f.csv --value a --counts"
 ]
+
+/// Each distribution with the options it needs.
+priv const DISTRIBUTIONS: [str; 17] = [
+    "normal --mean --sd", "t --df", "chi-squared --df", "f --df --df2", "beta --a --b", "gamma --a --b", "weibull --a --b", "exponential --mean", "log-normal --mean --sd", "uniform --low --high"
+    "binomial --trials --chance", "poisson --mean", "geometric --chance", "negative-binomial --successes --chance", "negative-binomial --successes --mean", "hypergeometric --marked --others --taken", "normal --df"
+]
+priv const AWKWARD: [str; 14] = ["0", "1", "2", "0.5", "1e-9", "1e-300", "1e300", "7", "-3", "1e15", "40", "1e6", "0.999999", "inf"]
 
 /// Each column has its own mix of cells, so that some are clean and some are not.
 priv fn file(mut t: std.Tape) -> str {
@@ -40,7 +48,7 @@ priv fn ran(command: str, text: str) -> (u8, str) fails { std.sys.IoError, std.M
 
 test "the program answers or explains" {
     verify.property(seed: 20, trials: 6000) { mut t =>
-        let command = COMMANDS[t.pick(36)]
+        let command = COMMANDS[t.pick(38)]
         let text = file(mut t)
         t.show("command", command)
         t.show("file", text)
@@ -48,5 +56,21 @@ test "the program answers or explains" {
         t.show("printed", out)
         let readable = (try std.json.format_pretty(out)) is .Ok(_)
         readable && if code == 0 { out.starts_with(r#"{"ok":true"#) } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
+    }
+}
+
+test "every distribution answers or explains" {
+    verify.property(seed: 23, trials: 4000) { mut t =>
+        let command = "dist"
+        for word in DISTRIBUTIONS[t.pick(17)].split(" ") {
+            command.push(" $word")
+            if word.starts_with("--") { command.push(if word == "--trials" || word == "--marked" || word == "--others" || word == "--taken" { "=${["0", "1", "9", "1000", "1000000"][t.pick(5)]}" } else { "=${AWKWARD[t.pick(14)]}" }) }
+        }
+        command.push([" --at=${AWKWARD[t.pick(14)]}", " --p=${AWKWARD[t.pick(14)]}", " --random=3 --seed=${t.pick(9)}"][t.pick(3)])
+        t.show("command", command)
+        let (code, out) = (try ran(command, "")).ok() ?? return false
+        t.show("printed", out)
+        let readable = (try std.json.format_pretty(out)) is .Ok(_)
+        readable && if code == 0 { out.starts_with(r#"{"ok":true"#) && !out.contains("null") } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
     }
 }
