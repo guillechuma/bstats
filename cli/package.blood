@@ -1,6 +1,6 @@
 Package {
     name: "bstats_cli"
-    version: "0.5.0"
+    version: "0.6.0"
     entry: "bstats_cli.main"
     deps: [
         Dep { name: "bstats", source: .Path { path: "../lib" }, caps: [] }
