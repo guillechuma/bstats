@@ -63,7 +63,8 @@ writes that sentence, because it is what people copy into reports.
 | `--margin` needs a number, without a default | What difference matters depends on the subject. A default such as 0.2 standard deviations would be a choice nobody sees |
 | `--bayes` is asked for, and never mixed with p-values | They answer different questions. Side by side, whoever reads them takes the nicer one |
 | A Cauchy prior of width 0.707 for means | It is what most papers and R's `BayesFactor` use, so others can check it. It counts in standard deviations, so it needs no knowledge of the unit |
-| A flat prior for proportions | Beta 1, 1 is the simplest to explain. The note shows how much others change |
+| A flat prior for proportions | Beta 1, 1 is the simplest to explain, and with some data the probabilities hardly depend on it. The Bayes factor does for rare events, so it is tried with a prior around the proportion of both groups together as well. That one looks at the data, so it only shows how much the prior matters and is never the answer |
+| A conclusion has to change clearly to be called another one | An interval from -0.004 instead of 0.2 was reported as a conclusion that depends on the prior, with 97.4% instead of 99%. So a tail has to be twice, or half, what the interval leaves out |
 | A note about other priors, always | With few rows an answer can come from the prior alone, and only trying another one shows it |
 | No Bayes factor with a flat prior for means | It would depend on an arbitrary constant, and always speak for no difference |
 | A posterior is described by its median | The mean of a t distribution doesn't exist for 2 values, and the peak changes with the scale |

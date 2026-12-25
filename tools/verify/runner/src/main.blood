@@ -29,7 +29,7 @@ fn Out.posterior(mut o: Out, p: bstats.Posterior) {
     o.put("belief.low", p.credible.low)
     o.put("belief.high", p.credible.high)
     if p.sides is .Some(s) { o.put("belief.above", s.above); o.put("belief.below", s.below) }
-    if p.closeness is .Some(c) { o.put("belief.within", c.within); o.put("belief.over", c.above); o.put("belief.under", c.below) }
+    if p.closeness is .Some(c) { o.put("belief.within", c.within); o.put("belief.over", c.further_above); o.put("belief.under", c.further_below) }
     if p.bayes_factor is .Some(f) { o.put("belief.factor", f.log10) }
 }
 fn Out.overall(mut o: Out, k: str, r: Result<bstats.Overall, bstats.Error>) {

@@ -98,7 +98,7 @@ fn belief(r: Result<bstats.Posterior, bstats.Error>) -> bool {
         .Some(s) => share(s.above) && share(s.below) && (s.above + s.below - 1.0).abs() < 1.0e-9 && (s.against > i.low || s.below < out * 1.001) && (s.against < i.high || s.above < out * 1.001)
         .None => true
     }
-    let close = match p.closeness { .Some(c) => share(c.within) && share(c.above) && share(c.below) && (c.within + c.above + c.below - 1.0).abs() < 1.0e-9, .None => true }
+    let close = match p.closeness { .Some(c) => share(c.within) && share(c.further_above) && share(c.further_below) && (c.within + c.further_above + c.further_below - 1.0).abs() < 1.0e-9, .None => true }
     let factor = match p.bayes_factor { .Some(f) => f.log10.is_finite() && f.value >= 0.0, .None => true }
     p.observed.is_finite() && p.median.is_finite() && i.low.is_finite() && i.high.is_finite() && i.low <= p.median && p.median <= i.high && sides && close && factor
 }

@@ -25,9 +25,16 @@ pub fn MeanPrior.others(p: MeanPrior) -> Vec<MeanPrior> {
 }
 
 /// The same for a prior of a proportion: one that counts half as much, one that counts twice as much, and one for which every proportion is as likely.
-pub fn other_beta_priors(p: dist.Beta) -> Vec<dist.Beta> {
+/// `around` adds one that expects proportions of about that size, and counts as a single yes, or a single no when that is the rarer one. For something
+/// rare that is far from flat, and a Bayes factor can turn around with it. Use what the proportion is compared with, or that of both groups together.
+pub fn other_beta_priors(p: dist.Beta, around: Option<f64> = .None) -> Vec<dist.Beta> {
     let out: Vec<dist.Beta> = [dist.Beta { a: (0.5 * p.a).max(LEAST_SEEN), b: (0.5 * p.b).max(LEAST_SEEN) }, dist.Beta { a: (2.0 * p.a).min(MOST_SEEN), b: (2.0 * p.b).min(MOST_SEEN) }]
     if p.a != 1.0 || p.b != 1.0 { out.push(dist.Beta { a: 1.0, b: 1.0 }) }
+    if around is .Some(x) && x > 0.0 && x < 1.0 {
+        let more = (x.max(1.0 - x) / x.min(1.0 - x)).round().min(MOST_SEEN)
+        let near = if x <= 0.5 { dist.Beta { a: 1.0, b: more } } else { dist.Beta { a: more, b: 1.0 } }
+        if near != p && !out.contains(near) { out.push(near) }
+    }
     out
 }
 
@@ -63,9 +70,9 @@ pub struct ProportionBeliefs {
 @derive(Copy, Eq, Show, std.Json)
 pub struct Sides { pub against: f64, pub above: f64, pub below: f64 }
 
-/// How probable it is that the true value is no more than `margin` away from `against`, and that it is further above or below.
+/// How probable it is that the true value is no more than `margin` away from `against`, and that it is further above or further below than that.
 @derive(Copy, Eq, Show, std.Json)
-pub struct Closeness { pub margin: f64, pub within: f64, pub above: f64, pub below: f64 }
+pub struct Closeness { pub margin: f64, pub within: f64, pub further_above: f64, pub further_below: f64 }
 
 /// How many times as probable the data is with some difference, as large as the prior takes it to be, as without any. Below 1 it speaks
 /// for no difference. `value` is infinite or 0 when it doesn't fit in a number, and `log10` always does.
@@ -88,6 +95,8 @@ pub struct Posterior {
     pub sides: Option<Sides>
     pub closeness: Option<Closeness>
     pub bayes_factor: Option<BayesFactor>
+    /// How large the difference is in the data itself, without its unit. It doesn't depend on the prior.
+    pub effect: Option<Effect>
     pub n: u64
 }
 
@@ -102,11 +111,11 @@ pub fn posterior<D: dist.Continuous>(d: D, base: f64, measure: Measure, prior: P
         let (over, under) = (d.tails(x - base + m), d.tails(x - base - m))
         // From the side where both are smaller, which has more digits.
         let within = if over.lower < under.upper { over.lower - under.lower } else { under.upper - over.upper }
-        .Some(Closeness { margin: m, within: within.max(0.0), above: over.upper, below: under.lower })
+        .Some(Closeness { margin: m, within: within.max(0.0), further_above: over.upper, further_below: under.lower })
     } else { .None }
     // An interval narrower than the last digit could otherwise lose its own middle to rounding.
     let median = base + d.quantile(0.5)
-    Posterior { measure, prior, observed, median, credible: Interval { low: (base + low).min(median), high: (base + high).max(median), level }, sides, closeness, bayes_factor: factor, n }
+    Posterior { measure, prior, observed, median, credible: Interval { low: (base + low).min(median), high: (base + high).max(median), level }, sides, closeness, bayes_factor: factor, effect: .None, n }
 }
 
 /// What the t-test knows: how far the mean is from what it is tested against, how many values that is worth, and the spread.
@@ -169,7 +178,7 @@ pub fn mean_posterior(xs: [f64], options: MeanBeliefs = MeanBeliefs {}) -> Poste
     check_to_square(xs, 2)?
     let m = Moments.from_slice(xs)?
     let (df, n) = ((m.n - 1).to_f64(), m.n.to_f64())
-    match o.prior {
+    let found = match o.prior {
         .Cauchy { width } => Distance { value: m.above(o.against), weight: n, squares: m.m2, df }.posterior(o, width, .Mean, m.mean(), m.n)?
         .Flat => {
             let error = m.standard_error()?
@@ -177,6 +186,7 @@ pub fn mean_posterior(xs: [f64], options: MeanBeliefs = MeanBeliefs {}) -> Poste
             posterior(dist.Blend { df, parts: [dist.Part { share: 1.0, center: 0.0, scale: error }] }, m.mean(), .Mean, .Mean(.Flat), m.mean(), o.level, .Some(o.against), o.margin, .None, m.n)?
         }
     }
+    Posterior { effect: hedges(m.above(o.against) / m.sd()?, df), ..found }
 }
 
 /// What is known about the mean change from `before` to `after`, where the same position is the same subject.
@@ -193,10 +203,11 @@ pub fn difference_posterior(a: [f64], b: [f64], options: MeanBeliefs = MeanBelie
     let (x, y) = two_groups(a, b)?
     let (n, m) = (x.n.to_f64(), y.n.to_f64())
     let observed = x.minus(y)
-    match o.prior {
+    let found = match o.prior {
         .Cauchy { width } => Distance { value: observed - o.against, weight: n * (m / (n + m)), squares: x.m2 + y.m2, df: n + m - 2.0 }.posterior(o, width, .MeanDifference, observed, x.n + y.n)?
         .Flat => posterior(apart(x, y)?, observed, .MeanDifference, .Mean(.Flat), observed, o.level, .Some(o.against), o.margin, .None, x.n + y.n)?
     }
+    Posterior { effect: pooled_effect(x, y, o.against), ..found }
 }
 
 priv fn ProportionBeliefs.checked(o: ProportionBeliefs) -> ProportionBeliefs fails { Error } {

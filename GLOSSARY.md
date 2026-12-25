@@ -262,7 +262,7 @@ A range that holds the true value with a given probability, its level, given the
 _Avoid_: Interval alone, which is a confidence interval
 
 **Bayes factor**:
-How many times as probable the data is with a difference as without one. It says how much the data should change a belief, not what to believe, and it depends on the prior more than an interval does.
+How many times as probable the data is with a difference as without one. It says how much the data should change a belief, not what to believe, and it depends on the prior far more than a probability or an interval does. The two can point in different directions.
 _Avoid_: Probability of a difference, odds
 
 ## Evidence

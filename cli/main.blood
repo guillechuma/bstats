@@ -134,7 +134,7 @@ pub struct CompareArgs {
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
-    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was likely to be before the data. With 0.707, which is used unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was expected before the data, as a number of standard deviations inside the groups. Half of the probability is for smaller ones, and half for larger ones. 0.707 unless given. Smaller, such as 0.3, when large differences are rare. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -153,7 +153,7 @@ pub struct PairedArgs {
     @cli.Command(help: "Ask whether the change is greater or less than nothing", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
-    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was likely to be before the data. With 0.707, which is used unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was expected before the data, as a number of standard deviations of the changes. Half of the probability is for smaller ones, and half for larger ones. 0.707 unless given. Smaller, such as 0.3, when large differences are rare. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -192,7 +192,7 @@ pub struct MeanArgs {
     @cli.Command(help: "Ask whether the mean is greater or less than --against", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
-    @cli.Command(value_name: "PRIOR", help: "With --bayes: how far the mean was likely to be from --against before the data. With 0.707, which is used with --against unless given, it is as probably within that many standard deviations as further out. flat takes any size to be as likely") pub prior: Option<str>
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how far from --against the mean was expected to be before the data, as a number of standard deviations. Half of the probability is for closer to it, and half for further away. 0.707 with --against unless given. flat takes any value to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -209,7 +209,7 @@ pub struct ProportionArgs {
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(value_name: "NUMBER", help: "With --bayes: give the probability of a difference no larger than this, from 0 to 1, which is the largest that doesn't matter") pub margin: Option<f64>
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
-    @cli.Command(value_name: "PRIOR", help: "With --bayes: what was known before, as YES,NO: 2,8 is like having seen 2 yes and 8 no. 1,1, which is used unless given, takes every proportion to be as likely, and so does flat") pub prior: Option<str>
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: what was known before, as YES,NO: 2,8 is like having seen 2 yes and 8 no. 1,1, which is used unless given, takes every proportion to be as likely, and so does flat. When yes is rare, the Bayes factor depends on this a lot") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 

@@ -356,7 +356,7 @@ test "regressions match statsmodels" {
 /// Whether a posterior has the numbers it should.
 priv fn believes(name: str, p: Posterior, want: Vec<f64>, factor: Option<f64>) -> bool {
     let (s, c) = (p.sides ?? return false, p.closeness ?? return false)
-    let got = [p.median, p.credible.low, p.credible.high, s.above, s.below, c.within, c.above, c.below]
+    let got = [p.median, p.credible.low, p.credible.high, s.above, s.below, c.within, c.further_above, c.further_below]
     let ok = true
     for i in 0..8 { if !near("$name number $i${if i > 2 { " p" } else { "" }}", got[i], want[i]) { ok = false } }
     if factor is .Some(f) { ok = near("$name Bayes factor", (p.bayes_factor ?? return false).log10, f / 10.0f64.ln()) && ok }

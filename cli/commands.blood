@@ -131,7 +131,7 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             r.numbers[i].density = .Some(Shape { width: d.width, at: [x for (x, _) in points], height: [y for (_, y) in points] })
         }
     }
-    // Asked for a column of words, or for groups, these would be ignored without a word.
+    // About for a column of words, or for groups, these would be ignored without a word.
     if not_split.len() > 0 && (a.by is .Some(_) || (a.column.len() > 0 && (a.histogram || a.density || a.geometric || a.level is .Some(_) || a.quantile.len() > 0))) {
         r.note("only_counts", "${listed(not_split)} ${if not_split.len() == 1 { "is" } else { "are" }} not numbers, so only the counts of all rows are given, whatever else was asked", if a.by is .Some(b) { "bstats crosstab FILE --rows ${word(b)} --columns ${word(not_split[0])}" } else { "" })
     }
@@ -184,11 +184,11 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
         for i in 0..groups.len() { for j in i + 1..groups.len() {
             if !paired_up { break }
             let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
-            r.posteriors.push(try { weighed(prior, "Mean difference in ${a.value}, ${spoken(a.by[0], groups[i].name)} minus ${spoken(a.by[0], groups[j].name)}", groups[i].name, groups[j].name, true) { p => bstats.difference_posterior(x, y, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
+            r.posteriors.push(try { weighed(prior, About { what: "Mean difference in ${a.value}, ${spoken(a.by[0], groups[i].name)} minus ${spoken(a.by[0], groups[j].name)}", spread: "inside the groups", a: groups[i].name.clone(), b: groups[j].name.clone() }) { p => bstats.difference_posterior(x, y, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
         } }
         note_priors(mut r)
         note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
-        note_shape(mut r, "--method mann-whitney without --bayes")
+        note_shape(mut r, "look at the medians too")
         let ratio = spread_ratio(r)
         if prior is .Cauchy { .. } && ratio > 1.5 { r.note("uneven_spread", "this prior counts in standard deviations, so it takes the groups to have the same one, but one has ${short(ratio)} times that of another", "--prior flat, which lets each have its own and has no Bayes factor") }
         return r
@@ -390,9 +390,9 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     if a.value is .Some(name) { note_wait(mut r, t, name, .Some("")) }
     check_margin(a.margin, a.tail, a.level)?
     if a.bayes {
-        r.posteriors.push(try { weighed(prior, "${m.change(false)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", a.after, a.before, true) { p => bstats.paired_posterior(before, after, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, m.at) })
+        r.posteriors.push(try { weighed(prior, About { what: "${m.change(false)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", spread: "of the changes", a: a.after.clone(), b: a.before.clone() }) { p => bstats.paired_posterior(before, after, bstats.MeanBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, m.at) })
         note_priors(mut r)
-        note_changes(mut r, before, after, "--method signed-rank without --bayes")
+        note_changes(mut r, before, after, "look at the changes one by one")
         return r
     }
     let (f, same) = try { (a.method.ask(before, after, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(before, after, o)? }?) } catch { e => fail explained(e, m.at) }
@@ -677,7 +677,7 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     let prior = mean_prior(a.bayes, a.prior, a.against is .Some(_))?
     if a.bayes {
         check_beliefs(a.tail, a.level)?
-        r.posteriors.push(try { weighed(prior, "Mean ${a.value}", a.value, "", a.against is .Some(_)) { p => bstats.mean_posterior(values, bstats.MeanBeliefs { prior: p, level: a.level, against: a.against ?? 0.0, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
+        r.posteriors.push(try { weighed(prior, About { what: "Mean ${a.value}", spread: "of the values", a: a.value.clone(), compared: a.against is .Some(_) }) { p => bstats.mean_posterior(values, bstats.MeanBeliefs { prior: p, level: a.level, against: a.against ?? 0.0, margin: a.margin })? }? } catch { e => fail explained(e, "--value") })
         note_priors(mut r)
         r.numbers.push(try { summary(a.value, Group { name: "", missing: t.rows - values.len(), values: move values })? } catch { e => fail explained(e, "--value") })
         note_shape(mut r, "describe the median and quartiles instead")
