@@ -79,6 +79,20 @@ priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, f64) fail
     (centered, means, 8.0 * std.f64.EPSILON * noise)
 }
 
+/// Every column of `a` times every column of `b`: first those with `a[0]`. As predictors next to both, they let what
+/// one does depend on the other, and a test of them together is a test of that interaction. Numbers around their means
+/// ([[Moments.distances]]) keep more digits, and make the coefficients of `a` those at the average of `b`.
+pub fn products(a: [Vec<f64>], b: [Vec<f64>]) -> Vec<Vec<f64>> fails { Error } {
+    let out: Vec<Vec<f64>> = []
+    for x in a { for y in b {
+        check_to_square(x, 1)?
+        check_to_square(y, 1)?
+        if x.len() != y.len() { fail .UnequalLengths { left: x.len(), right: y.len() } }
+        out.push([x[i] * y[i] for i in 0..x.len()])
+    } }
+    out
+}
+
 /// The intercept, the coefficients and the residuals of least squares, from the shape of the centered columns.
 /// The first round is the usual answer. Each next one solves for what rounding left over, measured on the
 /// values themselves (Björck).
@@ -127,16 +141,31 @@ priv fn settle(shape: Orthogonal, columns: [Vec<f64>], means: [f64], ys: [f64]) 
 
 priv fn Regression.errors(r: Regression) -> dist.StudentT { dist.StudentT { df: r.df } }
 
-priv fn Regression.check_place(r: Regression, at: u64) fails { Error } {
-    let most = r.coefficients.len() - 1
-    if at > most { fail .OutOfRange { name: "predictor", value: at.to_f64(), low: 0.0, high: most.to_f64() } }
+priv fn check_predictor(at: u64, many: u64) fails { Error } {
+    if at >= many { fail .OutOfRange { name: "predictor", value: at.to_f64(), low: 0.0, high: many.to_f64() - 1.0 } }
+}
+
+/// Weights that choose the coefficient at one position.
+priv fn only_at(at: u64, many: u64) -> Vec<f64> fails { Error } {
+    check_predictor(at, many)?
+    [if j == at { 1.0 } else { 0.0 } for j in 0..many]
 }
 
 /// Whether y changes with the predictor at this position, when the others stay equal.
-pub fn Regression.coefficient_test(r: Regression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    r.check_place(at)?
-    let value = r.coefficients[at]
-    let error = r.residual_sd * squares(r.shape.undone(at)).sqrt()
+pub fn Regression.coefficient_test(r: Regression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(only_at(at, r.coefficients.len())?, o)? }
+
+/// The change in y for this much more of each predictor, when the others stay equal: any weighted sum of the
+/// coefficients. With [[products]] of predictors it asks for the change with one at a given value of the other:
+///
+///     let r = bstats.Regression.fit([age, treated, bstats.products([age], [treated])?[0]], score)?
+///     r.weighted_test([1.0, 0.0, 1.0])?             // for each 1 of age, among the treated
+pub fn Regression.weighted_test(r: Regression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    if weights.len() != r.coefficients.len() { fail .UnequalLengths { left: weights.len(), right: r.coefficients.len() } }
+    check_to_square(weights, 1)?
+    let s = Sum.new()
+    for j in 0..weights.len() { s.push_product(weights[j], r.coefficients[j]) }
+    let value = s.total()
+    let error = r.residual_sd * squares(r.shape.solve_across(weights)).sqrt()
     let found = judge(value, error, r.errors(), o)?
     let t = value / error
     found.finding(.LeastSquares, .Slope, o, .Some(r.df), .Some(.PartialRSquared(t * t / (t * t + r.df))), r.n)
@@ -164,7 +193,7 @@ pub fn Regression.together_test(r: Regression, at: [u64]) -> Overall fails { Err
 
 /// How the errors of some coefficients go together.
 priv fn Regression.part(r: Regression, at: [u64]) -> Orthogonal fails { Error } {
-    for i in at { r.check_place(i)? }
+    for i in at { check_predictor(i, r.coefficients.len())? }
     Orthogonal.from_columns([r.shape.undone(i) for i in at], std.f64.EPSILON)?
 }
 
@@ -173,7 +202,7 @@ priv fn Regression.part(r: Regression, at: [u64]) -> Orthogonal fails { Error } 
 /// average width (Fox and Monette).
 pub fn Regression.widening(r: Regression, at: [u64]) -> f64 fails { Error } {
     if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
-    for i in at { r.check_place(i)? }
+    for i in at { check_predictor(i, r.coefficients.len())? }
     r.shape.widening(at)?
 }
 

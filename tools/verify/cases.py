@@ -53,6 +53,20 @@ for i in range(110):
     if any(len(set(x))<2 for x in X+[y]): continue
     add(f"rand logit {i} {sh}","logit",groups=X,a=y,b=[0,1] if k>1 else [],tail=T[i%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
+q=random.Random(82); state=r.getstate(); r.seed(83)
+def poisson(mean):
+    if mean>500: return max(0,round(q.gauss(mean,mean**.5)))
+    n,left=0,math.exp(-mean); at=q.random()
+    while at>left: n+=1; at*=q.random()
+    return n
+for i in range(140):
+    sh=SH[i%5]; k=q.choice([1,2,3,5]); n=q.choice([6,9,12,30,60,200,800]) if k<3 else q.choice([12,20,40,90,200,800]); X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+q.choice([.1,.5])*q.gauss(0,1) for a in X[0]]; X[2]=[float(q.random()<.3) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; rate=q.choice([.3,2,10,300]); clumps=q.choice([0,0,1,4]); per=[round(q.uniform(.5,20),2) for _ in range(n)] if i%2 else []
+    y=[poisson(rate*(per[j] if per else 1)*(q.gammavariate(1/clumps,clumps) if clumps else 1)*math.exp(max(-4,min(4,sum((v-u)*(-1)**m*.4 for m,(v,u) in enumerate(zip(row,mid))))))) for j,row in enumerate(zip(*X))]
+    if any(len(set(x))<2 for x in X) or not sum(y): continue
+    add(f"rand counts {i} {sh}","counts",name="poisson" if i%3==0 else "measured",groups=X,counts=[y],a=per,b=[1.0]+[q.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
+r.setstate(state)
 q=random.Random(80); state=r.getstate(); r.seed(81)
 for i in range(130):
     n=3+i%10 if i%2 else q.choice([20,50,120,600,2000,5000]); a=draw(n,SH[i//2%5])

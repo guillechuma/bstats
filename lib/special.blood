@@ -50,7 +50,7 @@ pub fn ln_choose(n: u64, k: u64) -> f64 requires k <= n {
 }
 
 /// `x ln(x / m) + m - x`, without losing digits when x is close to m.
-priv fn deviance(x: f64, m: f64) -> f64 {
+fn deviance(x: f64, m: f64) -> f64 {
     if (x - m).abs() < 0.1 * (x + m) {
         let v = (x - m) / (x + m)
         let s = (x - m) * v

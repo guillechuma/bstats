@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -136,6 +136,28 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("log.at.low", m.interval.low)
             o.put("log.at.high", m.interval.high)
             if c.b.len() > 0 { let at: Vec<u64> = [x.to_u64() for x in c.b]; o.overall("log.some", try r.together_test(at)) }
+        }
+        // `counts` has the events, `a` their exposure, `b` the weights of a sum, and `name` how the spread is found.
+        "counts" => {
+            let spread: bstats.CountSpread = if c.name == "poisson" { .Poisson } else { .Measured }
+            let r = match (try bstats.PoissonRegression.fit(c.groups, c.counts[0], c.a, spread)) { .Ok(r) => r, .Err(e) => { o.errors.push("counts ${e.code()}"); return } }
+            o.put("cnt.intercept", r.intercept)
+            o.put("cnt.r2", r.r_squared)
+            o.put("cnt.log", r.log_likelihood)
+            o.put("cnt.dispersion", r.dispersion)
+            o.overall("cnt.all", try r.overall_test())
+            for i in 0..c.groups.len() {
+                o.put("cnt.x$i.log", r.coefficients[i])
+                o.finding("cnt.x$i", try r.rate_ratio_test(i, t))
+                o.put("cnt.wider$i", r.widening([i])?)
+            }
+            o.finding("cnt.sum", try r.weighted_test(c.b, t))
+            let m = r.rate_at(c.q, c.level)?
+            o.put("cnt.at.value", m.value)
+            o.put("cnt.at.low", m.interval.low)
+            o.put("cnt.at.high", m.interval.high)
+            let k = c.groups.len()
+            if k > 1 { o.overall("cnt.some", try r.together_test([k - 2, k - 1])) }
         }
         "regress" => {
             let r = bstats.Regression.fit(c.groups, c.a)?

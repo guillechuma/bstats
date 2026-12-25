@@ -26,55 +26,41 @@ pub struct LogisticRegression {
     pub yes: u64
     /// The log of the chance of all the outcomes, by the model.
     pub log_likelihood: f64
-    priv means: Vec<f64>
-    priv columns: Vec<Vec<f64>>
-    priv ys: Vec<bool>
-    /// A column of 1 and then the predictors around their means.
-    priv shape: Orthogonal
-    priv best: Likeliest
+    priv model: Likelihood<bool>
+}
+
+impl Outcome for bool {
+    fn row(y: bool, log: f64) -> Row {
+        let toward = if y { log } else { -log }
+        let e = (-toward.abs()).exp()
+        // The chances of the less and the more likely outcome.
+        let (small, large) = (e / (1.0 + e), 1.0 / (1.0 + e))
+        let wrong = if toward > 0.0 { small } else { large }
+        let surprise = std.f64.log1p(e) - toward.min(0.0)
+        Row { surprise, pull: if y { wrong } else { -wrong }, bend: small * large }
+    }
+    /// The bend of the parabola that touches the surprise at these odds, and at their opposite, and is above it
+    /// everywhere else (Jaakkola and Jordan).
+    fn safe_bend(y: bool, log: f64) -> f64 { if log.abs() < 1.0e-4 { 0.25 } else { std.f64.tanh(0.5 * log) / (2.0 * log) } }
+    fn eased_by(y: bool, turn: f64) -> f64 { if y { turn } else { -turn } }
 }
 
 /// `columns` has a list for each predictor. Needs at least 2 more rows than predictors, and both outcomes.
 /// Fails with `.Separated` when they tell yes from no without a mistake, since odds ratios then have no end.
 pub fn LogisticRegression.fit(columns: [Vec<f64>], ys: [bool]) -> LogisticRegression fails { Error } {
-    let many = columns.len()
-    if many == 0 { fail .TooFew { need: 1, got: 0 } }
     let n = ys.len()
-    for c in columns {
-        if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } }
-        check(c, many + 2)?
-    }
     let yes: u64 = 0
     for y in ys { if y { yes += 1 } }
+    if columns.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } }; check(c, columns.len() + 2)? }
     if yes == 0 || yes == n { fail .NoSpread }
-    let (centered, means, noise) = around_means(columns)?
-    let shape = with_ones(centered, n, noise)?
-    let best = likeliest(shape.across, ys, Vec.filled<f64>(many + 1, 0.0), .None, 1.0e-26) catch {
-        NoHighest.Endless { toward } => {
-            // The predictor that moves the odds most on the way to infinity.
-            let step = shape.solve(toward)
-            let (at, far): (u64, f64) = (0, -1.0)
-            for j in 0..many { let size = step[j + 1].abs() * shape.length_of(j + 1); if size > far { at = j; far = size } }
-            fail .Separated { at }
-        }
-    }
-    let times = shape.solve(best.along)
-    let coefficients = times.view_of()[1..].to_vec()
-    let start = Sum.new()
-    start.push(times[0])
-    for j in 0..many { start.push_product(-coefficients[j], means[j]) }
-    let ranks = Ranks.from_slice(best.odds)?
+    let model = Likelihood.fit(columns, ys, 0.0, surprise_alone(yes, n))?
+    let ranks = Ranks.from_slice(model.best.logs)?
     let above = sum([ranks.values[i] for i in 0..n if ys[i]]) - (yes * (yes + 1)).to_f64() / 2.0
     LogisticRegression {
-        intercept: start.total(), r_squared: 1.0 - best.surprise() / surprise_alone(yes, n), concordance: above / (yes.to_f64() * (n - yes).to_f64())
-        n, yes, log_likelihood: -best.surprise(), means, columns: centered, ys: ys.to_vec(), shape, best, coefficients
+        coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased()
+        concordance: above / (yes.to_f64() * (n - yes).to_f64()), n, yes, log_likelihood: -model.best.surprise(), model
     }
-}
-
-priv fn with_ones(centered: [Vec<f64>], n: u64, noise: f64) -> Orthogonal fails { Error } {
-    let all: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
-    for c in centered { all.push(c.clone()) }
-    Orthogonal.from_columns(all, noise) catch { Error.Redundant { at } => fail .Redundant { at: std.num.max(at, 1) - 1 }, e => fail e }
 }
 
 /// The surprise when every row has the same chance.
@@ -85,267 +71,31 @@ priv fn surprise_alone(yes: u64, n: u64) -> f64 {
 
 /// How many times higher the odds of yes are for 1 more of the predictor at this position, when the others stay
 /// equal. The statistic is the signed root of the likelihood ratio.
-pub fn LogisticRegression.odds_ratio_test(r: LogisticRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    let most = r.coefficients.len() - 1
-    if at > most { fail .OutOfRange { name: "predictor", value: at.to_f64(), low: 0.0, high: most.to_f64() } }
-    if o.against != 0.0 && o.against != 1.0 { fail .OutOfRange { name: "against", value: o.against, low: 1.0, high: 1.0 } }
-    check_share("level", o.level)?
-    let place = r.shape.undone(at + 1)
-    let z = r.away(place, 0.0)?.0
-    let i = r.interval(place, o)
-    let interval = Interval { low: i.low.exp(), high: i.high.exp(), level: o.level }
-    let j = Judgement { estimate: Estimate { value: r.coefficients[at].exp(), error: .None, interval }, p: dist.p_value(dist.Normal {}, z, o.tail), statistic: z }
-    j.finding(.Logistic, .OddsRatio, TestOptions { against: 1.0, ..o }, .None, .None, r.n)
-}
+pub fn LogisticRegression.odds_ratio_test(r: LogisticRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once: the odds ratio for this much more of each predictor. With products of
+/// predictors, this is how to ask for one at a given value of the other, as in [[Regression.weighted_test]].
+pub fn LogisticRegression.weighted_test(r: LogisticRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .Logistic, .OddsRatio, o)? }
 
 /// Whether the chance of yes depends on any of the predictors at all.
-pub fn LogisticRegression.overall_test(r: LogisticRegression) -> Overall { r.compared(surprise_alone(r.yes, r.n), r.coefficients.len()) }
+pub fn LogisticRegression.overall_test(r: LogisticRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .Logistic) { x => Effect.McFaddenRSquared(x) } }
 
 /// Whether the chance of yes depends on any of the predictors at these positions, when the others stay equal.
 /// This is how to test a category with several groups as a whole.
 pub fn LogisticRegression.together_test(r: LogisticRegression, at: [u64]) -> Overall fails { Error } {
-    let many = r.coefficients.len()
-    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
-    for i in at { if i >= many { fail .OutOfRange { name: "predictor", value: i.to_f64(), low: 0.0, high: (many - 1).to_f64() } } }
-    let rest: Vec<Vec<f64>> = [r.columns[j].clone() for j in 0..many if !at.to_vec().contains(j)]
-    if rest.len() == 0 { return r.overall_test() }
-    let shape = with_ones(rest, r.n, 0.0)?
-    let without = likeliest(shape.across, r.ys, Vec.filled<f64>(rest.len() + 1, 0.0), .None, 1.0e-26) catch { NoHighest.Endless { .. } => fail .Separated { at: at[0] } }
-    r.compared(without.surprise(), many - rest.len())
-}
-
-/// The likelihood ratio test against a model with this much surprise, and `df` fewer coefficients.
-priv fn LogisticRegression.compared(r: LogisticRegression, surprise: f64, df: u64) -> Overall {
-    let statistic = (2.0 * (surprise - r.best.surprise())).max(0.0)
-    Overall { method: .Logistic, p: dist.ChiSquared { df: df.to_f64() }.sf(statistic), statistic, df: df.to_f64(), df2: .None, effect: .McFaddenRSquared((1.0 - r.best.surprise() / surprise).max(0.0)), n: r.n }
+    let (surprise, df) = r.model.without(at, 0.0)?
+    r.model.compared(surprise, df, .Logistic) { x => Effect.McFaddenRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
 /// [[Regression.widening]].
-pub fn LogisticRegression.widening(r: LogisticRegression, at: [u64]) -> f64 fails { Error } {
-    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
-    for i in at { if i >= r.coefficients.len() { fail .OutOfRange { name: "predictor", value: i.to_f64(), low: 0.0, high: (r.coefficients.len() - 1).to_f64() } } }
-    r.shape.widening([i + 1 for i in at])?
-}
+pub fn LogisticRegression.widening(r: LogisticRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
 
 /// The chance of yes where the predictors have these values, with its interval.
 pub fn LogisticRegression.chance_at(r: LogisticRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
-    if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
-    check_to_square(xs, 1)?
-    check_share("level", level)?
-    let from: Vec<f64> = [1.0]
-    for j in 0..xs.len() { from.push(xs[j] - r.means[j]) }
-    let place = r.shape.solve_across(from)
-    let i = r.interval(place, TestOptions { level })
-    Estimate { value: chance(dot(place, r.best.along)), error: .None, interval: Interval { low: chance(i.low), high: chance(i.high), level } }
+    let e = r.model.log_at(xs, level)?
+    Estimate { value: chance(e.value), error: .None, interval: Interval { low: chance(e.interval.low), high: chance(e.interval.high), level } }
 }
 
 /// The chance that goes with a log of odds.
 priv fn chance(odds: f64) -> f64 { if odds < 0.0 { odds.exp() / (1.0 + odds.exp()) } else { 1.0 / (1.0 + (-odds).exp()) } }
-
-/// The values of a weighted sum of the parts that the data fit nearly as well as the best one.
-priv fn LogisticRegression.interval(r: LogisticRegression, place: [f64], o: TestOptions) -> Interval {
-    let (below, above) = o.outside()
-    let normal = dist.Normal {}
-    let low = if below > 0.0 { r.end(place, normal.quantile(below)) } else { std.f64.NEG_INFINITY }
-    let high = if above > 0.0 { r.end(place, normal.upper_quantile(above)) } else { std.f64.INFINITY }
-    Interval { low, high, level: o.level }
-}
-
-/// Where the signed root of the likelihood ratio is `-z`, so that `z` below 0 gives the lower end. The root is
-/// nearly a straight line, so Newton's method takes few steps.
-priv fn LogisticRegression.end(r: LogisticRegression, place: [f64], z: f64) -> f64 {
-    let middle = dot(place, r.best.along)
-    let error = squares(r.best.bends.solve_down(place)).sqrt()
-    let at = middle + z * error
-    // The end is between these, once each side has been seen.
-    let (inside, outside): (f64, Option<f64>) = (middle, .None)
-    for _ in 0..60 {
-        // Too far out to work out is outside as well.
-        let (root, slope) = (try r.away(place, at)).ok() ?? { outside = .Some(at); at = 0.5 * (inside + at); continue }
-        let off = -root - z
-        if off.abs() <= 1.0e-14 * z.abs() { break }
-        if off * z < 0.0 { inside = at } else { outside = .Some(at) }
-        let next = at - off / slope
-        if outside is .Some(far) { if (next - inside) * (next - far) >= 0.0 { next = 0.5 * (inside + far) } } else if !next.is_finite() || (next - inside) * z <= 0.0 { next = at + z * error }
-        let still = (next - at).abs() <= 2.0e-15 * next.abs().max(error)
-        at = next
-        if still { break }
-    }
-    at
-}
-
-/// The signed root of the likelihood ratio when a weighted sum of the parts has to be `value`, and how much the
-/// negative of it changes with that value.
-priv fn LogisticRegression.away(r: LogisticRegression, place: [f64], value: f64) -> (f64, f64) fails { Error } {
-    let far = value - dot(place, r.best.along)
-    let toward = r.best.bends.solve(place)
-    let error = dot(place, toward)
-    if far == 0.0 { return (0.0, 1.0 / error.sqrt()) }
-    let start: Vec<f64> = [r.best.along[i] + far / error * toward[i] for i in 0..place.len()]
-    // What is missing from the top only counts by its square, so this keeps 15 digits.
-    let held = likeliest(r.shape.across, r.ys, start, .Some(place.to_vec()), 1.0e-16 * (far * far / error).min(1.0)) catch { NoHighest.Endless { .. } => fail .Separated { at: 0 } }
-    // Row by row, so that the difference keeps its digits.
-    let more = Sum.new()
-    for i in 0..r.ys.len() { more.push(held.each[i]); more.push(-r.best.each[i]) }
-    let root = (2.0 * more.total()).max(0.0).sqrt()
-    if root == 0.0 { return (0.0, 1.0 / error.sqrt()) }
-    (if far > 0.0 { -root } else { root }, held.pull.abs() / root)
-}
-
-// ---- The most likely coefficients. Only `row` knows that the outcome is yes or no.
-
-/// What one row says about a log of odds: how surprising its outcome is, which way it pulls and how fast that
-/// pull changes.
-@derive(Copy)
-struct Row { surprise: f64, pull: f64, bend: f64 }
-
-priv fn row(odds: f64, yes: bool) -> Row {
-    let toward = if yes { odds } else { -odds }
-    let e = (-toward.abs()).exp()
-    // The chances of the less and the more likely outcome.
-    let (small, large) = (e / (1.0 + e), 1.0 / (1.0 + e))
-    let wrong = if toward > 0.0 { small } else { large }
-    let surprise = std.f64.log1p(e) - toward.min(0.0)
-    Row { surprise, pull: if yes { wrong } else { -wrong }, bend: small * large }
-}
-
-/// The coefficients along each direction that make the outcomes least surprising.
-@derive(Eq, Show)
-priv struct Likeliest {
-    along: Vec<f64>
-    /// The log of the odds, and the surprise, of each row.
-    odds: Vec<f64>
-    each: Vec<f64>
-    bends: Bends
-    /// How strongly the data pull on a sum that is held.
-    pull: f64
-}
-
-priv fn Likeliest.surprise(l: Likeliest) -> f64 { sum(l.each) }
-
-/// The likelihood keeps rising in this direction, without a highest point.
-priv enum NoHighest { Endless { toward: Vec<f64> } }
-
-/// Newton's method, with shorter steps where a whole one would be worse, and safe steps where even those don't
-/// help. With `hold`, that weighted sum of the parts keeps the value it has at the start. It stops when another
-/// step would gain less than `enough`.
-priv fn likeliest(across: [Vec<f64>], ys: [bool], move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Likeliest fails { NoHighest } {
-    let (many, n) = (across.len(), ys.len())
-    let held = if hold is .Some(place) { dot(place, along) } else { 0.0 }
-    let odds = odds_of(across, along, n)
-    let rows: Vec<Row> = [row(odds[i], ys[i]) for i in 0..n]
-    let last = std.f64.INFINITY
-    for _ in 0..MOST_ROUNDS {
-        let up = [{ let s = Sum.new(); for i in 0..n { s.push_product(across[j][i], rows[i].pull) }; s.total() } for j in 0..many]
-        let bends = Bends.from_rows(across, [r.bend for r in rows])
-        let (step, pull) = bends.climb(up, hold)
-        let gain = dot(up, step)
-        // Where nothing bends, rounding can hide what Newton's step would gain, but not what the safe one would.
-        let stuck = gain <= enough || (gain < 1.0e-12 && gain >= last)
-        let lost = !gain.is_finite() || (stuck && dot(up, safe_step(across, odds, up, hold)) > 1.0e-12)
-        if stuck && !lost {
-            return Likeliest { along: move along, odds: move odds, each: [x.surprise for x in rows], bends: move bends, pull }
-        }
-        last = gain
-        if hold is .None && !lost {
-            let turn = odds_of(across, step, n)
-            // A direction that makes no row more surprising, and some much less, goes on forever.
-            let (worst, best): (f64, f64) = (0.0, 0.0)
-            for i in 0..n { let s = if ys[i] { turn[i] } else { -turn[i] }; worst = worst.min(s); best = best.max(s) }
-            if best > 0.3 && worst >= -1.0e-8 * best { fail .Endless { toward: move step } }
-        }
-        let now = sum([x.surprise for x in rows])
-        let (from, before) = (along.clone(), odds.clone())
-        let part: f64 = 1.0
-        for left in 0..=SHORTER {
-            if left == SHORTER || lost {
-                step = safe_step(across, before, up, hold)
-                part = 1.0
-            }
-            for j in 0..many { along[j] = from[j] + part * step[j] }
-            // Rounding in a long step can move the sum that is held.
-            if hold is .Some(place) {
-                let off = (held - dot(place, along)) / squares(place)
-                for j in 0..many { along[j] += off * place[j] }
-            }
-            odds = odds_of(across, along, n)
-            rows = [row(odds[i], ys[i]) for i in 0..n]
-            // Close to the top, rounding alone can make it look worse.
-            if lost || gain < 1.0e-6 || sum([x.surprise for x in rows]) <= now - 0.1 * part * gain { break }
-            part *= 0.5
-        }
-    }
-    fail .Endless { toward: move along }
-}
-
-/// How often a step is halved before a safe one is taken.
-priv const SHORTER: u64 = 6
-
-priv const MOST_ROUNDS: u64 = 500
-
-priv fn safe_step(across: [Vec<f64>], odds: [f64], up: [f64], hold: Option<Vec<f64>>) -> Vec<f64> {
-    Bends.from_rows(across, [safe_bend(o) for o in odds]).climb(up, hold).0
-}
-
-/// The bend of the parabola that touches the surprise at these odds, and at their opposite, and is above it
-/// everywhere else (Jaakkola and Jordan). Steps with it are never too long, and never 0 / 0.
-priv fn safe_bend(odds: f64) -> f64 { if odds.abs() < 1.0e-4 { 0.25 } else { std.f64.tanh(0.5 * odds) / (2.0 * odds) } }
-
-priv fn odds_of(across: [Vec<f64>], along: [f64], n: u64) -> Vec<f64> {
-    [{ let s = Sum.new(); for j in 0..along.len() { s.push_product(along[j], across[j][i]) }; s.total() } for i in 0..n]
-}
-
-/// How the likelihood bends in every pair of directions, split into a triangle and its mirror image (Cholesky).
-@derive(Eq, Show)
-priv struct Bends { down: Vec<Vec<f64>> }
-
-priv fn Bends.from_rows(across: [Vec<f64>], bend: [f64]) -> Bends {
-    let down: Vec<Vec<f64>> = []
-    for i in 0..across.len() {
-        let line: Vec<f64> = []
-        for j in 0..=i {
-            let s: f64 = 0.0
-            for k in 0..bend.len() { s += across[i][k] * bend[k] * across[j][k] }
-            for k in 0..j { s -= line[k] * (if i == j { line[k] } else { down[j][k] }) }
-            if i == j { line.push(s.max(std.f64.MIN_POSITIVE).sqrt()) } else { line.push(s / down[j][j]) }
-        }
-        down.push(move line)
-    }
-    Bends { down: move down }
-}
-
-/// Undoes the triangle.
-priv fn Bends.solve_down(b: Bends, want: [f64]) -> Vec<f64> {
-    let out: Vec<f64> = []
-    for i in 0..want.len() {
-        let s = want[i]
-        for k in 0..i { s -= b.down[i][k] * out[k] }
-        out.push(s / b.down[i][i])
-    }
-    out
-}
-
-/// Undoes both.
-priv fn Bends.solve(b: Bends, want: [f64]) -> Vec<f64> {
-    let out = b.solve_down(want)
-    for back in 0..want.len() {
-        let i = want.len() - 1 - back
-        for k in i + 1..want.len() { out[i] -= b.down[k][i] * out[k] }
-        out[i] /= b.down[i][i]
-    }
-    out
-}
-
-/// The step to the top of a surface that bends like this and goes `up` here, and how strongly it pulls on the sum
-/// that `hold` keeps.
-priv fn Bends.climb(b: Bends, up: [f64], hold: Option<Vec<f64>>) -> (Vec<f64>, f64) {
-    let step = b.solve(up)
-    let pull: f64 = 0.0
-    if hold is .Some(place) {
-        let sideways = b.solve(place)
-        pull = dot(place, step) / dot(place, sideways)
-        for j in 0..step.len() { step[j] -= pull * sideways[j] }
-    }
-    (move step, pull)
-}

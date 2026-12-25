@@ -1,6 +1,6 @@
 ---
 name: bstats
-description: Statistics on a CSV or TSV file with the bstats command. Use to summarize columns, compare groups (t-test, Mann-Whitney, one- and two-way ANOVA, Kruskal-Wallis), test categories or counts (chi-squared, Fisher), test before and after (numbers, or yes and no with McNemar) or repeated measurements, check normality and equal spread (Shapiro-Wilk, Levene), plan a sample size or power, get a confidence interval for a mean or a proportion, correlate, fit a line or a regression with several predictors, predict a yes or no (logistic regression), compare groups while taking other columns into account, correct p-values for multiple testing, or look up a distribution.
+description: Statistics on a CSV or TSV file with the bstats command. Use to summarize columns, compare groups (t-test, Mann-Whitney, one- and two-way ANOVA, Kruskal-Wallis), test categories or counts (chi-squared, Fisher), test before and after (numbers, or yes and no with McNemar) or repeated measurements, check normality and equal spread (Shapiro-Wilk, Levene), plan a sample size or power, get a confidence interval for a mean or a proportion, correlate, fit a line or a regression with several predictors, predict a yes or no (logistic regression), compare how often something happens or model counts and rates (Poisson regression), ask whether one effect depends on another (interaction), compare groups while taking other columns into account, correct p-values for multiple testing, or look up a distribution.
 ---
 
 # bstats

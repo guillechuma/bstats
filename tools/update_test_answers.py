@@ -14,8 +14,8 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
-from likelihood import logistic
-from statsmodels.api import OLS, Logit, add_constant
+from likelihood import logistic, poisson
+from statsmodels.api import GLM, OLS, Logit, add_constant, families
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table, mcnemar
@@ -488,6 +488,9 @@ data["logistics"] = [
     # Most rows look certain well before the lower end, where the likelihood has a corner.
     yes_or_no("a corner", [[-4.0, 0.0, -0.04, -0.4, -4.0, -4.0, -400.0, -4.0, -4.0, -40.0], [-4.0, -2.0, -4.0, -3.0] + [-4.0] * 6], [], ys=[0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
     yes_or_no("a high level", [[-8.0, -8.0, 1.0, -1.0, -8.0, -8.0, 1.0, 1.0, -8.0], [-4.0, -4.0, -3.0, -2.0] + [-4.0] * 5], [], "two_sided", 0.999999, [0, 0, 0, 1, 0, 0, 1, 1, 0]),
+    # Newton's method jumps to and fro when it looks for the ends of these.
+    yes_or_no("to and fro", [[-0.433, -0.308, 1.007, 2.493, 0.27, 3.2, -0.936, -0.001, 0.258, 0.49, -1.418, 18.04], [2.63, 0.828, -0.364, 5.33, -0.602, -0.736, -1.03, -1.852, -0.396, 12.91, 0.168, 0.315]], [], ys=[1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1]),
+    yes_or_no("to and fro with a product", (lambda a, b: [b, a, [u * v for u, v in zip(a, b)]])([0.0, 0.017062, -0.005352, 0.0, 0.0, 0.008244, -0.004872, 0.001499, 0.020835, -0.0, 0.015201, -0.010807, 0.009527, -0.016643, 0.0, 0.0, -0.0, -0.0], [5.0, 2.0, 1.0, 1.0, 40.0, 40.0, 1.0, 0.0, 1.0, 5.0, 40.0, 40.0, 5.0, 5.0, 1.0, 2.0, 5.0, 5.0]), [], ys=[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1]),
 ]
 
 
@@ -521,6 +524,74 @@ data["changes"] = [
     changed(12, 3, 80), changed(3, 12, 80, "less", 0.9), changed(12, 3, 80, "greater", 0.99), changed(0, 0, 25), changed(6, 0, 6),
     changed(0, 7, 30), changed(5, 5, 11), changed(150, 86, 1600), changed(60, 20, 90, "less"), changed(900, 1000, 100000),
 ]
+
+
+def of(w, name): return {"value": w[f"{name}.value"], "p": w[f"{name}.p"], "statistic": w[f"{name}.stat"], "low": w[f"{name}.low"], "high": None if math.isinf(w[f"{name}.high"]) else w[f"{name}.high"]}
+
+
+def counted(name, columns, effects, rate, clumps=1.0, exposure=None, spread="measured", tail="two_sided", level=0.95, events=None):
+    """As `yes_or_no`, for counts that vary `clumps` times as much as independent events."""
+    middle, times = [sum(c) / len(c) for c in columns], exposure or [1.0] * len(columns[0])
+    rand = np.random.default_rng(len(name))
+    means = [rate * t * math.exp(sum(e * (v - m) for e, v, m in zip(effects, row, middle))) for t, row in zip(times, zip(*columns))]
+    events = events or [int(rand.poisson(m) if clumps == 1 else rand.negative_binomial(m / (clumps - 1), 1 / clumps)) for m in means]
+    k, q = len(columns), [m + 0.5 for m in middle]
+    weights = [1.0] + [-0.5] * (k - 1)
+    w = poisson(columns, events, times, spread == "measured", level, tail, q, [k - 2, k - 1], weights)
+    fit = GLM(events, add_constant(np.array(columns).T - middle), family=families.Poisson(), exposure=times).fit(tol=1e-14, scale="X2" if spread == "measured" else None)
+    assert np.allclose(fit.params[1:], [w[f"x{j}.log"] for j in range(k)], rtol=1e-8) and abs(fit.pearson_chi2 / fit.df_resid / w["dispersion"] - 1) < 1e-8, name
+    assert abs(1 - fit.deviance / fit.null_deviance - w["r2"]) < 1e-8 and abs(families.Poisson().loglike(np.array(events), fit.mu) - w["log"]) < 1e-7, name
+    return {"name": name, "columns": columns, "counts": events, "exposure": exposure or [], "spread": spread, "tail": tail, "level": level, "q": q, "weights": weights,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"),
+            "whole": [w["intercept"], w["r2"], w["dispersion"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+
+
+def three_groups(n): return (lambda g: [[float(v == 1) for v in g], [float(v == 2) for v in g]])([r.randrange(3) for _ in range(n)])
+
+
+data["counted"] = [
+    counted("events in some time", [draw(40, 60, 8), draw(40, 0, 1)], [0.05, 0.3], 0.4, 2.5, draw(40, 12, 2, 1)),
+    counted("a category and a number", [draw(70, 20, 4), *three_groups(70)], [0.1, 0.5, -0.7], 3, 1.5, tail="greater", level=0.9),
+    counted("independent events", [draw(50, 5, 2, 0), draw(50, 3, 2, 0)], [0.1, 0.2], 1.2, spread="poisson", tail="less"),
+    counted("large counts", [draw(30, 0, 1), draw(30, 1e5, 10)], [0.2, 0.01], 3e5, 400.0, level=0.99),
+    counted("mostly none", [draw(60, 0, 1), draw(60, 0, 1)], [0.8, 0.2], 0.2, spread="poisson"),
+    counted("few rows", [[1.0, 2.0, 3.0, 4.0, 5.0], [2.0, 1.0, 4.0, 3.0, 9.0]], [], 1, events=[2, 1, 6, 9, 11], level=0.8),
+]
+
+
+def summed(name, kind, a, b, others, ys, weights, level=0.95, tail="two_sided"):
+    """A weighted sum of the coefficients of a, b, their products and any others: the change with `a` at some value of `b`."""
+    columns = [*a, *b, *[[u * v for u, v in zip(x, z)] for x in a for z in b], *others]
+    k, both = len(columns), list(range(len(a) + len(b), len(a) + len(b) + len(a) * len(b)))
+    if kind == "logistic":
+        w = logistic(columns, ys, level, tail, [0.0] * k, both, weights)
+        found, some = of(w, "sum"), [w["some.stat"], w["some.p"]]
+    else:
+        fit = OLS(ys, add_constant(np.array(columns).T)).fit()
+        t = fit.t_test([0, *weights])
+        left, right = ends(tail, level)
+        value, error = t.effect.item(), t.sd.item()
+        found = want(value, [value - error * stats.t.isf(left, fit.df_resid) if left else -math.inf, value + error * stats.t.isf(right, fit.df_resid) if right else math.inf],
+                     {"two_sided": 2 * stats.t.sf(abs(value / error), fit.df_resid), "less": stats.t.cdf(value / error, fit.df_resid), "greater": stats.t.sf(value / error, fit.df_resid)}[tail], value / error)
+        f = fit.f_test(np.eye(k + 1)[[i + 1 for i in both]])
+        some = [f.fvalue, f.pvalue]
+    return {"name": name, "kind": kind, "a": a, "b": b, "others": others, "ys": ys, "weights": weights, "tail": tail, "level": level, "want": found, "some": some}
+
+
+def sums():
+    age, dose, groups, sex = draw(60, 0, 9), draw(60, 0, 2), three_groups(60), [float(r.randrange(2)) for _ in range(60)]
+    y = [50 + 0.3 * u + v * (2 - 0.2 * u) + 3 * g - 2 * g * v + r.gauss(0, 4) for u, v, g in zip(age, dose, groups[0])]
+    yes = [int(r.random() < 1 / (1 + math.exp(-0.1 * u + 1.2 * s - 0.08 * u * s - 0.4))) for u, s in zip(age, sex)]
+    return [
+        summed("a number in one group", "line", [age], [sex], [dose], y, [1.0, 0.0, 1.0, 0.0]),
+        summed("two numbers", "line", [dose], [age], [], y, [1.0, 0.0, 7.5], 0.9, "greater"),
+        summed("groups at a number", "line", groups, [dose], [age], y, [1.0, -1.0, 0.0, 1.5, -1.5, 0.0]),
+        summed("odds in one group", "logistic", [age], [sex], [dose], yes, [1.0, 0.0, 1.0, 0.0]),
+        summed("odds of a group at a number", "logistic", [sex], [age], [], yes, [1.0, 0.0, -4.0], 0.99, "less"),
+    ]
+
+
+data["sums"] = sums()
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

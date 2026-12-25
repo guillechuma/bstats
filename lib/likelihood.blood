@@ -1,0 +1,379 @@
+/// The most likely coefficients, for any kind of outcome. [[LogisticRegression]] and [[PoissonRegression]] only add
+/// what a row says and what the coefficients mean.
+namespace bstats
+
+/// What one row says about its log: how surprising its outcome is, which way it pulls and how fast that pull changes.
+@derive(Copy)
+priv struct Row { surprise: f64, pull: f64, bend: f64 }
+
+/// A kind of outcome whose chance or rate follows from a log that the predictors add up to.
+priv trait Outcome {
+    fn row(y: Self, log: f64) -> Row;
+    /// A bend that is never so small that a step with it goes much too far, or is 0 / 0.
+    fn safe_bend(y: Self, log: f64) -> f64;
+    /// How much less surprising this outcome keeps getting when its log goes on in this direction.
+    fn eased_by(y: Self, turn: f64) -> f64;
+}
+
+/// A model of outcomes. Everything here is about the log that the coefficients add up to.
+@derive(Eq, Show)
+struct Likelihood<Y> {
+    coefficients: Vec<f64>
+    intercept: f64
+    means: Vec<f64>
+    /// The predictors around their means.
+    columns: Vec<Vec<f64>>
+    ys: Vec<Y>
+    /// A column of 1 and then `columns`.
+    shape: Orthogonal
+    best: Likeliest
+    /// The surprise when the predictors say nothing.
+    alone: f64
+    /// How many times as much outcomes vary as the model takes for granted, and with which degrees of freedom that
+    /// was measured. Without those it is 1.
+    dispersion: f64 = 1.0
+    df: Option<f64> = .None
+}
+
+/// `level` is the log that all rows have when the predictors say nothing.
+fn Likelihood.fit<Y: Outcome + Copy>(columns: [Vec<f64>], ys: [Y], level: f64, alone: f64) -> Likelihood<Y> fails { Error } {
+    let (many, n) = (columns.len(), ys.len())
+    if many == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns {
+        if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } }
+        check(c, many + 2)?
+    }
+    let (centered, means, noise) = around_means(columns)?
+    let shape = with_ones(centered, n, noise)?
+    let best = likeliest(shape.across, ys, start_at(level, many + 1, n), .None, 1.0e-26) catch {
+        NoHighest.Endless { toward } => {
+            // The predictor that moves the logs most on the way to infinity.
+            let step = shape.solve(toward)
+            let (at, far): (u64, f64) = (0, -1.0)
+            for j in 0..many { let size = step[j + 1].abs() * shape.length_of(j + 1); if size > far { at = j; far = size } }
+            fail .Separated { at }
+        }
+    }
+    let times = shape.solve(best.along)
+    let coefficients = times.view_of()[1..].to_vec()
+    let start = Sum.new()
+    start.push(times[0])
+    for j in 0..many { start.push_product(-coefficients[j], means[j]) }
+    Likelihood { coefficients, intercept: start.total(), means, columns: centered, ys: ys.to_vec(), shape, best, alone }
+}
+
+/// The parts that give every row the log `level`.
+priv fn start_at(level: f64, many: u64, n: u64) -> Vec<f64> { [if j == 0 { level * n.to_f64().sqrt() } else { 0.0 } for j in 0..many] }
+
+priv fn with_ones(centered: [Vec<f64>], n: u64, noise: f64) -> Orthogonal fails { Error } {
+    let all: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
+    for c in centered { all.push(c.clone()) }
+    Orthogonal.from_columns(all, noise) catch { Error.Redundant { at } => fail .Redundant { at: std.num.max(at, 1) - 1 }, e => fail e }
+}
+
+/// The share of the surprise that the predictors take away.
+fn Likelihood.eased<Y: Outcome + Copy>(r: Likelihood<Y>) -> f64 { if r.alone > 0.0 { (1.0 - r.best.surprise() / r.alone).max(0.0) } else { 0.0 } }
+
+/// Whether a weighted sum of the coefficients is 0. The estimate and its interval are the `exp` of that sum, which
+/// is a ratio, and the statistic is the signed root of the likelihood ratio.
+fn Likelihood.ratio_test<Y: Outcome + Copy>(r: Likelihood<Y>, weights: [f64], method: Method, measure: Measure, o: TestOptions) -> Finding fails { Error } {
+    if weights.len() != r.coefficients.len() { fail .UnequalLengths { left: weights.len(), right: r.coefficients.len() } }
+    if o.against != 0.0 && o.against != 1.0 { fail .OutOfRange { name: "against", value: o.against, low: 1.0, high: 1.0 } }
+    check_share("level", o.level)?
+    check_to_square(weights, 1)?
+    if !(r.dispersion > 0.0) || weights.all({ w => w == 0.0 }) { fail .NoSpread }
+    let place = r.place_of(0.0, weights)
+    let z = r.away(place, 0.0, r.best)?.0 / r.dispersion.sqrt()
+    let i = r.interval(place, o)
+    let value = Sum.new()
+    for j in 0..weights.len() { value.push_product(weights[j], r.coefficients[j]) }
+    let p = if r.df is .Some(df) { dist.p_value(dist.StudentT { df }, z, o.tail) } else { dist.p_value(dist.Normal {}, z, o.tail) }
+    let j = Judgement { estimate: Estimate { value: check_exp(value.total())?, error: .None, interval: Interval { low: i.low.exp(), high: i.high.exp(), level: o.level } }, p, statistic: z }
+    j.finding(method, measure, TestOptions { against: 1.0, ..o }, r.df, .None, r.ys.len())
+}
+
+/// Weights that choose the coefficient at one position.
+fn Likelihood.only<Y: Outcome + Copy>(r: Likelihood<Y>, at: u64) -> Vec<f64> fails { Error } { only_at(at, r.coefficients.len())? }
+
+/// The log where the predictors have these values, with its interval.
+fn Likelihood.log_at<Y: Outcome + Copy>(r: Likelihood<Y>, xs: [f64], level: f64) -> Estimate fails { Error } {
+    if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
+    check_to_square(xs, 1)?
+    check_share("level", level)?
+    if !(r.dispersion > 0.0) { fail .NoSpread }
+    let place = r.place_of(1.0, [xs[j] - r.means[j] for j in 0..xs.len()])
+    Estimate { value: dot(place, r.best.along), error: .None, interval: r.interval(place, TestOptions { level }) }
+}
+
+/// The surprise that is left without the predictors at these positions, and how many those are.
+fn Likelihood.without<Y: Outcome + Copy>(r: Likelihood<Y>, at: [u64], level: f64) -> (f64, u64) fails { Error } {
+    let many = r.coefficients.len()
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for i in at { check_predictor(i, many)? }
+    let rest: Vec<Vec<f64>> = [r.columns[j].clone() for j in 0..many if !at.to_vec().contains(j)]
+    if rest.len() == 0 { return (r.alone, many) }
+    let shape = with_ones(rest, r.ys.len(), 0.0)?
+    let left = likeliest(shape.across, r.ys, start_at(level, rest.len() + 1, r.ys.len()), .None, 1.0e-26) catch { NoHighest.Endless { .. } => fail .Separated { at: at[0] } }
+    (left.surprise(), many - rest.len())
+}
+
+/// The likelihood ratio test against a model with this much surprise and `df` fewer coefficients. `effect` says what
+/// the share of the surprise that they take away is called. The dispersion can't be 0.
+fn Likelihood.compared<Y: Outcome + Copy>(r: Likelihood<Y>, surprise: f64, df: u64, method: Method, effect: f64 -> Effect) -> Overall {
+    let steps = df.to_f64()
+    let ratio = (2.0 * (surprise - r.best.surprise())).max(0.0) / r.dispersion
+    let size = effect(if surprise > 0.0 { (1.0 - r.best.surprise() / surprise).max(0.0) } else { 0.0 })
+    let (statistic, p) = if r.df is .Some(df2) { (ratio / steps, dist.FisherF { df1: steps, df2 }.sf(ratio / steps)) } else { (ratio, dist.ChiSquared { df: steps }.sf(ratio)) }
+    Overall { method, p, statistic, df: steps, df2: r.df, effect: size, n: r.ys.len() }
+}
+
+fn Likelihood.widening<Y: Outcome + Copy>(r: Likelihood<Y>, at: [u64]) -> f64 fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for i in at { check_predictor(i, r.coefficients.len())? }
+    r.shape.widening([i + 1 for i in at])?
+}
+
+/// A weighted sum of the intercept, around the means, and the coefficients, as one of the parts.
+priv fn Likelihood.place_of<Y: Outcome + Copy>(r: Likelihood<Y>, start: f64, weights: [f64]) -> Vec<f64> {
+    let all: Vec<f64> = [start]
+    for w in weights { all.push(w) }
+    r.shape.solve_across(all)
+}
+
+/// The values of a weighted sum of the parts that the data fit nearly as well as the best one.
+priv fn Likelihood.interval<Y: Outcome + Copy>(r: Likelihood<Y>, place: [f64], o: TestOptions) -> Interval {
+    let (below, above) = o.outside()
+    let low = if below > 0.0 { r.end(place, -r.edge(below)) } else { std.f64.NEG_INFINITY }
+    let high = if above > 0.0 { r.end(place, r.edge(above)) } else { std.f64.INFINITY }
+    Interval { low, high, level: o.level }
+}
+
+/// How far the signed root goes on a side that an interval leaves out this much of.
+priv fn Likelihood.edge<Y: Outcome + Copy>(r: Likelihood<Y>, out: f64) -> f64 {
+    r.dispersion.sqrt() * (if r.df is .Some(df) { dist.StudentT { df }.upper_quantile(out) } else { dist.Normal {}.upper_quantile(out) })
+}
+
+/// Where the signed root of the likelihood ratio is `-z`, so that `z` below 0 gives the lower end. The root is
+/// nearly a straight line, so Newton's method takes few steps. An end so far out that its `exp` is 0 or too large for
+/// a number is infinite here.
+priv fn Likelihood.end<Y: Outcome + Copy>(r: Likelihood<Y>, place: [f64], z: f64) -> f64 {
+    let middle = dot(place, r.best.along)
+    let error = squares(r.best.bends.solve_down(place)).sqrt()
+    let (open, furthest) = if z < 0.0 { (std.f64.NEG_INFINITY, middle.min(0.0) - FURTHEST) } else { (std.f64.INFINITY, middle.max(0.0) + FURTHEST) }
+    let at = middle + z * error
+    // The end is between these, once the outside has been seen. The search goes on from the last point inside.
+    let (inside, outside, from): (f64, Option<f64>, Likeliest) = (middle, .None, r.best.clone())
+    // How long the last step was, and the one before it.
+    let (last, before) = (std.f64.INFINITY, std.f64.INFINITY)
+    for _ in 0..200 {
+        if (at - furthest) * z > 0.0 { at = furthest }
+        // Too far for one step says nothing about the end, so it takes a shorter one.
+        let (root, slope, there) = (try r.away(place, at, from)).ok() ?? { at = 0.5 * (inside + at); if (at - inside).abs() <= 1.0e-12 * error { return open }; continue }
+        let off = -root - z
+        if off.abs() <= 1.0e-14 * z.abs() { return at }
+        if off * z < 0.0 {
+            if at == furthest { return open }
+            inside = at
+            from = there
+        } else { outside = .Some(at) }
+        let next = at - off / slope
+        if outside is .Some(far) {
+            // Where the root bends, Newton's method can jump to and fro. Halving always gets there.
+            if (next - inside) * (next - far) >= 0.0 || (next - at).abs() > 0.5 * before { next = 0.5 * (inside + far) }
+        } else if !next.is_finite() || (next - inside) * z <= 0.0 { next = at + z * error }
+        let still = (next - at).abs() <= 2.0e-15 * next.abs().max(error)
+        before = last
+        last = (next - at).abs()
+        at = next
+        if still { return at }
+    }
+    open
+}
+
+/// `exp` of this is the largest number there is, and of minus this it is 0.
+priv const FURTHEST: f64 = 750.0
+
+/// The signed root of the likelihood ratio when a weighted sum of the parts has to be `value`, how much the negative of
+/// it changes with that value, and the model there. `from` is a model near it, or the best one.
+priv fn Likelihood.away<Y: Outcome + Copy>(r: Likelihood<Y>, place: [f64], value: f64, from: Likeliest) -> (f64, f64, Likeliest) fails { Error } {
+    let far = value - dot(place, r.best.along)
+    let error = squares(r.best.bends.solve_down(place))
+    if far == 0.0 { return (0.0, 1.0 / error.sqrt(), r.best.clone()) }
+    let toward = from.bends.solve(place)
+    let more = (value - dot(place, from.along)) / dot(place, toward)
+    let start: Vec<f64> = [from.along[i] + more * toward[i] for i in 0..place.len()]
+    // That can be so far out that a rate is larger than any number. Then only the held sum is given.
+    let first = logs_of(r.shape.across, start, r.ys.len())
+    if !sum([r.ys[i].row(first[i]).surprise for i in 0..first.len()]).is_finite() { start = [value * w / squares(place) for w in place] }
+    // What is missing from the top only counts by its square, so this keeps 15 digits.
+    let held = likeliest(r.shape.across, r.ys, start, .Some(place.to_vec()), 1.0e-16 * (far * far / error).min(1.0)) catch { NoHighest.Endless { .. } => fail .Separated { at: 0 } }
+    // Row by row, so that the difference keeps its digits.
+    let gone = Sum.new()
+    for i in 0..r.ys.len() { gone.push(held.each[i]); gone.push(-r.best.each[i]) }
+    let root = (2.0 * gone.total()).max(0.0).sqrt()
+    if root == 0.0 { return (0.0, 1.0 / error.sqrt(), held) }
+    (if far > 0.0 { -root } else { root }, held.pull.abs() / root, held)
+}
+
+// ---- The search
+
+/// The coefficients along each direction that make the outcomes least surprising.
+@derive(Eq, Show)
+struct Likeliest {
+    along: Vec<f64>
+    /// The log of the odds or of the rate, and the surprise, of each row.
+    logs: Vec<f64>
+    each: Vec<f64>
+    bends: Bends
+    /// How strongly the data pull on a sum that is held.
+    pull: f64
+}
+
+fn Likeliest.surprise(l: Likeliest) -> f64 { sum(l.each) }
+
+/// The likelihood keeps rising in this direction, without a highest point.
+priv enum NoHighest { Endless { toward: Vec<f64> } }
+
+/// Newton's method, with shorter steps where a whole one would be worse, and safe steps where even those don't
+/// help. With `hold`, that weighted sum of the parts keeps the value it has at the start. It stops when another
+/// step would gain less than `enough`.
+priv fn likeliest<Y: Outcome>(across: [Vec<f64>], ys: [Y], move along: Vec<f64>, hold: Option<Vec<f64>>, enough: f64) -> Likeliest fails { NoHighest } {
+    let (many, n) = (across.len(), ys.len())
+    let held = if hold is .Some(place) { dot(place, along) } else { 0.0 }
+    let logs = logs_of(across, along, n)
+    let rows: Vec<Row> = [ys[i].row(logs[i]) for i in 0..n]
+    let last = std.f64.INFINITY
+    for _ in 0..MOST_ROUNDS {
+        let now = sum([x.surprise for x in rows])
+        // Too far out for numbers. Nothing leads back from there.
+        if !now.is_finite() { break }
+        let up = [{ let s = Sum.new(); for i in 0..n { s.push_product(across[j][i], rows[i].pull) }; s.total() } for j in 0..many]
+        let bends = Bends.from_rows(across, [r.bend for r in rows])
+        let (step, pull, gain) = bends.climb(up, hold)
+        let noise = (1.0e-15 * now).max(1.0e-12)
+        let stuck = gain <= enough || (gain < noise && gain >= last)
+        // Where nothing bends, rounding can hide what Newton's step would gain, but not what the safe one would.
+        let lost = !gain.is_finite() || (stuck && safe_step(across, ys, logs, up, hold).1 > noise)
+        if stuck && !lost {
+            return Likeliest { along: move along, logs: move logs, each: [x.surprise for x in rows], bends: move bends, pull }
+        }
+        last = gain
+        if hold is .None && !lost {
+            let turn = logs_of(across, step, n)
+            // A direction that makes no row more surprising, and some much less, goes on forever.
+            let (worst, best): (f64, f64) = (0.0, 0.0)
+            for i in 0..n { let s = ys[i].eased_by(turn[i]); worst = worst.min(s); best = best.max(s) }
+            if best > 0.3 && worst >= -1.0e-8 * best { fail .Endless { toward: move step } }
+        }
+        let (from, before) = (along.clone(), logs.clone())
+        let part: f64 = 1.0
+        for left in 0..2 * SHORTER {
+            if left == (if lost { 0 } else { SHORTER }) {
+                let (safe, less) = safe_step(across, ys, before, up, hold)
+                step = safe
+                gain = less
+                part = 1.0
+            }
+            for j in 0..many { along[j] = from[j] + part * step[j] }
+            // Rounding in a long step can move the sum that is held.
+            if hold is .Some(place) {
+                let off = (held - dot(place, along)) / squares(place)
+                for j in 0..many { along[j] += off * place[j] }
+            }
+            logs = logs_of(across, along, n)
+            rows = [ys[i].row(logs[i]) for i in 0..n]
+            // Close to the top, rounding alone can make it look worse.
+            if gain < (1.0e-13 * now).max(1.0e-6) || sum([x.surprise for x in rows]) <= now - 0.1 * part * gain { break }
+            part *= 0.5
+        }
+        // Where rates are far too high, every whole step only divides them by about 3. Longer ones go on while they help.
+        if gain > 1.0 && part == 1.0 {
+            for _ in 0..12u64 {
+                let further: Vec<f64> = [2.0 * along[j] - from[j] for j in 0..many]
+                let logs_there = logs_of(across, further, n)
+                let rows_there: Vec<Row> = [ys[i].row(logs_there[i]) for i in 0..n]
+                if !(sum([x.surprise for x in rows_there]) < sum([x.surprise for x in rows])) { break }
+                along = further
+                logs = logs_there
+                rows = rows_there
+            }
+        }
+    }
+    fail .Endless { toward: move along }
+}
+
+/// How often a step is halved before a safe one is taken, and how often that one can be.
+priv const SHORTER: u64 = 6
+
+priv const MOST_ROUNDS: u64 = 500
+
+/// A step that is never much too long, and what it gains.
+priv fn safe_step<Y: Outcome>(across: [Vec<f64>], ys: [Y], logs: [f64], up: [f64], hold: Option<Vec<f64>>) -> (Vec<f64>, f64) {
+    let (step, _, gain) = Bends.from_rows(across, [ys[i].safe_bend(logs[i]) for i in 0..ys.len()]).climb(up, hold)
+    (step, gain)
+}
+
+priv fn logs_of(across: [Vec<f64>], along: [f64], n: u64) -> Vec<f64> {
+    [{ let s = Sum.new(); for j in 0..along.len() { s.push_product(along[j], across[j][i]) }; s.total() } for i in 0..n]
+}
+
+/// How the likelihood bends in every pair of directions, split into a triangle and its mirror image (Cholesky).
+@derive(Eq, Show)
+priv struct Bends { down: Vec<Vec<f64>> }
+
+priv fn Bends.from_rows(across: [Vec<f64>], bend: [f64]) -> Bends {
+    let down: Vec<Vec<f64>> = []
+    for i in 0..across.len() {
+        let line: Vec<f64> = []
+        for j in 0..=i {
+            let s: f64 = 0.0
+            for k in 0..bend.len() { s += across[i][k] * bend[k] * across[j][k] }
+            for k in 0..j { s -= line[k] * (if i == j { line[k] } else { down[j][k] }) }
+            if i == j { line.push(s.max(std.f64.MIN_POSITIVE).sqrt()) } else { line.push(s / down[j][j]) }
+        }
+        down.push(move line)
+    }
+    Bends { down: move down }
+}
+
+/// Undoes the triangle.
+priv fn Bends.solve_down(b: Bends, want: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..want.len() {
+        let s = want[i]
+        for k in 0..i { s -= b.down[i][k] * out[k] }
+        out.push(s / b.down[i][i])
+    }
+    out
+}
+
+/// Undoes both.
+priv fn Bends.solve(b: Bends, want: [f64]) -> Vec<f64> {
+    let out = b.solve_down(want)
+    for back in 0..want.len() {
+        let i = want.len() - 1 - back
+        for k in i + 1..want.len() { out[i] -= b.down[k][i] * out[k] }
+        out[i] /= b.down[i][i]
+    }
+    out
+}
+
+/// The step to the top of a surface that bends like this and goes `up` here, how strongly it pulls on the sum that
+/// `hold` keeps, and twice how much higher the top is.
+priv fn Bends.climb(b: Bends, up: [f64], hold: Option<Vec<f64>>) -> (Vec<f64>, f64, f64) {
+    let step = b.solve(up)
+    let pull: f64 = 0.0
+    if hold is .Some(place) {
+        let sideways = b.solve(place)
+        let across = dot(place, sideways)
+        pull = dot(place, step) / across
+        // What goes along the sum cancels out. Taking it off before solving keeps the digits of the rest.
+        step = b.solve([up[j] - pull * place[j] for j in 0..up.len()])
+        let left = dot(place, step) / across
+        for j in 0..step.len() { step[j] -= left * sideways[j] }
+        pull += left
+    }
+    // The same as `dot(up, step)`, without the large parts that cancel out when a sum is held.
+    let gain = squares([sum([b.down[k][i] * step[k] for k in i..step.len()]) for i in 0..step.len()])
+    (move step, pull, gain)
+}

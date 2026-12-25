@@ -72,6 +72,12 @@ def run(c):
             X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); f=sm.Logit(a,sm.add_constant((X-M)/S)).fit(disp=0,method="newton",tol=1e-14,maxiter=200); p=X.shape[1]; w=f.params[1:]/S
             put("statsmodels",log__log=f.llf,log__r2=f.prsquared,log__all__stat=f.llr,log__all__p=f.llr_pvalue,log__intercept=f.params[0]-(w*M).sum(),log__at__value=f.predict([[1,*((np.array(q)-M)/S)]])[0],**{f"log__x{i}__log":w[i] for i in range(p)})
         go(lg)
+    elif k=="counts" and mine[c["id"]]:
+        def gl():
+            X=np.array(c["groups"]).T; M=X.mean(0); S=X.std(0); y=np.array(c["counts"][0]); measured=c["name"]!="poisson"
+            f=sm.GLM(y,sm.add_constant((X-M)/S),family=sm.families.Poisson(),exposure=c["a"] or None).fit(tol=1e-14,scale="X2" if measured else None); w=f.params[1:]/S
+            put("statsmodels",cnt__intercept=f.params[0]-(w*M).sum(),cnt__r2=1-f.deviance/f.null_deviance,cnt__log=sm.families.Poisson().loglike(y,f.mu),cnt__dispersion=f.pearson_chi2/f.df_resid,cnt__at__value=f.predict([[1,*((np.array(q)-M)/S)]],exposure=[1.0])[0],**{f"cnt__x{i}__log":v for i,v in enumerate(w)})
+        go(gl)
     elif k=="regress":
         def d():
             X=np.array(c["groups"]).T; f=sm.OLS(a,sm.add_constant(X)).fit(); p=X.shape[1]

@@ -42,6 +42,9 @@ writes that sentence, because it is what people copy into reports.
 | McNemar's test is exact, with Tango's interval | The usual chi-squared version is rough for few changes. No exact interval for the difference is simple, so a note says when the two disagree |
 | Logistic regression compares likelihoods | A standard error can grow faster than a strong effect, which then looks like none |
 | Separated predictors are an error | The odds ratio is infinite, and stopping halfway gives a large number that means nothing |
+| Counts measure their own spread | Events come in clumps. With counts that vary 2 to 5 times as much as independent events, plain Poisson regression had p < 0.05 in 11% to 39% of simulations without a difference. This had about 5%, and 7.7% at worst, with averages of 0.5. With independent events it still had 5% |
+| Student's t and F for counts, and no lowest dispersion | With 6 values in each group, the normal distribution had p < 0.05 in up to 10% of simulations without a difference, and taking the dispersion to be at least 1 in 1.9% |
+| An interaction is asked for, one at a time | Trying them all finds some by chance, and with two of them no single place describes what a column does |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | Fixed seed for resampling | The same data gives the same answer |
 
@@ -69,11 +72,15 @@ first run found tests that stopped the program on values around 1e160, intervals
 not a number, a rank test on 5 values that asked for more pairs than there are, and a plan for 2 values that never
 finished. It is a package of its own, so that using the library brings nothing else along.
 
+The ends of a likelihood interval are searched for, and version 0.4.0 could stop at the wrong place: 18 of 10,585
+intervals of odds ratios from random files with 12 to 100 rows had one wrong end. A property now asks that an
+interval leaves out 1 exactly when p is low enough, and the search halves its range when Newton's method jumps about.
+
 Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
 fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), density curves and loess, predictors
-in `fit` whose effect depends on another one, two categories by ranks, and outcomes that are counts (Poisson
-regression). `likeliest` in `lib/logistic.blood` can be used for those: only `row` knows about yes and no.
+Repeated measurements in groups or with gaps (mixed models), density curves and loess, curved relations in `fit`,
+two categories by ranks, and times until something happens (survival). Another regression that compares likelihoods
+needs an `Outcome` for `lib/likelihood.blood`: how surprising a value is, and how that changes.

@@ -20,11 +20,11 @@ pub struct Estimate {
 /// What an estimate is about.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio }
+pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, RateRatio }
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, McNemarExact, ShapiroWilk, Levene }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, McNemarExact, ShapiroWilk, Levene }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 @derive(Copy, Eq, Show, std.Json)
@@ -41,6 +41,8 @@ pub enum Effect {
     /// The share of the surprise in yes or no outcomes that the predictors take away. Lower than an R² of a line
     /// for relations that are as strong.
     McFaddenRSquared(f64)
+    /// The share of the deviance of counts that the predictors take away.
+    DevianceRSquared(f64)
     /// The share of the variation that the groups account for, without the part that chance adds.
     OmegaSquared(f64)
     /// The share of the variation left by the other category that this one accounts for, without the part that

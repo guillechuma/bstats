@@ -68,7 +68,7 @@ How often something with these values of the predictors would be a yes, from 0 t
 _Avoid_: Risk, odds
 
 **Separated**:
-Predictors tell yes from no without a mistake, so the odds ratio that fits best is infinite.
+Predictors tell yes from no without a mistake, or set apart rows where nothing ever happens. The ratio that fits best is then 0 or infinite.
 _Avoid_: Perfect prediction, which sounds like good news
 
 **Concordance**:
@@ -80,7 +80,7 @@ A test of whether there is any difference or relation at all, among several grou
 _Avoid_: Omnibus test, global test
 
 **Interaction**:
-The difference that one category makes depends on another one. It is a difference between differences.
+What one category or predictor does depends on another one. Between two categories it is a difference between differences.
 _Avoid_: Effect modification, synergy
 
 **Contrast**:
@@ -141,7 +141,7 @@ _Avoid_: Percentile, which counts from 0 to 100
 
 **Spread**:
 How far values typically are from their middle. The standard deviation measures it.
-_Avoid_: Variability, dispersion, scatter
+_Avoid_: Variability, scatter, and dispersion, which is about counts
 
 **Normal**:
 Following the bell curve that is fixed by a mean and a standard deviation. It says nothing about being usual or healthy.
@@ -162,6 +162,26 @@ _Avoid_: Using it for a chance
 **Odds ratio**:
 The odds in one case divided by those in another, such as between the rows of a table or for 1 more of a predictor. 1 is no difference.
 _Avoid_: Relative risk, which divides proportions
+
+**Count**:
+How many times something happened, as one value of an observation: 0, 1, 2 and on. The things that are counted are **events**.
+_Avoid_: Frequency
+
+**Exposure**:
+How long, or how much, a count is about, such as days or kilometers.
+_Avoid_: Offset, person-time
+
+**Rate**:
+Events for each 1 of exposure, or for each observation when there is no exposure.
+_Avoid_: Using it for a proportion
+
+**Rate ratio**:
+The rate in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
+_Avoid_: Relative risk, incidence rate ratio
+
+**Dispersion**:
+How many times as much counts vary around what a model gives as independent events would. 1 is as much. More means that events come in clumps, or that a predictor is missing.
+_Avoid_: Overdispersion, which is only when it is above 1
 
 ## Evidence
 

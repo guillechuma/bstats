@@ -31,6 +31,13 @@ PROGRAM = [
     "compare tooth.csv --value len --by supp --by dose", "compare tooth.csv --value len --by supp --by dose --group dose=2 --group dose=0.5 --method pooled",
     "fit cars.csv --y vs --is 1 --x mpg --x am --category am --at mpg=20,am=0",
     "check air.csv --value Ozone --by Month", "paired pairs.csv --before am --after vs --is 1",
+    "fit tooth.csv --y len --x supp --x dose --interaction supp,dose --at supp=VC,dose=1.5",
+    "fit tooth.csv --y len --x dose --x supp --category dose --interaction dose,supp",
+    "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --interaction Temp,Wind",
+    "fit cars.csv --y vs --is 1 --x am --x mpg --category am --interaction am,mpg --at am=1,mpg=20",
+    "fit warp.csv --y breaks --counts --x wool --x tension --interaction tension,wool",
+    "fit insurance.csv --y Claims --counts --per Holders --x Group --x District --at Group=1l,District=2",
+    "fit cars.csv --y carb --counts --spread poisson --x wt --x hp --interaction wt,hp --at wt=3,hp=150",
 ]
 
 

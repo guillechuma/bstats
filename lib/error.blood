@@ -22,9 +22,12 @@ pub enum Error {
     /// The predictor at this position has a single value, or can be worked out from the ones before it, so
     /// there is no telling what it adds.
     Redundant { at: u64 }
-    /// The predictors tell yes from no without a mistake, at least in some of the rows, and the one at this
-    /// position does most of it. The odds ratio that fits best is then infinite.
+    /// The predictors tell yes from no, or where there are no events at all, without a mistake in at least some of the
+    /// rows, and the one at this position does most of it. The ratio that fits best is then infinite or 0.
     Separated { at: u64 }
+    /// The best estimate is about 10 to this power, which no number here can hold. A predictor varies far less than the
+    /// 1 more that its ratio is for, so another unit helps, or the place asked about is far outside the data.
+    Beyond { power: f64 }
     /// No number of observations, or no effect in range, gives a test this power.
     Unreachable { power: f64 }
 }
@@ -40,6 +43,7 @@ pub fn Error.code(e: Error) -> str {
         .OutOfRange { .. } => "out_of_range"
         .Redundant { .. } => "redundant"
         .Separated { .. } => "separated"
+        .Beyond { .. } => "beyond"
         .Unreachable { .. } => "unreachable"
     }
 }
@@ -54,7 +58,8 @@ pub fn Error.message(e: Error) -> str {
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
         .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
         .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
-        .Separated { at } => "the predictors tell yes from no without a mistake, at least in some rows. Predictor ${at + 1} does most of it, so its odds ratio has no end"
+        .Separated { at } => "the predictors tell yes from no, or where nothing happens at all, without a mistake in at least some rows. Predictor ${at + 1} does most of it, so its ratio has no end"
+        .Beyond { power } => "the best estimate is about 10 to the power of ${power.round()}, which is too far to work with"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }
 }
@@ -92,6 +97,12 @@ pub fn check_pairs(xs: [f64], ys: [f64], need: u64) fails { Error } {
     if xs.len() != ys.len() { fail .UnequalLengths { left: xs.len(), right: ys.len() } }
     check(xs, need)?
     check(ys, need)?
+}
+
+/// `exp`, as long as the answer is a number that is not 0.
+priv fn check_exp(log: f64) -> f64 fails { Error } {
+    if !(log.abs() <= 700.0) { fail .Beyond { power: log / 10.0f64.ln() } }
+    log.exp()
 }
 
 /// Fails unless `value` is strictly between 0 and 1, as a confidence level has to be.

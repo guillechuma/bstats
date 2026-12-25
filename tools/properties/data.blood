@@ -46,7 +46,9 @@ fn options(mut t: std.Tape) -> bstats.TestOptions {
 
 priv fn share(x: f64) -> bool { x >= 0.0 && x <= 1.0 }
 
-fn sane(e: bstats.Estimate) -> bool {
+fn sane(e: bstats.Estimate) -> bool { e.value.is_finite() && in_order(e) }
+
+priv fn in_order(e: bstats.Estimate) -> bool {
     let i = e.interval
     !e.value.is_nan() && i.low <= i.high && match e.error { .Some(s) => s > 0.0 && s.is_finite(), .None => true }
 }
@@ -55,8 +57,20 @@ fn sane(e: bstats.Estimate) -> bool {
 fn finding(r: Result<bstats.Finding, bstats.Error>) -> bool {
     match r {
         .Err(e) => e.message().len() > 0
-        .Ok(f) => sane(f.estimate) && share(f.p) && !f.statistic.is_nan() && (f.df ?? 1.0) > 0.0 && match f.effect { .Some(e) => effect(e), .None => true }
+        // Only counts of 0 in a table have an odds ratio without an end.
+        .Ok(f) => (if f.method is .FisherExact { in_order(f.estimate) } else { sane(f.estimate) }) && share(f.p) && !f.statistic.is_nan() && (f.df ?? 1.0) > 0.0 && match f.effect { .Some(e) => effect(e), .None => true }
     }
+}
+
+/// The same, and the interval leaves out the value that is tested against exactly when p is below what it leaves out.
+fn agreeing(r: Result<bstats.Finding, bstats.Error>) -> bool {
+    if !finding(r) { return false }
+    let f = match r { .Ok(f) => f, .Err(_) => return true }
+    let i = f.estimate.interval
+    let least = 1.0 - i.level
+    // Rounding decides when they are this close.
+    let near = 1.0e-9 * f.against.abs()
+    (f.p / least - 1.0).abs() < 1.0e-6 || (i.low - f.against).abs() < near || (i.high - f.against).abs() < near || (f.against < i.low || f.against > i.high) == (f.p < least)
 }
 
 fn overall(r: Result<bstats.Overall, bstats.Error>) -> bool {
@@ -70,6 +84,6 @@ fn overall(r: Result<bstats.Overall, bstats.Error>) -> bool {
 priv fn effect(e: bstats.Effect) -> bool {
     match e {
         .HedgesG(g) => !g.is_nan()
-        .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => share(x)
+        .Superiority(x) | .RSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => share(x)
     }
 }

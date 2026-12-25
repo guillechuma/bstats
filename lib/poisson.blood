@@ -1,0 +1,135 @@
+/// How counts of events depend on several others at once.
+namespace bstats
+
+/// The average count from several predictors (Poisson regression). Each coefficient is the change in the log of the
+/// rate for 1 more of its predictor, with the others equal, so its `exp` is a rate ratio.
+///
+///     let r = bstats.PoissonRegression.fit([age, dose], falls, months)?
+///     r.rate_ratio_test(1)?.estimate.interval
+///     r.rate_at([40.0, 2.5])?                       // falls in one month
+///
+/// Categories go in as they do for [[Regression]]. Tests and intervals compare likelihoods, as in
+/// [[LogisticRegression]].
+@derive(Eq, Show)
+pub struct PoissonRegression {
+    /// Changes in the log of the rate, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// The log of the rate where all predictors are 0.
+    pub intercept: f64
+    /// The share of the deviance that the predictors take away. It is a little like the R² of a line.
+    pub r_squared: f64
+    /// How many times as much counts vary around their averages as independent events would (Pearson).
+    pub dispersion: f64
+    pub n: u64
+    /// All events counted.
+    pub events: u64
+    /// Degrees of freedom: rows that are left after one for the intercept and one for each predictor.
+    pub df: f64
+    /// The log of the chance of all the counts if the events were independent.
+    pub log_likelihood: f64
+    /// The log of the rate over all rows.
+    priv level: f64
+    priv spread: CountSpread
+    priv model: Likelihood<Count>
+}
+
+/// How much counts vary around their averages.
+@derive(Copy, Eq, Show, std.Json, cli.Value)
+@std.Json(rename_all: "snake_case")
+pub enum CountSpread {
+    /// As much as they do in the data (quasi-Poisson). Events mostly come in clumps, and then this keeps its promises.
+    Measured
+    /// As much as independent events do. When they vary more, p-values are much too low.
+    Poisson
+}
+
+@derive(Copy, Eq, Show)
+priv struct Count { events: f64, log_exposure: f64 }
+
+impl Outcome for Count {
+    /// The surprise is what is left of it above an average that is equal to the count, which is half the deviance.
+    fn row(y: Count, log: f64) -> Row {
+        let level = log + y.log_exposure
+        let mean = level.exp()
+        // Far from the count the plain formula keeps its digits, also where the average is too small for a number.
+        let far = !(mean > 0.1 * y.events && mean < 10.0 * y.events)
+        Row { surprise: if y.events == 0.0 { mean } else if far { mean - y.events - y.events * (level - y.events.ln()) } else { special.deviance(y.events, mean) }, pull: y.events - mean, bend: mean }
+    }
+    fn safe_bend(y: Count, log: f64) -> f64 { (log + y.log_exposure).exp().max(y.events).max(1.0e-6) }
+    /// Only a count of 0 can go on forever, to a rate of 0.
+    fn eased_by(y: Count, turn: f64) -> f64 { if y.events == 0.0 { -turn } else { -turn.abs() } }
+}
+
+/// `columns` has a list for each predictor. `exposure` is how long, or how much, each count is about, and without it
+/// all are the same. Needs at least 2 more rows than predictors, and some event. Fails with `.Separated` when a group,
+/// or one side of a predictor, has no events at all, since a rate ratio of 0 has no interval here.
+pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f64> = [], spread: CountSpread = .Measured) -> PoissonRegression fails { Error } {
+    let n = counts.len()
+    if exposure.len() != 0 && exposure.len() != n { fail .UnequalLengths { left: exposure.len(), right: n } }
+    if exposure.len() > 0 { check_to_square(exposure, 1)? }
+    for x in exposure {
+        if x <= 0.0 { fail .OutOfRange { name: "exposure", value: x, low: 0.0, high: TO_SQUARE } }
+        if x < 1.0 / TO_SQUARE { fail .Extreme { low: x, high: x } }
+    }
+    for c in counts { if c > MOST_EVENTS { fail .Extreme { low: 0.0, high: c.to_f64() } } }
+    let ys: Vec<Count> = [Count { events: counts[i].to_f64(), log_exposure: if exposure.len() > 0 { exposure[i].ln() } else { 0.0 } } for i in 0..n]
+    let events = sum([y.events for y in ys])
+    let whole = if exposure.len() > 0 { sum(exposure) } else { n.to_f64() }
+    if !(events > 0.0) { fail .NoSpread }
+    let level = (events / whole).ln()
+    let model = Likelihood.fit(columns, ys, level, sum([y.row(level).surprise for y in ys]))?
+    let df = (n - columns.len() - 1).to_f64()
+    let means = [(model.best.logs[i] + ys[i].log_exposure).exp() for i in 0..n]
+    let off = sum([(ys[i].events - means[i]) / means[i] * (ys[i].events - means[i]) for i in 0..n if means[i] > 0.0])
+    // What is left when the averages are the counts is only rounding.
+    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + level.abs()), 2.0) * events
+    let dispersion = if off <= least { 0.0 } else { off / df }
+    if spread is .Measured {
+        model.dispersion = dispersion
+        model.df = .Some(df)
+    }
+    PoissonRegression {
+        coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased(), dispersion, n, events: events.to_u64(), df, level, spread
+        log_likelihood: sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) - model.best.surprise(), model
+    }
+}
+
+/// Above this, a number can't hold every count.
+priv const MOST_EVENTS: u64 = 1000000000000000
+
+priv fn PoissonRegression.method(r: PoissonRegression) -> Method { if r.spread is .Measured { .QuasiPoisson } else { .Poisson } }
+
+/// How many times higher the rate is for 1 more of the predictor at this position, when the others stay equal. The
+/// statistic is the signed root of the likelihood ratio, divided by that of the dispersion when it is measured.
+pub fn PoissonRegression.rate_ratio_test(r: PoissonRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once: the rate ratio for this much more of each predictor. With products of
+/// predictors, this is how to ask for one at a given value of the other, as in [[Regression.weighted_test]].
+pub fn PoissonRegression.weighted_test(r: PoissonRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, r.method(), .RateRatio, o)? }
+
+/// Whether the rate depends on any of the predictors at all.
+pub fn PoissonRegression.overall_test(r: PoissonRegression) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x => Effect.DevianceRSquared(x) }
+}
+
+/// Whether the rate depends on any of the predictors at these positions, when the others stay equal. This is how to
+/// test a category with several groups as a whole.
+pub fn PoissonRegression.together_test(r: PoissonRegression, at: [u64]) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    let (surprise, df) = r.model.without(at, r.level)?
+    r.model.compared(surprise, df, r.method()) { x => Effect.DevianceRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
+/// [[Regression.widening]].
+pub fn PoissonRegression.widening(r: PoissonRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The average that the model gives for the count of each row, to see which ones are far from it.
+pub fn PoissonRegression.expected(r: PoissonRegression) -> Vec<f64> { [(r.model.best.logs[i] + r.model.ys[i].log_exposure).exp() for i in 0..r.n] }
+
+/// The average count for an exposure of 1 where the predictors have these values, with its interval.
+pub fn PoissonRegression.rate_at(r: PoissonRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let e = r.model.log_at(xs, level)?
+    Estimate { value: check_exp(e.value)?, error: .None, interval: Interval { low: e.interval.low.exp(), high: e.interval.high.exp(), level } }
+}

@@ -110,7 +110,7 @@ test "regression" {
         let r = (try bstats.Regression.fit(columns, y)).ok() ?? return true
         let at = numbers(mut t, columns.len())
         t.show("at", at)
-        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(try r.overall_test()) && finding(try r.coefficient_test(0, o)) && match (try r.next_at(at, o.level)) { .Ok(e) => sane(e), .Err(_) => true }
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(try r.overall_test()) && agreeing(try r.coefficient_test(0, o)) && match (try r.next_at(at, o.level)) { .Ok(e) => sane(e), .Err(_) => true }
     }
 }
 
@@ -125,7 +125,45 @@ test "logistic regression" {
         let r = (try bstats.LogisticRegression.fit(columns, ys)).ok() ?? return true
         let at = numbers(mut t, columns.len())
         t.show("at", at)
-        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && finding(try r.odds_ratio_test(0, o)) && match (try r.chance_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && agreeing(try r.odds_ratio_test(0, o)) && match (try r.chance_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+    }
+}
+
+test "regression of counts" {
+    verify.property(seed: 21, trials: 2500) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let most = [2u64, 9, 1000000, 3000000000000000][t.pick(4)]
+        let counts = [t.uint_span(0, most) for _ in 0..n]
+        let hours = if t.bool() { numbers(mut t, n) } else { [] }
+        let spread: bstats.CountSpread = if t.bool() { .Measured } else { .Poisson }
+        t.show("columns", columns)
+        t.show("counts", counts)
+        t.show("hours", hours)
+        t.show("options", o)
+        let r = (try bstats.PoissonRegression.fit(columns, counts, hours, spread)).ok() ?? return true
+        let (at, weights) = (numbers(mut t, columns.len()), numbers(mut t, columns.len()))
+        t.show("at", at)
+        t.show("weights", weights)
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.dispersion >= 0.0 && overall(try r.overall_test()) && overall(try r.together_test([0])) && agreeing(try r.rate_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
+            && match (try r.rate_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0, .Err(_) => true }
+    }
+}
+
+test "interactions" {
+    verify.property(seed: 22, trials: 2000) { mut t =>
+        let n = t.pick(14)
+        let (a, b, y, o) = (table(mut t, 1, n), table(mut t, 2, n), numbers(mut t, n), options(mut t))
+        t.show("a", a)
+        t.show("b", b)
+        t.show("y", y)
+        let both = (try bstats.products(a, b)).ok() ?? return true
+        let columns: Vec<Vec<f64>> = []
+        for part in [a.clone(), b.clone(), both.clone()] { for x in part { columns.push(x.clone()) } }
+        let weights = numbers(mut t, columns.len())
+        t.show("weights", weights)
+        let line = match (try bstats.Regression.fit(columns, y)) { .Ok(r) => agreeing(try r.weighted_test(weights, o)) && overall(try r.together_test([columns.len() - 1])), .Err(_) => true }
+        line && match (try bstats.LogisticRegression.fit(columns, [v > 0.0 for v in y])) { .Ok(r) => agreeing(try r.weighted_test(weights, o)) && overall(try r.together_test([columns.len() - 1])), .Err(_) => true }
     }
 }
 

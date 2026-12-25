@@ -8,6 +8,7 @@ priv const MOST_GROUPS: u64 = 12
 priv fn explained(e: bstats.Error, at: str) -> Problem {
     let suggest = match e {
         .TooFew { .. } => "use a method for fewer values, or collect more"
+        .Beyond { .. } => "use values inside the data, or a smaller unit for a column that varies much less than 1"
         .Extreme { .. } => "check for mistakes, or use another unit, such as millions or millionths"
         .NoSpread => "check that this is the right column"
         .Redundant { .. } => "leave it out"

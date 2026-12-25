@@ -18,7 +18,7 @@ Each file uses only those above it.
 1. `error`, `sum`, `special`, `search`
 2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `means`, `ranked`, `proportions`, `relate`, `regression`, `logistic`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
+4. `means`, `ranked`, `proportions`, `relate`, `regression`, `likelihood` (the search that the next two share), `logistic`, `poisson`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `resample`, `power`
 
 ## Rules
 

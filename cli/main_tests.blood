@@ -243,6 +243,65 @@ test "fit predicts the chance of a yes" {
     }
 }
 
+test "fit compares how often something happens" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rows = "falls,home,age,days,half,none,wild\n"
+        for i in 0..40u64 { rows.push("${(i * 7) % 5 + if i % 2 == 0 { 0 } else { 2 }},${if i % 2 == 0 { "a" } else { "b" }},${60 + (i * 11) % 30},${100 + i},${i}.5,${if i % 2 == 0 { 0 } else { i }},${if i % 8 == 0 { 40 } else { i % 2 }}\n") }
+        rows.push("1,a,70,,1,0,1\n")
+        std.sys.Fs.write("f.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["fit", "f.csv", "--y", "falls", "--counts", "--x", "home", "--at", "home=b"])?
+        assert code == 0 && out.contains("Rate ratio of falls by home, b against a: ") && out.contains(r#""method":"quasi_poisson","measure":"rate_ratio""#) && out.contains(r#""poisson":{"events":"#) && out.contains(r#""dispersion":"#) && out.contains(r#""of":"falls""#)
+        let (_, per) = bstats_with(["fit", "f.csv", "--y", "falls", "--counts", "--per", "days", "--x", "home", "--x", "age", "--at", "home=a,age=70"])?
+        assert per.contains("Rate ratio of falls for each 1 more of age, with the others equal: ") && per.contains(r#""per":"days""#) && per.contains("falls for each 1 of days") && per.contains(r#""read":41,"used":40"#)
+        // Counts that vary far more than independent events.
+        let wild = bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--spread", "poisson", "--x", "age"])?.1
+        assert wild.contains("more_spread") && wild.contains(r#""method":"poisson""#) && !bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--x", "age"])?.1.contains("more_spread")
+        assert bstats_with(["fit", "f.csv", "--y", "falls", "--x", "age"])?.1.contains("maybe_counts") && !bstats_with(["fit", "f.csv", "--y", "half", "--x", "age"])?.1.contains("maybe_counts")
+        std.sys.Fs.write("t.csv", std.bytes.of_str("n,x\n2,0.001\n9,0.002\n30,0.003\n200,0.004\n800,0.005\n"))?
+        let (far, why) = bstats_with(["fit", "t.csv", "--y", "n", "--counts", "--x", "x"])?
+        assert far == 1 && why.contains(r#""code":"beyond""#) && why.contains("give `x` in a smaller unit")
+        std.sys.Fs.write("o.csv", std.bytes.of_str("n,x\n1000,0\n990,0\n200,1\n210,1\n40,2\n41,2\n9,3\n8,3\n2,4\n1,4\n6,20\n"))?
+        assert bstats_with(["fit", "o.csv", "--y", "n", "--counts", "--x", "x"])?.1.contains("row 11 alone makes most of the dispersion: `n` is 6 there")
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["--y", "half", "--counts"], "not_counts"), (["--y", "none", "--counts"], "separated"), (["--y", "falls", "--counts", "--is", "1"], "conflicting_options")
+            (["--y", "falls", "--per", "days"], "add --counts"), (["--y", "falls", "--spread", "poisson"], "add --counts"), (["--y", "falls", "--counts", "--per", "none"], "a time or an amount above 0")
+        ]
+        for (more, want) in wrong {
+            let args: Vec<str> = ["fit", "f.csv", "--x", "home"]
+            for m in more { args.push(m.clone()) }
+            let (code, out) = bstats_with(args)?
+            assert code == 1 && out.contains(want)
+        }
+    }
+}
+
+test "fit asks whether one column's part depends on another" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rows = "y,sex,site,\"age, now\",dose,hit\n"
+        for i in 0..48u64 { rows.push("${(i * 13) % 17 + if i % 2 == 0 { i % 9 } else { 0 }},${if i % 2 == 0 { "f" } else { "m" }},${["n", "s", "w"][i % 3]},${20 + (i * 5) % 41},${i % 9},${(i * 7) % 11 % 2}\n") }
+        std.sys.Fs.write("i.csv", std.bytes.of_str(rows))?
+        // One line in each group of the other column, as if each group were fitted on its own.
+        let (code, out) = bstats_with(["fit", "i.csv", "--y", "y", "--x", "dose", "--x", "sex", "--interaction", "dose,sex"])?
+        assert code == 0 && out.contains("Whether the change in y with dose depends on sex: p") && out.contains("Change in y for each 1 of dose, for sex=f: ") && out.contains(r#""within":"sex=m""#) && out.contains("one_view")
+        // The other way around, at the quartiles of a column with a comma in its name.
+        let (_, other) = bstats_with(["fit", "i.csv", "--y", "y", "--x", "sex", "--x", "age, now", "--interaction", "sex,age, now", "--at", "sex=f,age, now=30"])?
+        assert other.contains("Difference in y by sex, m minus f, for age, now=") && other.contains("m minus f changes by this much for each 1 of age, now: ") && other.contains(r#""predicted":[{"#)
+        let (_, both) = bstats_with(["fit", "i.csv", "--y", "y", "--x", "site", "--x", "sex", "--interaction", "site,sex"])?
+        assert both.contains("Difference in y by site, w minus n, for sex=m: ") && !both.contains(r#""difference""#)
+        let (_, odds) = bstats_with(["fit", "i.csv", "--y", "hit", "--is", "1", "--x", "sex", "--x", "dose", "--interaction", "sex,dose"])?
+        assert odds.contains("Whether the odds ratio of hit=1 by sex depends on dose: p") && odds.contains("m against f is multiplied by this for each 1 more of dose: ")
+        let (_, rate) = bstats_with(["fit", "i.csv", "--y", "y", "--counts", "--x", "dose", "--x", "sex", "--interaction", "dose,sex"])?
+        assert rate.contains("The rate ratio for each 1 more of dose is this many times as large for sex=m as for sex=f: ")
+        let wrong: Vec<(str, str)> = [("sex", "is one column"), ("sex,sex", "repeated_column"), ("sex,dose", "unknown_column")]
+        for (pair, want) in wrong {
+            let (code, out) = bstats_with(["fit", "i.csv", "--y", "y", "--x", "sex", "--x", "site", "--interaction", pair.clone()])?
+            assert code == 1 && out.contains(want)
+        }
+        std.sys.Fs.write("h.csv", std.bytes.of_str("y,p,q\n1,a,c\n2,a,d\n4,b,c\n5,a,c\n6,b,c\n9,a,d\n"))?
+        assert bstats_with(["fit", "h.csv", "--y", "y", "--x", "p", "--x", "q", "--interaction", "p,q"])?.1.contains("no row that is used has p=b and q=d")
+    }
+}
+
 test "fit takes several columns and categories" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -452,7 +511,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 23
+        assert ran == 25
     }
 }
 

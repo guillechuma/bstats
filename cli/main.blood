@@ -41,6 +41,8 @@ Examples (from the repository root):
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x species --x flipper_length_mm --at sex=female,species=Gentoo,flipper_length_mm=210
   bstats fit examples/penguins.csv --y sex --is male --x bill_depth_mm --x species --at bill_depth_mm=18,species=Adelie
+  bstats fit examples/penguins.csv --y body_mass_g --x sex --x flipper_length_mm --interaction sex,flipper_length_mm
+  bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no
   bstats proportion examples/penguins.csv --value sex --is male --by species
   bstats paired examples/exam.csv --before before --after after --is pass
   bstats check examples/penguins.csv --value body_mass_g --by species
@@ -200,8 +202,12 @@ pub struct RelateArgs {
 pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
-    @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, or with --is, one with two outcomes") pub y: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, or with --counts one with counts") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
+    @cli.Command(help: "y counts how often something happened, such as falls or cells: compare rates (Poisson regression)") pub counts: bool
+    @cli.Command(value_name: "COLUMN", help: "With --counts: how long or how much each count is for, such as hours or km") pub per: Option<str>
+    @cli.Command(help: "With --counts: measured takes how much counts vary from the data. poisson takes the events to be independent, and gives p-values that are much too low when they are not", default: "measured") pub spread: bstats.CountSpread
+    @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
     @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one. The first in the data unless given") pub reference: Vec<str>
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>

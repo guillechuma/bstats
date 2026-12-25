@@ -1,4 +1,4 @@
-/// `fit`: how a number, or the chance of a yes, changes with one or several others.
+/// `fit`: how a number, the chance of a yes or a count changes with one or several others.
 namespace bstats_cli
 
 /// Fewer rows than this for each coefficient, and a model follows chance too easily.
@@ -8,7 +8,7 @@ priv const ROWS_EACH: u64 = 10
 /// the others. `first` is where its columns start.
 struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64 }
 
-priv fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else { 1 } }
+fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else { 1 } }
 
 priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
     if a.x.len() == 0 { fail Problem { code: "missing_option", at: "--x", message: "say which column to predict from", suggest: "--x with one of ${listed(t.names)}" } }
@@ -17,8 +17,11 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         for j in 0..i { if a.x[i] == a.x[j] { fail Problem { code: "repeated_column", at: "--x", message: "`${a.x[i]}` is there twice" } } }
     }
     for name in a.category { if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--category", message: "`$name` is not one of the --x columns", suggest: "add --x $name" } } }
+    if a.r#is is .Some(_) && a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "--is is about a yes or no, and --counts about how often something happened", suggest: "leave out one of them" } }
+    if !a.counts && a.per is .Some(_) { fail Problem { code: "conflicting_options", at: "--per", message: "only counts are for a time or an amount", suggest: "add --counts if `${a.y}` says how often something happened" } }
+    if !a.counts && a.spread is .Poisson { fail Problem { code: "conflicting_options", at: "--spread", message: "this is only for counts", suggest: "add --counts if `${a.y}` says how often something happened" } }
     let places = [t.find(name, "--x")? for name in a.x]
-    if a.r#is is .None && a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.r#is is .None && !a.counts && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places)?
 }
 
@@ -28,7 +31,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let _ = numbers_or_words(t, t.find(a.y, "--y")?, "--y", CHANCE)?
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, x, a.y)?
-    if only_yes_or_no(b.y) { note_two_outcomes(mut r, a.y) }
+    note_kind(mut r, a.y, b.y)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
     let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
     r.line = .Some(l)
@@ -45,9 +48,13 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
 /// What `--is` is for here, as [[numbers_or_words]] says it.
 priv const CHANCE: str = "predict the chance of that"
 
-priv fn note_two_outcomes(mut r: Report, y: str) {
-    r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1")
+/// Outcomes that a straight line may not suit.
+priv fn note_kind(mut r: Report, y: str, ys: [f64]) {
+    if only_yes_or_no(ys) { r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1"); return }
+    if !ys.all({ v => v > 0.0 }) && ys.all({ v => is_count(v) }) { r.note("maybe_counts", "`$y` only has whole numbers from 0. A straight line can go below that, and takes large counts to vary as little as small ones", "--counts if `$y` says how often something happened") }
 }
+
+priv fn is_count(x: f64) -> bool { x >= 0.0 && x == x.floor() }
 
 priv fn note_outside(mut r: Report, name: str, x: f64) {
     for g in r.numbers {
@@ -59,6 +66,7 @@ priv fn note_outside(mut r: Report, name: str, x: f64) {
 priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
     let place = t.find(a.y, "--y")?
     let y = if a.r#is is .Some(yes) { hits(t, place, yes) } else { numbers_or_words(t, place, "--y", CHANCE)? }
+    let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else { [] }
     if a.r#is is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
     let numbers: Vec<Vec<Option<f64>>> = []
     let predictors: Vec<Predictor> = []
@@ -73,6 +81,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     for row in 0..t.rows {
         let whole = y[row] is .Some(_)
         for i in 0..places.len() { if is_missing(t.cell(row, places[i])) { whole = false } }
+        if per.len() > 0 && per[row] is .None { whole = false }
         if whole { used.push(row) }
     }
     if used.len() == 0 { fail Problem { code: "no_rows", at: "--x", message: "no row has a value for all of these columns", suggest: "leave out the one with most missing. `bstats describe FILE` counts them" } }
@@ -94,22 +103,41 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     }
     for w in a.reference { let (name, _) = reference_of(w)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x $name, and --category $name if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
-    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, columns, ys)?; return r }
+    let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
+    if a.r#is is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
-    if only_yes_or_no(ys) { note_two_outcomes(mut r, a.y) }
+    if a.counts { rates(mut r, a, predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, used)?; return r }
+    note_kind(mut r, a.y, ys)
 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
-        e => fail not_fitted(e, predictors, columns.len())
+        e => fail not_fitted(e, predictors, i, columns.len())
     }
     if m.residual_sd <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
-    answer(mut r, a, predictors, m)?
-    for (text, xs) in asked(mut r, a, predictors, m.coefficients.len())? {
+    let says = Wording { number: "Change in ${a.y} for each 1 of", groups: "Difference in ${a.y} by", to: "minus", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "" }
+    answer(mut r, a, m, says, predictors, i)?
+    if m.coefficients.len() > 1 {
+        let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
+        r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. R² ${share(m.r_squared)}, or ${share(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
+    }
+    r.model = .Some(Model { intercept: at_zero(m.intercept, m.coefficients, i), residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })
+    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
+    note_not_corrected(mut r)
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), next: .Some(m.next_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
     }
     r
 }
 
-priv fn not_fitted(e: bstats.Error, predictors: [Predictor], coefficients: u64) -> Problem {
+priv fn note_not_corrected(mut r: Report) {
+    if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
+}
+
+priv fn together(predictors: [Predictor]) -> str { if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" } }
+
+priv fn not_fitted(e: bstats.Error, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
+    if e is .Redundant { at } && i is .Some(both) && at >= both.first {
+        return Problem { code: "redundant", at: "--interaction", message: "whether `${predictors[both.a].name}` depends on `${predictors[both.b].name}` can't be told, because some values of one are never there with the others of the other", suggest: "leave out --interaction" }
+    }
     match e {
         .Redundant { at } => {
             let p = owner(predictors, at)
@@ -121,7 +149,7 @@ priv fn not_fitted(e: bstats.Error, predictors: [Predictor], coefficients: u64) 
 }
 
 /// The chance of yes from the columns, by logistic regression.
-priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], columns: Vec<Vec<f64>>, ys: Vec<f64>) fails { Problem } {
+priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) fails { Problem } {
     let hits = bstats.sum(ys).to_u64()
     let n = ys.len()
     let what = "${a.y}=$yes"
@@ -129,39 +157,72 @@ priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], co
     r.words.push(Words { column: a.y.clone(), n, missing: 0, distinct: 2, common: [Count { value: yes.clone(), rows: hits }, Count { value: "not $yes", rows: n - hits }] })
     let m = try { bstats.LogisticRegression.fit(columns, [y > 0.5 for y in ys])? } catch {
         bstats.Error.Separated { at } => {
-            let p = owner(predictors, at)
-            let who = if p.category { "`${p.groups[at - p.first + 1]}` of `${p.name}`" } else { "`${p.name}`" }
+            let (who, p) = blamed(predictors, i, at)
             fail Problem { code: "separated", at: "--x", message: if predictors.len() > 1 { "these columns together tell $what from the rest without a mistake, at least in some rows. $who does most of it, so its odds ratio would be infinite" } else { "$who tells $what from the rest without a mistake, at least in some rows, so its odds ratio would be infinite" }, suggest: if p.category { "join groups, or `bstats crosstab --rows ${p.name} --columns ${a.y}` to see and test the counts" } else { "leave it out, or `bstats compare --value ${p.name} --by ${a.y}`" } }
         }
-        e => fail not_fitted(e, predictors, columns.len())
+        e => fail not_fitted(e, predictors, i, columns.len())
     }
-    let o = bstats.TestOptions { level: a.level }
-    let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
-    try {
-        for p in predictors {
-            let at: Vec<u64> = [i for i in p.first..p.first + p.columns()]
-            for k in 0..at.len() {
-                let f = m.odds_ratio_test(at[k], o)?
-                let (this, that) = if p.category { (p.groups[k + 1].clone(), p.groups[0].clone()) } else { (p.name.clone(), what.clone()) }
-                let says = if p.category { "Odds ratio of $what by ${p.name}, $this against $that$equal" } else { "Odds ratio of $what for each 1 more of ${p.name}$equal" }
-                r.answers.push(Answer { says: sentence(says, f, .None, true), a: this, b: that, by: if p.category { p.name.clone() } else { "" }, finding: move f, p_adjusted: .None })
-            }
-            if at.len() > 1 && predictors.len() > 1 {
-                let found = m.together_test(at)?
-                r.categories.push(CategoryAnswer { says: "Any difference in the odds of $what between the ${p.groups.len()} groups of ${p.name}$equal: ${p_text(found.p)}", category: p.name.clone(), found: move found })
-            }
-            note_overlap(mut r, p, m.widening(at)?)
-        }
-    } catch { e => fail explained(e, "--x") }
+    let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "Any difference in the odds of $what", of: what.clone(), ratio: "odds ratio" }
+    answer(mut r, a, m, says, predictors, i)?
     let found = m.overall_test()
-    r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. A row with $what gets higher odds than one without in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
-    r.logistic = .Some(LogisticModel { yes: m.yes, n: m.n, intercept: m.intercept, r_squared: m.r_squared, concordance: m.concordance })
+    r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}. A row with $what gets higher odds than one without in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
+    r.logistic = .Some(LogisticModel { yes: m.yes, n: m.n, intercept: at_zero(m.intercept, m.coefficients, i), r_squared: m.r_squared, concordance: m.concordance })
     let fewer = std.num.min(hits, n - hits)
     if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_rows", "there are only $fewer rows ${if hits * 2 <= n { "with" } else { "without" }} $what for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns") }
-    if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
-    for (text, xs) in asked(mut r, a, predictors, m.coefficients.len())? {
+    note_not_corrected(mut r)
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), chance: .Some(m.chance_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
     }
+}
+
+/// How often something happens from the columns, by Poisson regression.
+priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, used: [u64]) fails { Problem } {
+    for y in ys { if !is_count(y) { fail Problem { code: "not_counts", at: "--counts", message: "`${a.y}` has ${given(y)}, and counts are whole numbers from 0", suggest: "leave out --counts. For a rate, give the count as --y and what it is for as --per" } } }
+    let unit = (a.per ?? "").clone()
+    if per.len() > 0 {
+        for x in per { if x <= 0.0 { fail Problem { code: "out_of_range", at: "--per", message: "`$unit` has ${given(x)}, and a count needs a time or an amount above 0", suggest: "empty those cells to leave the rows out" } } }
+        r.numbers.push(try { summary(unit, Group { name: "", missing: 0, values: per.clone() })? } catch { e => fail explained(e, "--per") })
+    }
+    if ys.all({ y => y == 0.0 }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is 0 in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
+    let m = try { bstats.PoissonRegression.fit(columns, [y.to_u64() for y in ys], per, a.spread)? } catch {
+        bstats.Error.Separated { at } => {
+            let (who, p) = blamed(predictors, i, at)
+            fail Problem { code: "separated", at: "--x", message: "some rows that these columns set apart have no `${a.y}` at all. $who does most of it, so its rate ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats describe --column ${a.y} --by ${p.name}` shows the counts" } else { "leave it out" } }
+        }
+        e => fail not_fitted(e, predictors, i, columns.len())
+    }
+    if a.spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    let says = Wording { number: "Rate ratio of ${a.y} for each 1 more of", groups: "Rate ratio of ${a.y} by", to: "against", any: "Any difference in the rate of ${a.y}", of: a.y.clone(), ratio: "rate ratio" }
+    answer(mut r, a, m, says, predictors, i)?
+    let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
+    let many = "Counts vary ${short(m.dispersion)} times as much as independent events would"
+    r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. ${effect_text(found.effect)}. $many", found: move found })
+    r.poisson = .Some(PoissonModel { events: m.events, n: m.n, per: unit.clone(), intercept: at_zero(m.intercept, m.coefficients, i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
+    if a.spread is .Poisson && m.dispersion > 1.0 && bstats.dist.p_value(bstats.dist.ChiSquared { df: m.df }, m.dispersion * m.df, .Greater) < 0.05 { r.note("more_spread", "counts vary ${short(m.dispersion)} times as much as --spread poisson takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
+    note_one_row(mut r, a.y, m, ys, used)
+    if m.events < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only ${counted(m.events, "event")} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better", "use fewer --x columns") }
+    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
+    note_not_corrected(mut r)
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), rate: .Some(m.rate_at(xs, a.level)?), of: "${a.y}${if unit != "" { " for each 1 of $unit" } else { "" }}" } } catch { e => fail explained(e, "--at") })
+    }
+}
+
+/// One count that is far from what the model gives can decide how much all of them vary, and so every interval.
+priv fn note_one_row(mut r: Report, y: str, m: bstats.PoissonRegression, ys: [f64], used: [u64]) {
+    let means = m.expected()
+    let off = [(ys[i] - means[i]) / means[i] * (ys[i] - means[i]) for i in 0..ys.len()]
+    let most: u64 = 0
+    for i in 0..off.len() { if off[i] > off[most] { most = i } }
+    // With few rows there is always one that has most of it.
+    if m.n >= 10 && m.dispersion > 1.5 && off[most] > 0.5 * bstats.sum(off) { r.note("one_row", "row ${used[most] + 1} alone makes most of the dispersion: `$y` is ${given(ys[most])} there, and the model gives ${short(means[most])}", "check that row. If it is right, a straight relation may not fit, or that --x reaches too far") }
+}
+
+/// The column, group or combination behind a coefficient, in words, and its predictor.
+priv fn blamed(predictors: [Predictor], i: Option<Interaction>, at: u64) -> (str, Predictor) {
+    if i is .Some(both) && at >= both.first { return ("A combination of `${predictors[both.a].name}` and `${predictors[both.b].name}`", predictors[both.a].clone()) }
+    let p = owner(predictors, at)
+    (if p.category { "`${p.groups[at - p.first + 1]}` of `${p.name}`" } else { "`${p.name}`" }, p)
 }
 
 priv fn note_overlap(mut r: Report, p: Predictor, wider: f64) {
@@ -182,6 +243,7 @@ priv fn note_codes(mut r: Report, name: str, values: [f64]) {
 priv fn listed_or(a: FitArgs) -> str {
     let names = a.x.clone()
     names.push(a.y.clone())
+    if a.per is .Some(unit) { names.push(unit.clone()) }
     if names.len() == 2 { "`${names[0]}` or for `${names[1]}`" } else { "one or more of ${listed(names)}" }
 }
 
@@ -230,50 +292,114 @@ priv fn add_category(mut r: Report, t: Table, a: FitArgs, mut p: Predictor, used
     }
 }
 
-priv fn answer(mut r: Report, a: FitArgs, predictors: [Predictor], m: bstats.Regression) fails { Problem } {
-    let o = bstats.TestOptions { level: a.level }
-    let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
-    try {
-        for p in predictors {
-            let at: Vec<u64> = [i for i in p.first..p.first + p.columns()]
-            for k in 0..at.len() {
-                let f = m.coefficient_test(at[k], o)?
-                if !p.category {
-                    r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of ${p.name}$equal", f, .None, true), a: p.name.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
-                    continue
-                }
-                let (this, that) = (p.groups[k + 1].clone(), p.groups[0].clone())
-                r.answers.push(Answer {
-                    says: sentence("Difference in ${a.y} by ${p.name}, $this minus $that$equal", f, .None, true)
-                    finding: bstats.Finding { measure: .MeanDifference, ..f }, a: this, b: that, by: p.name.clone(), p_adjusted: .None
-                })
-            }
-            if at.len() > 1 && predictors.len() > 1 {
-                let found = m.together_test(at)?
-                r.categories.push(CategoryAnswer { says: overall_sentence("Any difference in ${a.y} between the ${p.groups.len()} groups of ${p.name}$equal", found), category: p.name.clone(), found: move found })
-            }
-            note_overlap(mut r, p, m.widening(at)?)
+/// What every kind of model can be asked. `weights` say how much more there is of each column.
+priv trait Fitted {
+    fn change(m: Self, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error };
+    fn part(m: Self, at: [u64]) -> bstats.Overall fails { bstats.Error };
+    fn wider(m: Self, at: [u64]) -> f64 fails { bstats.Error };
+    fn many(m: Self) -> u64;
+}
+
+impl Fitted for bstats.Regression {
+    fn change(m: bstats.Regression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.Regression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.Regression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.Regression) -> u64 { m.coefficients.len() }
+}
+
+impl Fitted for bstats.LogisticRegression {
+    fn change(m: bstats.LogisticRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.LogisticRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.LogisticRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.LogisticRegression) -> u64 { m.coefficients.len() }
+}
+
+impl Fitted for bstats.PoissonRegression {
+    fn change(m: bstats.PoissonRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.PoissonRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.PoissonRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.PoissonRegression) -> u64 { m.coefficients.len() }
+}
+
+/// How answers of a kind of model are said: `number` and `groups` go before the name of a column, `to` between two
+/// groups, and `of` is what the model is about. `ratio` is empty when changes are differences.
+struct Wording { number: str, groups: str, to: str, any: str, of: str, ratio: str }
+
+/// One answer for each coefficient, and one for each category as a whole. A predictor whose part depends on another
+/// one gets an answer at each place of that one.
+priv fn answer<M: Fitted>(mut r: Report, a: FitArgs, m: M, says: Wording, predictors: [Predictor], i: Option<Interaction>) fails { Problem } {
+    if i is .Some(both) { r.interaction = .Some(depends(m, a, says, predictors, both)?) }
+    for at in 0..predictors.len() {
+        let p = predictors[at].clone()
+        let columns: Vec<u64> = [c for c in p.first..p.first + p.columns()]
+        if i is .Some(both) && (at == both.a || at == both.b) {
+            if at == both.b { continue }
+            let equal = if predictors.len() > 2 { ", with the others equal" } else { "" }
+            for (place, there) in both.places { for k in 0..columns.len() {
+                let weights = Vec.filled<f64>(m.many(), 0.0)
+                weights[columns[k]] = 1.0
+                for j in 0..there.len() { weights[both.first + k * there.len() + j] = there[j] }
+                r.answers.push(one(says, p, k, change_in(m, weights, a.level, says, [p.clone(), predictors[both.b].clone()])?, place, equal))
+            } }
+            continue
         }
-        if m.coefficients.len() > 1 {
-            let found = m.overall_test()?
-            r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" }}: ${p_text(found.p)}. R² ${share(m.r_squared)}, or ${share(m.adjusted_r_squared)} adjusted for the number of columns", found: move found })
+        let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
+        for k in 0..columns.len() { r.answers.push(one(says, p, k, change_in(m, [if c == columns[k] { 1.0 } else { 0.0 } for c in 0..m.many()], a.level, says, [p.clone()])?, "", equal)) }
+        if columns.len() > 1 && predictors.len() > 1 {
+            let found = told(try m.part(columns))?
+            r.categories.push(CategoryAnswer { says: "${says.any} between the ${p.groups.len()} groups of ${p.name}$equal: ${p_text(found.p)}${if says.ratio == "" { ". ${effect_text(found.effect)}" } else { "" }}", category: p.name.clone(), found: move found })
         }
-    } catch { e => fail explained(e, "--x") }
-    r.model = .Some(Model { intercept: m.intercept, residual_sd: m.residual_sd, r_squared: m.r_squared, adjusted_r_squared: m.adjusted_r_squared, n: m.n, df: m.df })
-    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
-    if r.answers.len() > 1 { r.note("not_corrected", "the p-values are not corrected for there being ${r.answers.len()} of them", "read the one the question is about, or `bstats adjust`") }
+        note_overlap(mut r, p, told(try m.wider(columns))?)
+    }
+}
+
+priv fn told<T>(move r: Result<T, bstats.Error>) -> T fails { Problem } { match r { .Ok(x) => x, .Err(e) => fail explained(e, "--x") } }
+
+/// A change that is about these predictors.
+priv fn change_in<M: Fitted>(m: M, weights: [f64], level: f64, says: Wording, about: [Predictor]) -> bstats.Finding fails { Problem } {
+    try { m.change(weights, level)? } catch {
+        bstats.Error.Beyond { power } => {
+            let names: Vec<str> = [p.name.clone() for p in about if !p.category]
+            if names.len() == 0 { fail explained(bstats.Error.Beyond { power }, "--x") }
+            fail Problem { code: "beyond", at: "--x", message: "with ${listed(names)} as it is, the ${says.ratio} would be about 10 to the power of ${power.round()}, which is too far to work with", suggest: "give ${listed(names)} in a smaller unit, so that 1 more of it is a step that occurs in the data" }
+        }
+        e => fail explained(e, "--x")
+    }
+}
+
+/// The answer about column `k` of a predictor, at `place` of another one unless that is empty.
+priv fn one(says: Wording, p: Predictor, k: u64, move f: bstats.Finding, place: str, equal: str) -> Answer {
+    let there = if place != "" { ", for $place" } else { "" }
+    if !p.category { return Answer { says: sentence("${says.number} ${p.name}$there$equal", f, .None, true), a: p.name.clone(), b: says.of.clone(), within: place.clone(), finding: move f, p_adjusted: .None } }
+    let (this, that) = (p.groups[k + 1].clone(), p.groups[0].clone())
+    let text = sentence("${says.groups} ${p.name}, $this ${says.to} $that$there$equal", f, .None, true)
+    Answer { says: text, a: this, b: that, by: p.name.clone(), within: place.clone(), finding: if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }, p_adjusted: .None }
+}
+
+/// `sex=f,age=40` in parts. Names and groups can have commas too: a part starts at the name of a column, or else
+/// where there is a `=`.
+priv fn parted(text: str, predictors: [Predictor]) -> Vec<str> {
+    let cut = text.split(",")
+    let out: Vec<str> = []
+    let k: u64 = 0
+    while k < cut.len() {
+        let rest = std.text.join([cut[j].clone() for j in k..cut.len()], ",")
+        let commas: u64 = 0
+        for p in predictors { if rest.trim_start().starts_with("${p.name}=") { commas = std.num.max(commas, p.name.split(",").len() - 1) } }
+        let part = std.text.join([cut[j].clone() for j in k..k + commas + 1], ",")
+        if out.len() > 0 && !part.contains("=") { let last = out.len() - 1; out[last] = "${out[last]},$part" } else { out.push(part) }
+        k += commas + 1
+    }
+    out
 }
 
 /// What each `--at` asks for: the values in `age=40,sex=f`, one for each coefficient. A piece without `=` belongs to the one before it, for
 /// groups with a comma in their name.
-priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
+priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
     let out: Vec<(str, Vec<f64>)> = []
     let example = std.text.join(["${p.name}=${if p.category { p.groups[0].clone() } else { "0" }}" for p in predictors], ",")
     for text in a.at {
-        let pieces: Vec<str> = []
-        for piece in std.text.split(text, ",") {
-            if pieces.len() > 0 && !piece.contains("=") { let last = pieces.len() - 1; pieces[last] = "${pieces[last]},$piece" } else { pieces.push(piece.clone()) }
-        }
+        let pieces = parted(text, predictors)
         let xs = Vec.filled<f64>(coefficients, 0.0)
         let given = Vec.filled<bool>(predictors.len(), false)
         for piece in pieces {
@@ -282,9 +408,9 @@ priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], coefficients: 
             if parts.len() < 2 { fail Problem { code: "unreadable_option", at: "--at", message: "`$piece` doesn't say which column it is for", suggest: "--at \"$example\"" } }
             let (name, value) = (parts[0].trim(), parts[1].trim())
             let names: Vec<str> = [p.name.clone() for p in predictors]
-            let i = names.find_index({ n => n == name }) ?? fail Problem { code: "unknown_column", at: "--at", message: "`$name` is not one of the --x columns, which are ${listed(names)}", suggest: "--at \"$example\"" }
-            given[i] = true
-            let p = predictors[i].clone()
+            let which = names.find_index({ n => n == name }) ?? fail Problem { code: "unknown_column", at: "--at", message: "`$name` is not one of the --x columns, which are ${listed(names)}", suggest: "--at \"$example\"" }
+            given[which] = true
+            let p = predictors[which].clone()
             if !p.category {
                 xs[p.first] = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`", suggest: "--at \"$example\"" }
                 note_outside(mut r, name, xs[p.first])
@@ -293,7 +419,8 @@ priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], coefficients: 
             let g = p.groups.find_index({ n => n == value }) ?? fail Problem { code: "unknown_group", at: "--at", message: "`$name` has no group `$value`. It has ${listed(p.groups)}", suggest: "--at \"$example\"" }
             for k in 0..p.columns() { xs[p.first + k] = if g == k + 1 { 1.0 } else { 0.0 } }
         }
-        for i in 0..given.len() { if !given[i] { fail Problem { code: "missing_option", at: "--at", message: "there is no value for `${predictors[i].name}`", suggest: "--at \"$example\"" } } }
+        for k in 0..given.len() { if !given[k] { fail Problem { code: "missing_option", at: "--at", message: "there is no value for `${predictors[k].name}`", suggest: "--at \"$example\"" } } }
+        if i is .Some(both) { both.fill(mut xs) }
         out.push((text.clone(), xs))
     }
     out

@@ -1,4 +1,4 @@
-"""Logistic regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
+"""Logistic and Poisson regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
 end of an interval as one system of equations (Venzon and Moolgavkar). Used by update_test_answers.py and verify."""
 import math
 import numpy as np
@@ -20,9 +20,20 @@ def solve(a, b):
     return b
 
 
+class Counts:
+    """Events, the log of the exposure of each, and whether their spread is measured."""
+    def __init__(self, events, exposure, measured):
+        self.events, self.logs, self.measured = np.array(events, L), np.log(np.array(exposure, L)), measured
+        self.usual = np.array([math.lgamma(v + 1) for v in events], L)
+
+
 def parts(X, y, beta):
     """The log of the likelihood, its slopes and minus its bends."""
     t = X @ beta
+    if isinstance(y, Counts):
+        with np.errstate(over="ignore", invalid="ignore"):
+            mean = np.exp(t + y.logs)
+            return (y.events * (t + y.logs) - mean - y.usual).sum(), X.T @ (y.events - mean), (X * mean[:, None]).T @ X
     s = np.where(y > 0, t, -t)
     p = 1 / (1 + np.exp(-t))
     return -np.logaddexp(L(0), -s).sum(), X.T @ (np.where(y > 0, 1 / (1 + np.exp(t)), -p)), (X * (p / (1 + np.exp(t)))[:, None]).T @ X
@@ -30,10 +41,11 @@ def parts(X, y, beta):
 
 def climb(X, y):
     beta = np.zeros(X.shape[1], L)
+    if isinstance(y, Counts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(y.events.sum() / np.exp(y.logs).sum())))
     for _ in range(200):
         now, up, bends = parts(X, y, beta)
         step = solve(bends, up)
-        while parts(X, y, beta + step)[0] < now and up @ step > 1e-20: step = step / 2
+        while not parts(X, y, beta + step)[0] >= now and up @ step > 1e-20: step = step / 2
         beta = beta + step
         if up @ step < 1e-34: break
     return beta, parts(X, y, beta)[0]
@@ -81,8 +93,16 @@ def end(X, y, beta, best, bends, z):
     return b[0] if size(b) < 1e-11 and (b[0] - beta[0]) * z > 0 else halved_end(X, y, beta[0], best, z)
 
 
-def logistic(columns, y, level, tail, q, some):
-    X, y = np.array(columns, L).T, np.array(y)
+def logistic(columns, y, level, tail, q, some, weights=None):
+    return model(columns, np.array(y), level, tail, q, some, weights)
+
+
+def poisson(columns, events, exposure, measured, level, tail, q, some, weights=None):
+    return model(columns, Counts(events, exposure, measured), level, tail, q, some, weights)
+
+
+def model(columns, y, level, tail, q, some, weights):
+    X = np.array(columns, L).T
     n, k = X.shape
     middle, spread = X.mean(0), X.std(0)
     Z = (X - middle) / spread
@@ -90,32 +110,50 @@ def logistic(columns, y, level, tail, q, some):
     design = np.hstack([ones, Z])
     beta, best = climb(design, y)
     out = {"intercept": beta[0] - (beta[1:] * middle / spread).sum(), "log": best}
-    yes = int(y.sum())
-    null = yes * math.log(yes / n) + (n - yes) * math.log(1 - yes / n)
-    out["r2"] = 1 - best / null
+    # The most that any model could reach, which has every outcome as its own average.
+    top, wide, df = L(0), 1.0, None
+    if isinstance(y, Counts):
+        e = y.events
+        top = (np.where(e > 0, e * np.log(np.where(e > 0, e, 1)), 0) - e - y.usual).sum()
+        rate = e.sum() / np.exp(y.logs).sum()
+        null = (e * (np.log(rate) + y.logs) - rate * np.exp(y.logs) - y.usual).sum()
+        mean = np.exp(design @ beta + y.logs)
+        out["dispersion"] = ((e - mean) ** 2 / mean).sum() / (n - k - 1)
+        if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
+    else:
+        yes = int(y.sum())
+        null = yes * math.log(yes / n) + (n - yes) * math.log(1 - yes / n)
+    out["r2"] = 1 - (top - best) / (top - null)
+    errors = stats.t(df) if df else stats.norm
 
-    def against(l, df, name):
-        x = float(2 * (best - l))
-        out.update({f"{name}.stat": x, f"{name}.p": stats.chi2.sf(x, df), f"{name}.effect": 1 - best / l})
+    def against(l, steps, name):
+        x = float(2 * (best - l)) / wide**2 / (steps if df else 1)
+        out.update({f"{name}.stat": x, f"{name}.p": stats.f.sf(x, steps, df) if df else stats.chi2.sf(x, steps), f"{name}.effect": 1 - (top - best) / (top - l)})
 
     against(L(null), k, "all")
     if some: against(climb(np.delete(design, [i + 1 for i in some], 1), y)[1] if len(some) < k else L(null), len(some), "some")
     left = {"two_sided": (1 - level) / 2, "less": 0, "greater": 1 - level}[tail]
     right = {"two_sided": (1 - level) / 2, "less": 1 - level, "greater": 0}[tail]
-    for j in range(k):
-        order = [j + 1] + [i for i in range(k + 1) if i != j + 1]
-        D = design[:, order]
-        b = beta[order]
+    def ratio(D, unit, name):
+        """About the first column of D, which is `unit` times as large as the one that is asked about."""
+        b, _ = climb(D, y)
         bends = parts(D, y, b)[2]
-        unit = spread[j]
-        z = float(np.sign(b[0]) * np.sqrt(2 * (best - climb(D[:, 1:], y)[1])))
-        out.update({f"x{j}.log": b[0] / unit, f"x{j}.value": np.exp(b[0] / unit), f"x{j}.stat": z})
-        out[f"x{j}.p"] = {"two_sided": 2 * stats.norm.sf(abs(z)), "less": stats.norm.cdf(z), "greater": stats.norm.sf(z)}[tail]
-        out[f"x{j}.low"] = np.exp(end(D, y, b, best, bends, -stats.norm.isf(left)) / unit) if left else 0.0
-        out[f"x{j}.high"] = np.exp(end(D, y, b, best, bends, stats.norm.isf(right)) / unit) if right else math.inf
+        z = float(np.sign(b[0]) * np.sqrt(2 * max(best - climb(D[:, 1:], y)[1], 0))) / wide
+        out.update({f"{name}.log": b[0] / unit, f"{name}.value": np.exp(b[0] / unit), f"{name}.stat": z})
+        out[f"{name}.p"] = {"two_sided": 2 * errors.sf(abs(z)), "less": errors.cdf(z), "greater": errors.sf(z)}[tail]
+        out[f"{name}.low"] = np.exp(end(D, y, b, best, bends, -wide * errors.isf(left)) / unit) if left else 0.0
+        out[f"{name}.high"] = np.exp(end(D, y, b, best, bends, wide * errors.isf(right)) / unit) if right else math.inf
+
+    for j in range(k): ratio(design[:, [j + 1] + [i for i in range(k + 1) if i != j + 1]], spread[j], f"x{j}")
+    if weights:
+        # The sum takes the place of the coefficient with the largest weight.
+        w = np.array(weights, L) / spread
+        j = int(np.argmax(abs(w)))
+        others = [Z[:, i] - Z[:, j] * w[i] / w[j] for i in range(k) if i != j]
+        ratio(np.column_stack([Z[:, j] / w[j], ones[:, 0], *others]), 1, "sum")
     # Around these values the intercept is the log of the odds there.
     D = np.hstack([ones, Z - (np.array(q, L) - middle) / spread])
     b, _ = climb(D, y)
-    bends, z = parts(D, y, b)[2], stats.norm.isf((1 - level) / 2)
-    for name, v in (("value", b[0]), ("low", end(D, y, b, best, bends, -z)), ("high", end(D, y, b, best, bends, z))): out[f"at.{name}"] = 1 / (1 + np.exp(-v))
+    bends, z = parts(D, y, b)[2], wide * errors.isf((1 - level) / 2)
+    for name, v in (("value", b[0]), ("low", end(D, y, b, best, bends, -z)), ("high", end(D, y, b, best, bends, z))): out[f"at.{name}"] = np.exp(v) if isinstance(y, Counts) else 1 / (1 + np.exp(-v))
     return {k: float(v) for k, v in out.items()}
