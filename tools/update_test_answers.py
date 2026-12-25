@@ -15,7 +15,7 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
-from likelihood import clumped, gamma, logistic, poisson
+from likelihood import binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
@@ -796,6 +796,36 @@ data["amounts"] = [
     amounts("few rows", [[1.0, 2.0, 3.0, 4.0]], [], 1, 1, values=[1.5, 0.7, 6.0, 4.0], level=0.8),
 ]
 
+def in_trials(name, columns, effects, odds, trials, rho=0.0, spread="measured", tail="two_sided", level=0.95, hits=None):
+    """As `counted`, for hits out of trials. With `rho` above 0 the chance differs from row to row (beta-binomial)."""
+    middle, rand = [sum(c) / len(c) for c in columns], np.random.default_rng(len(name))
+    chances = [1 / (1 + math.exp(-odds - sum(e * (v - m) for e, v, m in zip(effects, row, middle)))) for row in zip(*columns)]
+    if rho: chances = [rand.beta(p * (1 / rho - 1), (1 - p) * (1 / rho - 1)) for p in chances]
+    hits = hits or [int(rand.binomial(t, p)) for t, p in zip(trials, chances)]
+    k, q = len(columns), [m + 0.5 for m in middle]
+    weights, together = [1.0] + [-0.5] * (k - 1), [max(k - 2, 0), k - 1][-k:]
+    w = binomial(columns, hits, trials, spread == "measured", level, tail, q, together, weights)
+    both = np.array([[h, t - h] for h, t in zip(hits, trials)])
+    fit = GLM(both, add_constant(np.array(columns).T - middle), family=families.Binomial()).fit(tol=1e-15, scale="X2" if spread == "measured" else None)
+    assert np.allclose(fit.params[1:], [w[f"x{j}.log"] for j in range(k)], rtol=1e-8) and abs(fit.pearson_chi2 / fit.df_resid / w["dispersion"] - 1) < 1e-8, name
+    assert abs(1 - fit.deviance / fit.null_deviance - w["r2"]) < 1e-8 and abs(stats.binom.logpmf(hits, trials, fit.mu).sum() / w["log"] - 1) < 1e-7, name
+    return {"name": name, "columns": columns, "hits": hits, "trials": trials, "spread": spread, "tail": tail, "level": level, "q": q, "weights": weights, "together": together,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"),
+            "whole": [w["intercept"], w["r2"], w["dispersion"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+
+
+seeds = pd.read_csv(ROOT / "examples" / "seeds.csv")
+kind, extract = [float(v.endswith("73")) for v in seeds.species], [float(v == "cucumber") for v in seeds.extract]
+data["trials"] = [
+    in_trials("Crowder's seeds", [kind, extract, [a * b for a, b in zip(kind, extract)]], [], 0, seeds.seeds.tolist(), hits=seeds.germinated.tolist()),
+    in_trials("a category and a number", [draw(70, 20, 4), *three_groups(70)], [0.1, 0.5, -0.7], 0.3, [r.randint(1, 40) for _ in range(70)], 0.1, tail="greater", level=0.9),
+    in_trials("independent trials", [draw(50, 5, 2, 0), draw(50, 3, 2, 0)], [0.1, 0.2], -1, [r.randint(1, 9) for _ in range(50)], spread="binomial", tail="less"),
+    in_trials("many trials and few hits", [draw(30, 0, 1), draw(30, 1e5, 10)], [0.4, 0.01], -11, [r.randint(10**6, 10**8) for _ in range(30)], 1e-6, level=0.99),
+    in_trials("nearly all are hits", [draw(40, 0, 1)], [0.5], 7, [r.randint(500, 20000) for _ in range(40)], spread="binomial"),
+    # Some rows are more than 10 times as far from the model as it expects.
+    in_trials("rows far away", [[6.0, 1.0, 1.0, 6.0, 6.0, 5.0, 5.0, 3.0, 1.0, 3.0, 2.0, 6.0], [6.098, 0.94744, -0.17393, 5.708, 5.8625, 4.9605, 5.0495, 3.0958, 1.4534, 2.9368, 2.7495, 6.1679], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]], [], 0, [5, 7, 2, 6, 4, 8, 7, 8, 1, 2, 4, 7], hits=[3, 7, 2, 5, 4, 8, 7, 5, 1, 2, 4, 7]),
+    in_trials("few rows", [[1.0, 2.0, 3.0, 4.0, 5.0]], [], 0, [3, 20, 1, 9, 12], hits=[1, 4, 0, 6, 11], level=0.8),
+]
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
     later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]

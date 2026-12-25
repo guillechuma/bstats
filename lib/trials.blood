@@ -1,0 +1,156 @@
+/// How the proportion of trials that are hits depends on several others at once.
+namespace bstats
+
+/// The proportion of hits from several predictors, when every row has a number of trials, such as 7 of 20 seeds that germinated
+/// (binomial regression). Each coefficient is the change in the log of the odds for 1 more of its predictor, with the others
+/// equal, so its `exp` is an odds ratio.
+///
+///     let r = bstats.ProportionRegression.fit([dose, age], germinated, seeds)?
+///     r.odds_ratio_test(0)?.estimate.interval
+///     r.proportion_at([2.5, 40.0])?
+///
+/// With 1 trial in each row it is about the same as [[LogisticRegression]], which is meant for that. Trials of one row mostly have
+/// something in common, so rows vary more than independent trials would, and that is measured unless `spread` says otherwise.
+/// Categories go in as they do for [[Regression]]. Tests and intervals compare likelihoods, as in [[PoissonRegression]].
+@derive(Eq, Show)
+pub struct ProportionRegression {
+    /// Changes in the log of the odds, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// The log of the odds where all predictors are 0.
+    pub intercept: f64
+    /// The share of the deviance that the predictors take away. It is a little like the R² of a line.
+    pub r_squared: f64
+    /// How many times as much hits vary around what the model gives as those of independent trials would (Pearson).
+    pub dispersion: f64
+    /// Rows.
+    pub n: u64
+    /// All hits, and all trials.
+    pub hits: u64
+    pub trials: u64
+    /// Degrees of freedom: rows that are left after one for the intercept and one for each predictor.
+    pub df: f64
+    /// The log of the chance of all the hits if the trials were independent.
+    pub log_likelihood: f64
+    /// The log of the odds over all trials.
+    priv level: f64
+    priv spread: TrialSpread
+    priv model: Likelihood<Each<Trials>>
+}
+
+/// How much hits vary around what a model gives.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum TrialSpread {
+    /// As much as they do in the data (quasi-binomial).
+    Measured
+    /// As much as those of independent trials do. When they vary more, p-values are much too low.
+    Binomial
+}
+
+@derive(Copy, Eq, Show)
+priv struct Trials { hits: f64, misses: f64 }
+
+fn Trials.all(y: Trials) -> f64 { y.hits + y.misses }
+
+/// The chances of a hit and of a miss for a log of odds, both with all their digits.
+priv fn both_chances(log: f64) -> (f64, f64) {
+    let e = (-log.abs()).exp()
+    let (small, large) = (e / (1.0 + e), 1.0 / (1.0 + e))
+    if log < 0.0 { (small, large) } else { (large, small) }
+}
+
+impl Outcome for Trials {
+    /// The surprise is what is left of it above a chance that is equal to the proportion, which is half the deviance.
+    fn row(y: Trials, log: f64) -> Row {
+        let (hit, miss) = both_chances(log)
+        // Hits above what is expected, which is as many misses below it.
+        let off = y.hits * miss - y.misses * hit
+        let least = -std.f64.log1p((-log.abs()).exp())
+        Row { surprise: missed(y.hits, y.all(), hit, off, log.min(0.0) + least) + missed(y.misses, y.all(), miss, -off, (-log).min(0.0) + least), pull: off, bend: y.all() * hit * miss }
+    }
+    fn safe_bend(y: Trials, log: f64) -> f64 { y.all() * true.safe_bend(log) }
+    /// Only rows with nothing but hits or misses can go on forever.
+    fn eased_by(y: Trials, turn: f64) -> f64 { if y.misses == 0.0 { turn } else if y.hits == 0.0 { -turn } else { -turn.abs() } }
+}
+
+/// `x ln(x / m) + m - x` for x out of n, when m is `n * chance` and `off` is `x - m`. Far from m, and where m is too small for a
+/// number, it uses `ln`, the log of the chance.
+priv fn missed(x: f64, n: f64, chance: f64, off: f64, ln: f64) -> f64 {
+    let m = n * chance
+    if x == 0.0 { m } else if m > 0.1 * x && m < 10.0 * x { special.deviance_by(x, m, off) } else { x * ((x / n).ln() - ln) - off }
+}
+
+/// `columns` has a list for each predictor. `hits` and `trials` have the two numbers of each row. Needs at least 2 more rows than
+/// predictors, a trial in every row, and some hits and some misses. Fails with `.Separated` when a group, or one side of a predictor,
+/// has nothing but hits or misses, since odds ratios then have no end. Fails with `.TooFlat` when rounding hides which
+/// coefficients fit best, mostly because of a value extremely far from all others.
+pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64], spread: TrialSpread = .Measured) -> ProportionRegression fails { Error } {
+    let n = hits.len()
+    if trials.len() != n { fail .UnequalLengths { left: n, right: trials.len() } }
+    for i in 0..n {
+        let (h, t) = (hits[i].to_f64(), trials[i].to_f64())
+        if trials[i] > MOST_EVENTS { fail .Extreme { low: 0.0, high: t } }
+        if trials[i] == 0 { fail .OutOfRange { name: "trials", value: 0.0, low: 1.0, high: MOST_EVENTS.to_f64() } }
+        if hits[i] > trials[i] { fail .OutOfRange { name: "hits", value: h, low: 0.0, high: t } }
+    }
+    let ys: Vec<Trials> = [Trials { hits: hits[i].to_f64(), misses: (trials[i] - hits[i]).to_f64() } for i in 0..n]
+    let (all, others) = (sum([y.hits for y in ys]), sum([y.misses for y in ys]))
+    if !(all > 0.0 && others > 0.0) { fail .NoSpread }
+    let level = (all / others).ln()
+    let model = Likelihood.fit(columns, Each { ys: ys.clone() }, level, sum([y.row(level).surprise for y in ys]))?
+    let df = (n - columns.len() - 1).to_f64()
+    let off = Sum.new()
+    for i in 0..n {
+        let r = ys[i].row(model.best.logs[i])
+        if r.bend > 0.0 { off.push(r.pull / r.bend * r.pull) }
+    }
+    // What is left when the chances are the proportions is only rounding.
+    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + level.abs()), 2.0) * (all + others)
+    let dispersion = if off.total() <= least { 0.0 } else { off.total() / df }
+    if spread is .Measured {
+        model.dispersion = dispersion
+        model.df = .Some(df)
+    }
+    let most = sum([special.split_term(y.hits, y.misses, y.hits / y.all(), y.misses / y.all()).ln() for y in ys])
+    ProportionRegression {
+        coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased(), dispersion, n, hits: all.to_u64(), trials: (all + others).to_u64(), df
+        log_likelihood: most - model.best.surprise(), level, spread, model
+    }
+}
+
+priv fn ProportionRegression.method(r: ProportionRegression) -> Method { if r.spread is .Measured { .QuasiBinomial } else { .Binomial } }
+
+/// How many times higher the odds of a hit are for 1 more of the predictor at this position, when the others stay equal. The
+/// statistic is the signed root of the likelihood ratio, divided by that of the dispersion when it is measured.
+pub fn ProportionRegression.odds_ratio_test(r: ProportionRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once: the odds ratio for this much more of each predictor. With products of predictors, this is
+/// how to ask for one at a given value of the other, as in [[Regression.weighted_test]].
+pub fn ProportionRegression.weighted_test(r: ProportionRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, r.method(), .OddsRatio, o)? }
+
+/// Whether the proportion depends on any of the predictors at all.
+pub fn ProportionRegression.overall_test(r: ProportionRegression) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x, _ => Effect.DevianceRSquared(x) }
+}
+
+/// Whether the proportion depends on any of the predictors at these positions, when the others stay equal. This is how to test a
+/// category with several groups as a whole.
+pub fn ProportionRegression.together_test(r: ProportionRegression, at: [u64]) -> Overall fails { Error } {
+    if r.model.dispersion <= 0.0 { fail .NoSpread }
+    let (surprise, df) = r.model.without(at, r.level)?
+    r.model.compared(surprise, df, r.method()) { x, _ => Effect.DevianceRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in
+/// [[Regression.widening]].
+pub fn ProportionRegression.widening(r: ProportionRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The proportion that the model gives for each row, to see which ones are far from it.
+pub fn ProportionRegression.expected(r: ProportionRegression) -> Vec<f64> { [chance(l) for l in r.model.best.logs] }
+
+/// The proportion where the predictors have these values, with its interval.
+pub fn ProportionRegression.proportion_at(r: ProportionRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let e = r.model.log_at(xs, level)?
+    Estimate { value: chance(e.value), error: .None, interval: Interval { low: chance(e.interval.low), high: chance(e.interval.high), level } }
+}

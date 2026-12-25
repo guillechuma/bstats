@@ -15,7 +15,7 @@ pub enum CrosstabMethod { ChiSquared, Fisher }
 pub enum RepeatedMethod { Anova, Friedman }
 /// How much counts vary around their averages.
 @derive(Copy, Eq, Show, cli.Value)
-pub enum Spread { Measured, NegativeBinomial, Poisson }
+pub enum Spread { Measured, NegativeBinomial, Poisson, Binomial }
 /// The commands that a study can be planned for.
 @derive(Copy, Eq, Show, cli.Value, std.Json)
 @std.Json(rename_all: "snake_case")
@@ -54,6 +54,7 @@ Examples (from the repository root):
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no --spread negative-binomial
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes
   bstats fit examples/costs.csv --y cost --amounts --x treatment --x age --at treatment=surgery,age=60
+  bstats fit examples/seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species --at extract=bean,species=O73
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --at 14 --at 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --until 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --within smoker
@@ -255,11 +256,12 @@ pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
-    @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, or with --amounts one with amounts") pub y: str
+    @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, with --amounts one with amounts, or with --of how many of the trials were hits") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
     @cli.Command(help: "y counts how often something happened, such as falls or cells: compare rates (Poisson regression)") pub counts: bool
     @cli.Command(value_name: "COLUMN", help: "With --counts: how long or how much each count is for, such as hours or km") pub per: Option<str>
-    @cli.Command(help: "With --counts: measured takes how much counts vary from the data. negative-binomial is for events in clumps, where high counts vary much more than low ones. poisson takes the events to be independent, and gives p-values that are much too low when they are not", default: "measured") pub spread: Spread
+    @cli.Command(value_name: "COLUMN", help: "y says how many of this many, in every row, such as 7 of 20 seeds that germinated: compare proportions by odds ratios (binomial regression)") pub of: Option<str>
+    @cli.Command(help: "With --counts or --of: measured takes how much y varies from the data. negative-binomial is for events in clumps, where high counts vary much more than low ones. poisson takes the events to be independent, and gives p-values that are much too low when they are not. binomial does the same for the trials of --of", default: "measured") pub spread: Spread
     @cli.Command(help: "y is an amount above 0 whose high values vary more than its low ones, such as a cost, a duration or a concentration: compare how many times higher the mean is (gamma regression)") pub amounts: bool
     @cli.Command(value_name: "COLUMN", help: "y is how long until something happened, and this column says if it did: 1 for yes, or what --is says (Cox regression)") pub event: Option<str>
     @cli.Command(value_name: "COLUMN", help: "With --event: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>

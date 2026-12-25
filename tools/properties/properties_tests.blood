@@ -150,6 +150,27 @@ test "regression of counts" {
     }
 }
 
+test "regression of proportions" {
+    verify.property(seed: 43, trials: 2500) { mut t =>
+        let n = t.pick(12)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let most = [2u64, 9, 1000000, 3000000000000000][t.pick(4)]
+        let trials = [t.uint_span(0, most) for _ in 0..n]
+        let hits = [t.uint_span(0, trials[i]) for i in 0..n]
+        let spread: bstats.TrialSpread = if t.bool() { .Measured } else { .Binomial }
+        t.show("columns", columns)
+        t.show("hits", hits)
+        t.show("trials", trials)
+        t.show("options", o)
+        let r = (try bstats.ProportionRegression.fit(columns, hits, trials, spread)).ok() ?? return true
+        let (at, weights) = (numbers(mut t, columns.len()), numbers(mut t, columns.len()))
+        t.show("at", at)
+        t.show("weights", weights)
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.dispersion >= 0.0 && overall(try r.overall_test()) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
+            && match (try r.proportion_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+    }
+}
+
 test "regression of amounts" {
     verify.property(seed: 41, trials: 2500) { mut t =>
         let n = t.pick(12)

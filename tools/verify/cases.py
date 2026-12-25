@@ -80,6 +80,17 @@ for i in range(100):
     if any(len(set(x))<2 for x in X) or min(y)<=0: continue
     add(f"rand amounts {i} {sh}","amounts",a=y,groups=X,b=[1.0]+[w.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
 r.setstate(state)
+state=r.getstate(); w=random.Random(20261231+SEED)
+for i in range(120):
+    sh=SH[i%5]; k=w.choice([1,2,3,5]); n=w.choice([6,9,12,30,60,200,800]) if k<3 else w.choice([12,20,40,90,200,800]); X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+w.choice([.1,.5])*w.gauss(0,1) for a in X[0]]; X[2]=[float(w.random()<.3) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; most=w.choice([1,8,60,5000]); at=w.choice([-5,-1,0,2]); rho=w.choice([0,0,.05,.3]); N=[w.randint(1,most) for _ in range(n)]
+    P=[1/(1+math.exp(-at-max(-4,min(4,sum((v-u)*(-1)**m*.4 for m,(v,u) in enumerate(zip(row,mid))))))) for row in zip(*X)]
+    if rho: P=[w.betavariate(p*(1/rho-1),(1-p)*(1/rho-1)) for p in P]
+    H=[sum(w.random()<p for _ in range(m)) for p,m in zip(P,N)]
+    if any(len(set(x))<2 for x in X) or sum(H) in (0,sum(N)): continue
+    add(f"rand trials {i} {sh}","trials",name="binomial" if i%3==0 else "measured",groups=X,counts=[H,N],b=[1.0]+[w.choice([-1,0,.5,3]) for _ in X[1:]],tail=T[(i//2)%3],level=L[i%4],q=[u+.5 for u in mid])
+r.setstate(state)
 q=random.Random(84+SEED)
 for i in range(60):
     n=q.choice([4,9,20,60,300]); size=q.choice([.01,1,500]); v=q.choice([.4,1,2.5,20])

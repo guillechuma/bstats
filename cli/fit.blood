@@ -33,12 +33,19 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         if a.category.contains(name) || !t.any_number(t.find(name, "--curve")?) { fail Problem { code: "conflicting_options", at: "--curve", message: "`$name` has names of groups, and a curve needs numbers", suggest: "leave out --curve ${word(name)}" } }
     }
     if a.r#is is .Some(_) && a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "--is is about a yes or no, and --counts about how often something happened", suggest: "leave out one of them" } }
+    if a.of is .Some(of) {
+        let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
+        if other != "" { fail Problem { code: "conflicting_options", at: "--of", message: "$other and --of are different ways to look at `${a.y}`", suggest: if a.bayes { "leave out --bayes. For one row for each trial, there is `bstats proportion --bayes`" } else { "leave out one of them" } } }
+        if of == a.y || a.x.contains(of) { fail Problem { code: "same_column", at: "--of", message: "`$of` is there twice" } }
+    }
     if a.amounts {
         let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
         if other != "" { fail Problem { code: "conflicting_options", at: "--amounts", message: "$other and --amounts are different ways to look at `${a.y}`", suggest: "leave out one of them" } }
     }
     if !a.counts && a.per is .Some(_) { fail Problem { code: "conflicting_options", at: "--per", message: "only counts are for a time or an amount", suggest: "add --counts if `${a.y}` says how often something happened" } }
-    if !a.counts && !(a.spread is .Measured) { fail Problem { code: "conflicting_options", at: "--spread", message: "this is only for counts", suggest: "add --counts if `${a.y}` says how often something happened" } }
+    if a.spread is .Binomial && a.of is .None { fail Problem { code: "conflicting_options", at: "--spread", message: "binomial is for trials", suggest: "add --of with the column that says out of how many" } }
+    if a.of is .Some(_) && !(a.spread is .Measured | .Binomial) { fail Problem { code: "conflicting_options", at: "--spread", message: "with --of this is measured or binomial, and the others are for counts", suggest: "leave out --spread" } }
+    if !a.counts && !(a.spread is .Measured | .Binomial) { fail Problem { code: "conflicting_options", at: "--spread", message: "this is only for counts", suggest: "add --counts if `${a.y}` says how often something happened" } }
     if a.event is .Some(event) {
         if a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "with --event, `${a.y}` says how long until something happened, and with --counts how often it did", suggest: "leave out one of them" } }
         if event == a.y || a.x.contains(event) { fail Problem { code: "same_column", at: "--event", message: "`$event` is there twice" } }
@@ -50,7 +57,7 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
     if a.bayes && a.counts { return believed_rates(t, a)? }
     let places = t.find_each(a.x, "--x")?
     if a.bayes && (a.category.len() > 0 || a.reference.len() > 0 || !t.any_number(places[0])) { fail Problem { code: "conflicting_options", at: "--bayes", message: "`${a.x[0]}` has groups, and this is for a straight line", suggest: "bstats compare FILE --value ${word(a.y)} --by ${word(a.x[0])} --bayes" } }
-    if a.event is .None && a.r#is is .None && !a.counts && !a.amounts && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.event is .None && a.r#is is .None && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places)?
 }
 
@@ -100,6 +107,7 @@ priv const CHANCE: str = "predict the chance of that"
 priv fn note_kind(mut r: Report, y: str, ys: [f64]) {
     if only_yes_or_no(ys) { r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1"); return }
     if !ys.all({ v => v > 0.0 }) && ys.all({ v => is_count(v) }) { r.note("maybe_counts", "`$y` only has whole numbers from 0. A straight line can go below that, and takes large counts to vary as little as small ones", "--counts if `$y` says how often something happened"); return }
+    if ys.all({ v => v >= 0.0 && v <= 1.0 }) { r.note("maybe_proportions", "`$y` is always between 0 and 1. A straight line can go outside, and takes 1 of 2 to say as much as 50 of 100", "--y with how many and --of with out of how many, if `$y` was worked out from those"); return }
     if ys.all({ v => v > 0.0 }) && long_tail(ys) { r.note("maybe_amounts", "`$y` is above 0 with a long tail. A straight line can go below 0, and takes high values to vary as little as low ones", "--amounts if it makes sense to say how many times higher `$y` is") }
 }
 
@@ -121,7 +129,8 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     let r = Report.new()
     let ends: Option<Endings> = if a.event is .Some(event) { .Some(endings(mut r, t, event, a.r#is)?) } else { .None }
     let y = if chosen is .Some(yes) { hits(t, place, yes) } else if ends is .Some(_) { t.numbers(place, "--y")? } else { numbers_or_words(t, place, "--y", CHANCE)? }
-    let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else { [] }
+    // What each count is for, or the trials that the hits are from.
+    let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else if a.of is .Some(name) { t.numbers(t.find(name, "--of")?, "--of")? } else { [] }
     if chosen is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
     let inside: Option<u64> = if a.within is .Some(name) { .Some(t.find(name, "--within")?) } else { .None }
     let numbers: Vec<Vec<Option<f64>>> = []
@@ -168,6 +177,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     if ends is .Some(e) { hazards(mut r, a, e, predictors, i, columns, ys, [e.happened[row] ?? false for row in used], a.strata(t, used, inside))?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
     if a.counts { rates(mut r, a, predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, [t.file_row(row) for row in used])?; return r }
+    if a.of is .Some(of) { proportions(mut r, a, of, predictors, i, columns, ys, [per[row] ?? 0.0 for row in used], [t.file_row(row) for row in used])?; return r }
     if a.amounts {
         note_wait(mut r, t, a.y, .None)
         amounts(mut r, a, predictors, i, columns, ys, [t.file_row(row) for row in used])?
@@ -285,6 +295,50 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
         if a.spread is .Poisson && varies_more(m.dispersion, m.df) { r.note("more_spread", "counts vary ${short(m.dispersion)} times as much as --spread poisson takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
         if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
         note_curved(mut r, ask.predictors, ask.i, ask.columns) { all => (try bstats.PoissonRegression.fit(all, counts, per, spread)).ok() }
+    }
+}
+
+/// The proportion of trials that are hits from the columns, by binomial regression.
+priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, all: Vec<f64>, file_rows: [u64]) fails { Problem } {
+    for row in 0..ys.len() {
+        if !is_count(ys[row]) { fail Problem { code: "not_counts", at: "--y", message: "`${a.y}` is ${given(ys[row])} in row ${file_rows[row]}, and --of needs whole numbers: how many of how many", suggest: "give how many, and not a proportion" } }
+        if !is_count(all[row]) { fail Problem { code: "not_counts", at: "--of", message: "`$of` is ${given(all[row])} in row ${file_rows[row]}, and it has to say out of how many" } }
+        if all[row] == 0.0 { fail Problem { code: "out_of_range", at: "--of", message: "`$of` is 0 in row ${file_rows[row]}, which says nothing about a proportion", suggest: "--where ${quoted("$of>0")} to leave such rows out" } }
+        if ys[row] > all[row] { fail Problem { code: "out_of_range", at: "--y", message: "row ${file_rows[row]} has ${given(ys[row])} of ${given(all[row])}, which is more than all", suggest: "check that row, and that --y and --of are the right way around" } }
+    }
+    r.numbers.push(try { summary(of, Group { name: "", missing: 0, values: all.clone() })? } catch { e => fail explained(e, "--of") })
+    let what = "${a.y} of $of"
+    if ys.all({ y => y == 0.0 }) || (for row in 0..ys.len() { if ys[row] < all[row] { break false } } else { true }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is ${if ys[0] == 0.0 { "0" } else { "all of `$of`" }} in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
+    let (hits, trials) = ([y.to_u64() for y in ys], [x.to_u64() for x in all])
+    let spread: bstats.TrialSpread = if a.spread is .Binomial { .Binomial } else { .Measured }
+    let m = try { bstats.ProportionRegression.fit(columns, hits, trials, spread)? } catch {
+        bstats.Error.Separated { at } => {
+            let (who, p) = blamed(predictors, i, at)
+            fail Problem { code: "separated", at: "--x", message: "some rows that these columns set apart have none, or all, of `$of`. $who does most of it, so its odds ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats describe --column ${word(a.y)} --by ${word(p.name)}` shows the numbers" } else { "leave it out" } }
+        }
+        e => fail not_fitted(e, predictors, i, columns.len())
+    }
+    if spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give the proportion exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "Any difference in the odds of $what", of: what.clone(), ratio: "odds ratio" }
+    answer(mut r, a, m, says, predictors, i)?
+    let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
+    r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}. ${effect_text(found.effect)}. Rows vary ${short(m.dispersion)} times as much as with independent trials", found: move found })
+    r.binomial = .Some(BinomialModel { hits: m.hits, trials: m.trials, n: m.n, intercept: at_zero(m.intercept, m.coefficients, predictors, i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
+    if trials.all({ x => x == 1 }) { r.note("single_trials", "every row is about 1 of `$of`, so there is nothing that trials in a row can have in common", "--is 1 instead of --of") }
+    if spread is .Binomial && varies_more(m.dispersion, m.df) { r.note("more_spread", "rows vary ${short(m.dispersion)} times as much as --spread binomial takes for granted, so these p-values are too low and intervals too narrow", "leave out --spread") }
+    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better, and more of `$of` in each row don't make up for that", "use fewer --x columns") }
+    let fewer = std.num.min(m.hits, m.trials - m.hits)
+    if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only $fewer ${if fewer == m.hits { "with" } else { "without" }} `${a.y}` for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better", "use fewer --x columns") }
+    let chances = m.expected()
+    let off = [{ let mean = all[row] * chances[row]; if mean > 0.0 && chances[row] < 1.0 { (ys[row] - mean) / mean * (ys[row] - mean) / (1.0 - chances[row]) } else { 0.0 } } for row in 0..ys.len()]
+    let most: u64 = 0
+    for row in 0..off.len() { if off[row] > off[most] { most = row } }
+    // With few rows there is always one that has most of it.
+    if m.n >= 10 && m.dispersion > 1.5 && off[most] > 0.5 * bstats.sum(off) { r.note("one_row", "row ${file_rows[most]} alone makes most of the dispersion: it has ${given(ys[most])} of ${given(all[most])}, and the model gives ${percent(chances[most])}", "check that row. If it is right, a straight relation may not fit") }
+    note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { more => (try bstats.ProportionRegression.fit(more, hits, trials, spread)).ok() }
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), proportion: .Some(m.proportion_at(xs, a.level)?), of: "${a.y} of $of" } } catch { e => fail explained(e, "--at") })
     }
 }
 
@@ -411,6 +465,7 @@ priv fn listed_or(a: FitArgs) -> str {
     let names = a.x.clone()
     names.push(a.y.clone())
     if a.per is .Some(unit) { names.push(unit.clone()) }
+    if a.of is .Some(of) { names.push(of.clone()) }
     if a.event is .Some(event) { names.push(event.clone()) }
     if a.within is .Some(name) { names.push(name.clone()) }
     if names.len() == 2 { "`${names[0]}` or for `${names[1]}`" } else { "one or more of ${listed(names)}" }
@@ -489,6 +544,13 @@ impl Fitted for bstats.PoissonRegression {
     fn part(m: bstats.PoissonRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
     fn wider(m: bstats.PoissonRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
     fn many(m: bstats.PoissonRegression) -> u64 { m.coefficients.len() }
+}
+
+impl Fitted for bstats.ProportionRegression {
+    fn change(m: bstats.ProportionRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.ProportionRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.ProportionRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.ProportionRegression) -> u64 { m.coefficients.len() }
 }
 
 impl Fitted for bstats.GammaRegression {

@@ -1,6 +1,7 @@
-"""Logistic, Poisson, negative binomial and gamma regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
+"""Logistic, binomial, Poisson, negative binomial and gamma regression with 18 digits, by other steps than bstats: normal equations on scaled columns, and each
 end of an interval as one system of equations (Venzon and Moolgavkar). Used by update_test_answers.py and verify."""
 import math
+import mpmath
 import numpy as np
 from scipy import stats
 
@@ -49,6 +50,21 @@ class Amounts:
         with np.errstate(over="ignore", invalid="ignore"):
             times = np.exp(t)
             return -(np.expm1(t) - t).sum(), X.T @ np.expm1(t), (X * times[:, None]).T @ X
+
+
+class Trials:
+    """Hits and misses, and whether their spread is measured."""
+    def __init__(self, hits, trials, measured):
+        self.hits, self.all, self.measured = np.array(hits, L), np.array(trials, L), measured
+        self.misses = self.all - self.hits
+        with mpmath.workdps(40): self.usual = np.array([L(mpmath.nstr(mpmath.loggamma(n + 1) - mpmath.loggamma(h + 1) - mpmath.loggamma(n - h + 1), 25)) for h, n in zip(hits, trials)], L)
+
+    def look(self, X, beta):
+        t = X @ beta
+        with np.errstate(over="ignore", invalid="ignore"):
+            hit, miss = 1 / (1 + np.exp(-t)), 1 / (1 + np.exp(t))
+            each = self.usual - self.hits * np.logaddexp(L(0), -t) - self.misses * np.logaddexp(L(0), t)
+            return each.sum(), X.T @ (self.hits * miss - self.misses * hit), (X * (self.all * hit * miss)[:, None]).T @ X
 
 
 class Clumps(Counts):
@@ -244,6 +260,10 @@ def clumped(columns, events, exposure, level, tail, q, some, weights=None):
     return model(columns, Clumps(events, exposure), level, tail, q, some, weights)
 
 
+def binomial(columns, hits, trials, measured, level, tail, q, some, weights=None):
+    return model(columns, Trials(hits, trials, measured), level, tail, q, some, weights)
+
+
 def gamma(columns, values, level, tail, q, some, weights=None):
     return model(columns, Amounts(values), level, tail, q, some, weights)
 
@@ -270,6 +290,13 @@ def model(columns, y, level, tail, q, some, weights):
             _, null, _ = y.best(ones)
             out["clumping"] = y.best(design)[2]
             out["dispersion"] = ((e - mean) ** 2 / mean / (1 + out["clumping"] * mean)).sum() / (n - k - 1)
+        if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
+    elif isinstance(y, Trials):
+        log = lambda v, of: np.log(np.where(v > 0, v / of, 1))
+        top = (y.usual + y.hits * log(y.hits, y.all) + y.misses * log(y.misses, y.all)).sum()
+        null = parts(ones, y, np.log(y.hits.sum(keepdims=True) / y.misses.sum()))[0]
+        hit = 1 / (1 + np.exp(-(design @ beta)))
+        out["dispersion"] = ((y.hits - y.all * hit) ** 2 / (y.all * hit * (1 - hit))).sum() / (n - k - 1)
         if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
     elif isinstance(y, Amounts):
         null = parts(ones, y, np.log(np.exp(y.logs).mean(keepdims=True)))[0]

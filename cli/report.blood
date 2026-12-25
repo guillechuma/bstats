@@ -197,6 +197,11 @@ pub struct NegativeBinomialModel { events: u64, n: u64, @std.Json(omit_empty) pe
 @derive(Copy, std.Json)
 pub struct GammaModel { n: u64, intercept: f64, r_squared: f64, variation: f64, df: f64 }
 
+/// How well several predictors together give the proportion of trials that are hits. `intercept` is a log of odds, and `dispersion`
+/// how many times as much hits vary around it as those of independent trials would.
+@derive(Copy, std.Json)
+pub struct BinomialModel { hits: u64, trials: u64, n: u64, intercept: f64, r_squared: f64, dispersion: f64, df: f64 }
+
 /// How well several predictors together say who has an event first.
 @derive(Copy, std.Json)
 pub struct CoxModel { events: u64, n: u64, r_squared: f64, concordance: f64 }
@@ -242,7 +247,7 @@ pub struct Counts {
 }
 
 @derive(std.Json)
-pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) waiting: Option<bstats.Estimate> = .None, @std.Json(omit_empty) after: Option<f64> = .None, @std.Json(omit_empty) of: str = "" }
+pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) proportion: Option<bstats.Estimate> = .None, @std.Json(omit_empty) waiting: Option<bstats.Estimate> = .None, @std.Json(omit_empty) after: Option<f64> = .None, @std.Json(omit_empty) of: str = "" }
 
 /// Whether the values of a group, or all of them, look normally distributed.
 @derive(std.Json)
@@ -282,6 +287,7 @@ pub struct Report {
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
     @std.Json(omit_empty) negative_binomial: Option<NegativeBinomialModel> = .None
     @std.Json(omit_empty) gamma: Option<GammaModel> = .None
+    @std.Json(omit_empty) binomial: Option<BinomialModel> = .None
     @std.Json(omit_empty) cox: Option<CoxModel> = .None
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
@@ -519,6 +525,7 @@ fn Report.to_text(r: Report) -> str {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
         if p.waiting is .Some(e) { let wide = width_of(e); parts.push("At ${p.at}: ${percent_within(e.value, wide)} still without ${p.of} after ${given(p.after ?? 0.0)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }
         let place = if p.x is .Some(x) { given(x) } else { p.at.clone() }
+        if p.proportion is .Some(e) { let wide = width_of(e); parts.push("At $place: ${p.of} is ${percent_within(e.value, wide)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }
         if p.mean is .Some(m) && p.next is .None { let wide = width_of(m); parts.push("At $place: a mean ${p.of} of ${within(m.value, wide)} ${interval_text(m.interval) { x => within(x, wide) }}") }
         if p.chance is .Some(c) { let wide = width_of(c); parts.push("At $place: a chance of ${percent_within(c.value, wide)} ${interval_text(c.interval) { x => percent_within(x, wide) }}") }
         let (m, n) = (p.mean ?? continue, p.next ?? continue)

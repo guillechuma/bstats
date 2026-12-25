@@ -188,6 +188,27 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("log.at.high", m.interval.high)
             if c.b.len() > 0 { let at: Vec<u64> = [x.to_u64() for x in c.b]; o.overall("log.some", try r.together_test(at)) }
         }
+        // `counts` has the hits and the trials, `b` the weights of a sum, and `name` how the spread is found.
+        "trials" => {
+            let r = match (try bstats.ProportionRegression.fit(c.groups, c.counts[0], c.counts[1], if c.name == "binomial" { .Binomial } else { .Measured })) { .Ok(r) => r, .Err(e) => { o.errors.push("trials ${e.code()}"); return } }
+            o.put("tri.intercept", r.intercept)
+            o.put("tri.r2", r.r_squared)
+            o.put("tri.log", r.log_likelihood)
+            o.put("tri.dispersion", r.dispersion)
+            o.overall("tri.all", try r.overall_test())
+            for i in 0..c.groups.len() {
+                o.put("tri.x$i.log", r.coefficients[i])
+                o.finding("tri.x$i", try r.odds_ratio_test(i, t))
+                o.put("tri.wider$i", r.widening([i])?)
+            }
+            o.finding("tri.sum", try r.weighted_test(c.b, t))
+            let m = r.proportion_at(c.q, c.level)?
+            o.put("tri.at.value", m.value)
+            o.put("tri.at.low", m.interval.low)
+            o.put("tri.at.high", m.interval.high)
+            let k = c.groups.len()
+            if k > 1 { o.overall("tri.some", try r.together_test([k - 2, k - 1])) }
+        }
         // `a` has the values and `b` the weights of a sum.
         "amounts" => {
             let r = match (try bstats.GammaRegression.fit(c.groups, c.a)) { .Ok(r) => r, .Err(e) => { o.errors.push("amounts ${e.code()}"); return } }

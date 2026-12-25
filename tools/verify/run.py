@@ -53,6 +53,8 @@ PROGRAM = [
     "relate cars.csv --x mpg --y qsec --bayes --prior 0.5 --margin 0.2", "fit cars.csv --x qsec --y mpg --bayes --margin 0.5", "fit cars.csv --y carb --counts --per wt --x cyl --category cyl --bayes --prior 2,1",
     "fit warp.csv --y breaks --counts --spread negative-binomial --x wool --x tension --at wool=B,tension=M",
     "fit warp.csv --y breaks --amounts --x wool --x tension --at wool=B,tension=M",
+    "fit seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species",
+    "fit seeds.csv --y germinated --of seeds --spread binomial --x extract --x species --at extract=bean,species=O73",
 ]
 
 
@@ -94,6 +96,7 @@ options.add_argument("--seed", type=int, action="append", default=[], help="also
 options = options.parse_args()
 start = time.time()
 for folder in ("nist", "rlib", "csv"): (WORK / folder).mkdir(parents=True, exist_ok=True)
+shutil.copy(ROOT / "examples" / "seeds.csv", WORK / "csv")
 with ThreadPoolExecutor(8) as pool:
     fetch()
     if any(not (WORK / "rlib" / p).exists() for p in PACKAGES):

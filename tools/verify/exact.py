@@ -4,7 +4,7 @@ from fractions import Fraction as F
 from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
-from likelihood import clumped, gamma, logistic, poisson
+from likelihood import binomial, clumped, gamma, logistic, poisson
 import survival, bayes
 from settle import is_end
 from assumptions import shapiro, levene, change
@@ -23,6 +23,11 @@ def counted(c):
     y=np.array(c["counts"][0]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); none,some=X[y==0],X[y>0]; per=c["a"] or [1.0]*len(y); k=len(c["groups"])
     split=len(none)>0 and linprog(none.sum(0),A_ub=np.vstack([none,-none]),b_ub=np.r_[np.zeros(len(none)),np.ones(len(none))],A_eq=some,b_eq=np.zeros(len(some)),bounds=(None,None)).fun<-1e-6
     return split,{} if split else (lambda *v:clumped(*v[:3],*v[4:]) if c["name"]=="clumped" else poisson(*v))(c["groups"],c["counts"][0],per,c["name"]!="poisson",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
+def tried(c):
+    # Without an end when some direction leaves every row with both hits and misses alone, and suits all the others.
+    h,n=(np.array(v) for v in c["counts"]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); k=len(c["groups"]); mixed=(h>0)&(h<n); Z=(X*np.where(h>0,1,-1)[:,None])[~mixed]
+    split=len(Z)>0 and linprog(-Z.sum(0),A_ub=np.vstack([-Z,Z]),b_ub=np.r_[np.zeros(len(Z)),np.ones(len(Z))],A_eq=X[mixed] if mixed.any() else None,b_eq=np.zeros(mixed.sum()) if mixed.any() else None,bounds=(None,None)).fun<-1e-6
+    return split,{} if split else binomial(c["groups"],*c["counts"],c["name"]!="binomial",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def amounts(c): k=len(c["groups"]); return gamma(c["groups"],c["a"],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
@@ -83,6 +88,7 @@ def smooth(c):
 several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
+drawn=[c for c in C.values() if c["kind"]=="trials"]; parted=pool.map(tried,drawn,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
 believed=[c for c in C.values() if c["kind"] in("beliefs","parts","relations","slopes","rates")]; posteriors=pool.map(belief,believed,chunksize=2)
@@ -224,7 +230,7 @@ for i,c in C.items():
         g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep); judge(i,"rm.df2",(k-1)*(n-1)*ep)
         if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
-for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]:
+for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]+[(c,v,"tri.") for c,v in zip(drawn,parted)]:
     i=c["id"]
     # Refused because rounding hides the answer, which is no claim about a split.
     if i in flat: assert not split,f"{i}: bstats says too_flat, and it is split"; continue

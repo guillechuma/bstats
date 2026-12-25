@@ -247,8 +247,12 @@ _Avoid_: Relative risk, times as fast
 Of a hazard ratio: the same at every time. One that isn't is an average over the time that subjects were seen.
 _Avoid_: Proportional hazards
 
+**Trial**:
+One of the tries that a row is about, which was a **hit** or a miss, such as one of 20 seeds that germinated or not.
+_Avoid_: Attempt, success and failure, and using it for a clinical study
+
 **Dispersion**:
-How many times as much counts vary around what a model gives as independent events would. 1 is as much. More means that events come in clumps, or that a predictor is missing.
+How many times as much counts vary around what a model gives as independent events would, or hits as those of independent trials. 1 is as much. More means that events come in clumps, that trials of one row have something in common, or that a predictor is missing.
 _Avoid_: Overdispersion, which is only when it is above 1
 
 **Clump**:
