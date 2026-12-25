@@ -826,6 +826,25 @@ data["trials"] = [
     in_trials("rows far away", [[6.0, 1.0, 1.0, 6.0, 6.0, 5.0, 5.0, 3.0, 1.0, 3.0, 2.0, 6.0], [6.098, 0.94744, -0.17393, 5.708, 5.8625, 4.9605, 5.0495, 3.0958, 1.4534, 2.9368, 2.7495, 6.1679], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]], [], 0, [5, 7, 2, 6, 4, 8, 7, 8, 1, 2, 4, 7], hits=[3, 7, 2, 5, 4, 8, 7, 5, 1, 2, 4, 7]),
     in_trials("few rows", [[1.0, 2.0, 3.0, 4.0, 5.0]], [], 0, [3, 20, 1, 9, 12], hits=[1, 4, 0, 6, 11], level=0.8),
 ]
+
+def simulated(name, xs, above, level):
+    """What `xs` say when each is a draw of a simulation."""
+    n, m, hits = len(xs), stats.ttest_1samp(xs, 0).confidence_interval(level), sum(x > above for x in xs)
+    share, places = stats.binomtest(hits, n).proportion_ci(level, "wilson"), []
+    for p in (0.02, 0.1, 0.5, 0.75, 0.97):
+        i = stats.quantile_test(xs, p=p).confidence_interval(level)
+        places.append([p, None, None, None] if math.isnan(i.low) or math.isnan(i.high) else [p, float(np.quantile(xs, p)), float(i.low), float(i.high)])
+    return {"name": name, "xs": xs, "above": above, "level": level, "mean": [float(np.mean(xs)), float(stats.sem(xs)), float(m.low), float(m.high)],
+            "chance": [hits / n, math.sqrt(hits * (n - hits) / n) / n, float(share.low), float(share.high)], "places": places}
+
+
+own = random.Random(5)
+data["simulations"] = [
+    simulated("a normal distribution", [own.gauss(10, 3) for _ in range(500)], 12, 0.95),
+    simulated("a long tail", [own.lognormvariate(0, 2) for _ in range(300)], 5, 0.9),
+    simulated("whole numbers", [float(own.randint(0, 6)) for _ in range(400)], 5, 0.99),
+    simulated("few draws", [own.random() for _ in range(100)], 0.98, 0.95),
+]
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
     later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]

@@ -177,7 +177,15 @@ _Avoid_: Using it for the histogram of a sample
 
 **Random value**:
 A number drawn from a distribution. The same seed gives the same ones.
-_Avoid_: Sample, simulation
+_Avoid_: Sample
+
+**Simulation**:
+Letting something with chance in it happen many times by given rules, to see what to expect. Each time is a **draw**.
+_Avoid_: Monte Carlo, iteration, replicate, and trial, which is a hit or a miss
+
+**Simulation error**:
+How far an answer can be from what endlessly many draws would give. It says nothing about whether the rules describe the real thing.
+_Avoid_: Using it for the uncertainty of data
 
 **Fitted**:
 Of a distribution: with the parameters that make the data as likely as possible. It says nothing about whether it describes them well.

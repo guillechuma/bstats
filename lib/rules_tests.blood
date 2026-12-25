@@ -1137,3 +1137,45 @@ test "other priors for a proportion can expect what is seen" {
     // Around a half that is the flat one, and for something that never happens there is none.
     assert pairs(flat, .Some(0.5)).len() == 2 && pairs(flat, .Some(0.0)).len() == 2 && pairs(flat, .Some(1.0)).len() == 2
 }
+
+test "simulations hold what is known exactly" {
+    // A quarter of a circle in a square.
+    let circle = simulate { r => let (x, y) = (r.unit(), r.unit()); if x * x + y * y < 1.0 { 4.0 } else { 0.0 } }?
+    assert circle.mean()?.interval.contains(std.f64.PI) && circle.chance { x => x > 0.0 }?.interval.contains(std.f64.PI / 4.0)
+    // The largest of 5 values between 0 and 1 is below x with probability x^5, and 5/6 on average.
+    let largest = simulate { r => [r.unit() for _ in 0..5].fold(0.0) { a, b => a.max(b) } }?
+    assert largest.mean()?.interval.contains(5.0 / 6.0)
+    for p in [0.01f64, 0.2, 0.5, 0.95, 0.999] { assert largest.quantile(p)?.interval.contains(std.f64.pow(p, 0.2)) }
+    // How often a test finds a difference is its power.
+    let found = simulate(ResampleOptions { draws: 4000 }) { r => mean_test([0.8 + r.normal() for _ in 0..15])?.p }?
+    let power = mean_power(0.8, 15)?
+    assert found.chance { p => p < 0.05 }?.interval.contains(power)
+    assert circle == simulate { r => let (x, y) = (r.unit(), r.unit()); if x * x + y * y < 1.0 { 4.0 } else { 0.0 } }?
+}
+
+test "simulation intervals hold the truth as often as they say" {
+    let (mean, chance, middle, high) = (0u64, 0u64, 0u64, 0u64)
+    for seed in 0..1000u64 {
+        let s = simulate(ResampleOptions { seed, draws: 200, level: 0.9 }) { r => dist.Exponential { mean: 1.0 }.draw(mut r) }?
+        if s.mean()?.interval.contains(1.0) { mean += 1 }
+        if s.chance({ x => x > 2.0 })?.interval.contains((-2.0f64).exp()) { chance += 1 }
+        if s.quantile(0.5)?.interval.contains(2.0f64.ln()) { middle += 1 }
+        if s.quantile(0.9)?.interval.contains(10.0f64.ln()) { high += 1 }
+    }
+    for held in [mean, chance, middle, high] { assert dbg(held) >= 870 && held <= 945 }
+}
+
+test "simulations without an answer say so" {
+    let never = simulate { _ => 0.0 }?
+    let chance = never.chance { x => x > 0.0 }?
+    assert (try never.mean()) is .Err(.NoSpread) && chance.value == 0.0 && chance.error is .None && chance.interval.high > 0.0
+    let few = simulate(ResampleOptions { draws: 1000 }) { r => r.unit() }?
+    assert (try few.quantile(0.9999)) is .Err(.TooFew { need: 36887, got: 1000 }) && (try few.quantile(1.0)) is .Err(.OutOfRange) && (try few.quantile(1.0e-300)) is .Err(.TooFew)
+    assert (try few.draws_for(0.0)) is .Err(.OutOfRange) && (try simulate(ResampleOptions { draws: 5 }) { r => r.unit() }) is .Err(.OutOfRange)
+    assert (try simulate { r => 1.0 / (r.unit() * 0.0) }) is .Err(.NotFinite)
+    // An error of the closure comes out as it is.
+    assert (try simulate { _ => mean_test([1.0])?.p }) is .Err(.TooFew { need: 2, got: 1 })
+    // Four times as many draws for half the error.
+    let error = few.mean()?.error ?? 0.0
+    assert few.draws_for(error / 2.0)? >= 3999 && few.draws_for(error / 2.0)? <= 4001
+}

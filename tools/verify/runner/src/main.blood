@@ -117,6 +117,9 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("iqr", s.iqr())
             o.put("outliers", s.outliers().len().to_f64())
             for i in 0..c.q.len() { o.put("q$i", s.quantile(q[i])) }
+            // The values as draws of a simulation.
+            let drawn = bstats.Simulation { values: s.clone(), level: c.level }
+            for i in 0..c.q.len() { if (try drawn.quantile(q[i])) is .Ok(e) { o.put("sim.low$i", e.interval.low); o.put("sim.high$i", e.interval.high) } }
             let edges = s.round_edges()
             let counts = s.counts_between(edges)?
             for i in 0..edges.len() { o.put("edge$i", edges[i]) }

@@ -22,6 +22,9 @@ def run(c):
             put("scipy",se=stats.sem(a),mad=stats.median_abs_deviation(a),skew=stats.skew(a,bias=False),kurt=stats.kurtosis(a,bias=False),**{f"rank{i}":v for i,v in enumerate(stats.rankdata(a)[:60])})
             if a.min()>0: put("scipy",geo__value=stats.gmean(a),geo__sd=stats.gstd(a))
             s=pd.Series(a); put("pandas",skew=s.skew(),kurt=s.kurt())
+            for i,p in enumerate(q):
+                ci=stats.quantile_test(a,p=p).confidence_interval(lv)
+                if np.isfinite([ci.low,ci.high]).all(): put("scipy",**{f"sim__low{i}":ci.low,f"sim__high{i}":ci.high})
         go(d)
     elif k=="one":
         def d():

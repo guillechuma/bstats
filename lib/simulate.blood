@@ -1,0 +1,69 @@
+/// What to expect of something with chance in it, by letting it happen many times (Monte Carlo).
+namespace bstats
+
+/// What every draw of a simulation gave. Its answers come with their simulation error, which gets half as large with four times as many
+/// draws. That is only about chance in the draws: rules that don't describe the real thing give a wrong answer with a small error.
+///
+///     let s = bstats.simulate { r => price.draw(mut r) * orders.draw(mut r).to_f64() }?
+///     s.mean()?                       // what it comes to on average
+///     s.chance { x => x > 1.0e6 }?    // how often it is above a million
+///     s.quantile(0.95)?               // what it stays below 95% of the time
+@derive(Eq, Show)
+pub struct Simulation {
+    /// From low to high.
+    pub values: Sorted
+    /// Of all intervals.
+    pub level: f64 = 0.95
+}
+
+/// Lets `once` happen for every draw, with random numbers from its argument. The same seed always gives the same answer.
+///
+/// To compare two plans, let `once` work out both with the same random numbers and give the difference: that has far less error than two
+/// simulations. When `once` fails, so does this.
+pub fn simulate(o: ResampleOptions = ResampleOptions {}, once: (mut std.rand.Rng) -> f64 fails E) -> Simulation fails { Error, E } {
+    check_draws(o)?
+    let r = std.rand.seeded(o.seed)
+    let values = Vec.with_capacity<f64>(o.draws)
+    for _ in 0..o.draws { values.push(once(mut r)?) }
+    Simulation { values: Sorted.from_vec(move values)?, level: o.level }
+}
+
+/// The average. Fails with `.NoSpread` when all draws are equal, since something rare may just not have happened yet: [[Simulation.chance]]
+/// says how likely that can be.
+///
+/// The interval counts on draws that are not dominated by a few huge ones. When the real average is infinite or doesn't exist, as with
+/// a Cauchy distribution, this gives a number that never settles, and a quantile is the better question.
+pub fn Simulation.mean(s: Simulation) -> Estimate fails { Error } { mean_test(s.values.as_slice(), level: s.level)?.estimate }
+
+/// How often something is true of a draw. When it never or always was, the interval still says how likely it can be, and there is no
+/// standard error.
+pub fn Simulation.chance(s: Simulation, happens: f64 -> bool) -> Estimate fails { Error } {
+    let (hits, n) = (0u64, s.values.len())
+    for x in s.values.as_slice() { if happens(x) { hits += 1 } }
+    let value = hits.to_f64() / n.to_f64()
+    let error: Option<f64> = if hits == 0 || hits == n { .None } else { .Some((value * (1.0 - value) / n.to_f64()).sqrt()) }
+    Estimate { value, error, interval: wilson_interval(hits, n, level: s.level)? }
+}
+
+/// The value with a share `p` of what can happen below it. The interval goes from one draw to another and holds for any distribution.
+/// Fails with `.TooFew` when there are too few draws to have one on both sides, as for 0.9999 with 1,000 draws.
+pub fn Simulation.quantile(s: Simulation, p: f64) -> Estimate fails { Error } {
+    check_share("p", p)?
+    check_share("level", s.level)?
+    let (n, out) = (s.values.len(), (1.0 - s.level) / 2.0)
+    let need = (out.ln() / std.f64.log1p(-p.min(1.0 - p))).ceil().min(MOST.to_f64()).to_u64()
+    if n < need { fail .TooFew { need, got: n } }
+    // How many draws are below the real quantile follows a binomial distribution.
+    let below = dist.Binomial { trials: n, p }
+    let first = std.num.max(below.quantile(out) ?? 1, 1)
+    let last = std.num.min((below.upper_quantile(out) ?? n) + 1, n)
+    let values = s.values.as_slice()
+    Estimate { value: s.values.quantile(p), error: .None, interval: Interval { low: values[first - 1], high: values[last - 1], level: s.level } }
+}
+
+/// About how many draws give the average a standard error of `error`.
+pub fn Simulation.draws_for(s: Simulation, error: f64) -> u64 fails { Error } {
+    if !(error > 0.0 && error.is_finite()) { fail .OutOfRange { name: "error", value: error, low: 0.0, high: std.f64.INFINITY } }
+    let times = (s.mean()?.error ?? 0.0) / error
+    std.num.max((s.values.len().to_f64() * times * times).min(MOST.to_f64()).ceil().to_u64(), 1)
+}

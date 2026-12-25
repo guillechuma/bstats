@@ -33,6 +33,9 @@ struct ClumpsCase { name: str, columns: Vec<Vec<f64>>, counts: Vec<u64>, exposur
 struct AmountsCase { name: str, columns: Vec<Vec<f64>>, values: Vec<f64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
 struct TrialsCase { name: str, columns: Vec<Vec<f64>>, hits: Vec<u64>, trials: Vec<u64>, spread: TrialSpread, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
+/// `mean` and `chance` have the value, its error and the interval. `places` have a share, and the value and interval if there are enough draws.
+@derive(std.Json)
+struct SimulationCase { name: str, xs: Vec<f64>, above: f64, level: f64, mean: Vec<f64>, chance: Vec<f64>, places: Vec<Vec<Option<f64>>> }
 /// A weighted sum of the coefficients of `a`, `b`, their products and `others`.
 @derive(std.Json)
 struct SumCase { name: str, kind: str, a: Vec<Vec<f64>>, b: Vec<Vec<f64>>, others: Vec<Vec<f64>>, ys: Vec<f64>, weights: Vec<f64>, tail: dist.Tail, level: f64, want: Want, some: Vec<f64> }
@@ -71,7 +74,7 @@ struct PartsCase { hits: Vec<u64>, prior: Vec<f64>, level: f64, against: Option<
 @derive(std.Json)
 struct KnownCase { kind: str, a: Vec<f64>, b: Vec<f64>, events: Vec<u64>, exposure: Vec<f64>, prior: Vec<f64>, level: f64, against: f64, margin: Option<f64>, factor: Option<f64>, want: Vec<f64> }
 @derive(std.Json)
-struct Answers { known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -91,6 +94,23 @@ priv fn matches(what: str, f: Finding, w: Want) -> bool {
         near("$what low", i.low, w.low ?? std.f64.NEG_INFINITY), near("$what high", i.high, w.high ?? std.f64.INFINITY)
     ]
     !parts.contains(false)
+}
+
+test "simulations match SciPy" {
+    for c in answers()?.simulations {
+        let s = Simulation { values: Sorted.from_slice(c.xs)?, level: c.level }
+        for (what, e, want) in [("mean", s.mean()?, c.mean.clone()), ("chance", s.chance { x => x > c.above }?, c.chance.clone())] {
+            let got = [e.value, e.error ?? 0.0, e.interval.low, e.interval.high]
+            for i in 0..4 { assert near("${c.name} $what $i", got[i], want[i]) }
+        }
+        for place in c.places {
+            let p = place[0] ?? 0.0
+            match (try s.quantile(p)) {
+                .Ok(e) => { assert near("${c.name} at $p", e.value, place[1] ?? -1.0) && near("${c.name} low at $p", e.interval.low, place[2] ?? -1.0) && near("${c.name} high at $p", e.interval.high, place[3] ?? -1.0) }
+                .Err(_) => { assert place[1] is .None }
+            }
+        }
+    }
 }
 
 test "summaries match pandas and NumPy" {

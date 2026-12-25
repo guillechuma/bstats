@@ -80,7 +80,10 @@ writes that sentence, because it is what people copy into reports.
 | A posterior is described by its median | The mean of a t distribution doesn't exist for 2 values, and the peak changes with the scale |
 | Models that need random walks (MCMC) are left out | Whether such a run has settled can't be decided for sure, so a wrong answer would look like a right one |
 | Silverman's rule for the width of a density | It is a formula that anyone can check, and R's default. It flattens several peaks, so there is `--width` |
-| Fixed seed for resampling | The same data gives the same answer |
+| Fixed seed for resampling and simulations | The same question gives the same answer |
+| A simulation is given as a closure, and only in the library | It can be anything, also something that uses the tests here. The program would need a language of its own for that |
+| The average of equal draws is an error | Something rare that didn't happen yet would be 0 give or take 0. `chance` gives an interval that says how likely it can still be |
+| Quantiles of a simulation have an interval from one draw to another | It holds for every distribution. With 100 to 1,000 draws from an exponential distribution, 95% intervals for its median and its 0.9 quantile held the truth 95% to 97% of the time |
 
 ## Numbers
 

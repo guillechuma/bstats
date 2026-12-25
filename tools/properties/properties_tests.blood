@@ -508,6 +508,24 @@ test "fitted distributions" {
     }
 }
 
+test "simulation" {
+    verify.property(seed: 44, trials: 300) { mut t =>
+        let xs = numbers(mut t, t.pick(9) + 1)
+        t.show("xs", xs)
+        let p = t.pick(1001).to_f64() / 1000.0
+        t.show("p", p)
+        let o = bstats.ResampleOptions { draws: 100 + t.pick(200), seed: t.pick(5) }
+        match (try bstats.simulate(o) { r => xs[r.below(xs.len())] }) {
+            .Err(_) => true
+            .Ok(s) => {
+                let chance = match (try s.chance { x => x > xs[0] }) { .Ok(e) => sane(e) && e.interval.contains(e.value), .Err(_) => false }
+                let place = match (try s.quantile(p)) { .Ok(e) => sane(e) && e.interval.contains(e.value), .Err(_) => true }
+                chance && place && (match (try s.mean()) { .Ok(e) => sane(e), .Err(_) => true }) && (match (try s.draws_for(0.1)) { .Ok(n) => n >= 1, .Err(_) => true })
+            }
+        }
+    }
+}
+
 test "resampling" {
     verify.property(seed: 14, trials: 300) { mut t =>
         let (n, m) = (t.pick(9), t.pick(9))

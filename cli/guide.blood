@@ -376,7 +376,20 @@ The parts the tests are made of are there to build with:
 | `products` | Columns that let one predictor depend on another. `weighted_test` of any regression then gives what it does at some place |
 | `Orthogonal` | Least squares and overlap for columns of your own |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |
+| `simulate` | Let something with chance in it, given as a closure, happen many times. `mean`, `chance` and `quantile` of the `Simulation` come with their simulation error, and `draws_for` says how many draws a smaller one takes |
 | `adjust`, `wilson_interval`, `special` | Corrections, proportions, and gamma and beta functions |
+
+A simulation of what a day brings in, with 20 orders on average that are each about 50:
+
+```blood
+let s = bstats.simulate { r =>
+    let orders = bstats.dist.Poisson { mean: 20.0 }.draw(mut r)
+    bstats.sum([bstats.dist.Gamma { shape: 2.0, scale: 25.0 }.draw(mut r) for _ in 0..orders])
+}?
+s.chance { x => x < 500.0 }?   // how often a day is below 500, and how sure that is
+```
+
+It is also the way to the power of a test that has no function for it: give the p-value of made-up data, and ask for the chance that it is below 0.05.
 
 `blood map --sig 'bstats.*'` lists every signature.
 """

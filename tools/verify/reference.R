@@ -13,7 +13,7 @@ run <- function(c) { o <- list(); lib <- "R"
   ends <- function(pairs, below, ci) { q <- (1-lv)/(if (t=="two.sided") 2 else 1); k <- which(abs(below(0:(length(pairs)-1)) - q) < 1e-12); if (length(k)) ifelse(is.finite(ci), c(pairs[k[1]], rev(pairs)[k[1]]), ci) else ci }
   dec <- if (length(a)) max(abs(a - round(a, 6))) == 0 else FALSE
   if (k=="describe") { put(mean=mean(a), var=var(a), sd=sd(a), se=sd(a)/sqrt(length(a)), mad=mad(a, constant=1), iqr=IQR(a))
-    for (i in seq_along(q)) o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
+    for (i in seq_along(q)) { o[[paste0("R|q", i-1)]] <- as.numeric(quantile(a, q[i])); n <- length(a); u <- (1-lv)/2; lo <- qbinom(u, n, q[i]); hi <- qbinom(u, n, q[i], lower.tail=FALSE) + 1; if (lo >= 1 && hi <= n) { o[[paste0("R|sim.low", i-1)]] <- sort(a)[lo]; o[[paste0("R|sim.high", i-1)]] <- sort(a)[hi] } }; r <- rank(a); for (i in seq_len(min(60,length(a)))) o[[paste0("R|rank", i-1)]] <- r[i]
     if (min(a) > 0) { g <- t.test(log(a)); put_("geo", value=exp(g$estimate), low=exp(g$conf.int[1]), high=exp(g$conf.int[2]), sd=exp(sd(log(a)))) }
     lib <- "e1071"; if (length(a) > 3) put(skew=e1071::skewness(a, type=2), kurt=e1071::kurtosis(a, type=2)) }
   if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate); lib <- "effectsize"; go("g", put_("t", effect=hedges(a, mu=c$against))) }
