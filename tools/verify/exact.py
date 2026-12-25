@@ -31,6 +31,12 @@ def assumed(c):
 def belief(c):
     v={k[7:]:x for k,x in B[c["id"]].items() if k.startswith("belief.")}; q,lv=c["q"],c["level"]
     if not v: return {}
+    if c["kind"]=="relations":
+        a,b=c["a"],c["b"]; ln,tails,r=bayes.correlation(a,b,q[0],float); return {**bayes.looked(v,tails,lv,0.0,q[1],max(1-abs(r),1e-9)/math.sqrt(len(a))*1e-3),"factor":ln/math.log(10)}
+    if c["kind"] in("slopes","rates"):
+        case=dict(a=c["a"],b=c["b"],prior=q,against=c["against"],events=[x[0] for x in c["counts"]],exposure=c["a"]); ln,tails,_,step,_=bayes.known(c["kind"],case); base=c["against"] if c["kind"]=="slopes" and q[0] else 0.0
+        near={k:x-base if k in("median","low","high") else x for k,x in v.items()}; o=bayes.looked(near,tails,lv,c["against"]-base,q[1] if c["kind"]=="slopes" else None,min(step,near["low"] if c["kind"]=="rates" else step)*1e-3)
+        return {**{k:x+base if k in("median","low","high") else x for k,x in o.items()},**({"factor":ln/math.log(10)} if ln is not None else {})}
     if c["kind"]=="beliefs":
         a,b,at=c["a"],c["b"] or None,c["against"]; d=bayes.distance(a,b,at); se=float(m.sqrt(d[2]/d[3]/d[1]))
         if q[0]==0: tails=bayes.fast_flat(a,b) if b else (lambda t: lambda x:tuple(map(float,t(x))))(bayes.flat(a)); return bayes.looked(v,tails,lv,at,q[1],se*1e-3)
@@ -77,7 +83,7 @@ several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
-believed=[c for c in C.values() if c["kind"] in("beliefs","parts")]; posteriors=pool.map(belief,believed,chunksize=2)
+believed=[c for c in C.values() if c["kind"] in("beliefs","parts","relations","slopes","rates")]; posteriors=pool.map(belief,believed,chunksize=2)
 others=[c for c in C.values() if c["kind"] in("shape","several","change")]; assumptions=pool.map(assumed,others,chunksize=4)
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)

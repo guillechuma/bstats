@@ -119,7 +119,8 @@ pub struct Belief {
     @std.Json(omit_empty) b: str
     measure: bstats.Measure
     prior: PriorShown
-    observed: f64
+    /// `None` for a rate ratio against no events.
+    @std.Json(omit_empty) observed: Option<f64>
     median: f64
     credible_interval: bstats.Interval
     @std.Json(omit_empty) probability: Option<bstats.Sides>
@@ -144,7 +145,7 @@ pub struct OtherBelief {
 
 /// A prior by its name, its numbers and what it takes to be likely.
 @derive(Eq, std.Json)
-pub struct PriorShown { kind: str, @std.Json(omit_empty) width: Option<f64> = .None, @std.Json(omit_empty) yes: Option<f64> = .None, @std.Json(omit_empty) no: Option<f64> = .None, says: str }
+pub struct PriorShown { kind: str, @std.Json(omit_empty) width: Option<f64> = .None, @std.Json(omit_empty) yes: Option<f64> = .None, @std.Json(omit_empty) no: Option<f64> = .None, @std.Json(omit_empty) events: Option<f64> = .None, @std.Json(omit_empty) exposure: Option<f64> = .None, says: str }
 
 /// An answer about several groups at once.
 @derive(std.Json)

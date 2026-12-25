@@ -722,9 +722,24 @@ parts = [
     (((7, 20),), {"against": 0.5}), (((0, 15), (0.5, 0.5)), {"against": 0.1}), (((310, 1000), (2.0, 8.0), 0.9, 0.3), {}),
     (((12, 80, 5, 78),), {}), (((0, 9, 4, 10), (0.5, 0.5), 0.9), {}), (((30, 400, 3, 7), (3.0, 1.5), 0.99), {"margin": 0.1}), (((20, 20, 11, 12),), {"margin": 0.2}),
 ]
+x, some_y = some(15, 5, 2), some(15, 0, 1)
+follows = lambda by: [round(by * a + b, 2) for a, b in zip(x, some_y)]
+strong = [round(3 * a + 0.01 * b, 4) for a, b in zip(x, some_y)]
+known = [
+    ("relations", {"a": x, "b": follows(0.3), "margin": 0.1}), ("relations", {"a": x, "b": follows(-1.0), "prior": [0.3, 0.0], "level": 0.9}),
+    ("relations", {"a": x, "b": strong, "prior": [2.0, 0.0], "margin": 0.99}), ("relations", {"a": x[:4], "b": some_y[:4], "margin": 0.5}),
+    ("slopes", {"a": x, "b": follows(0.3), "prior": [0.3535533905932738, 0.0], "margin": 0.1}), ("slopes", {"a": x, "b": strong, "prior": [1.0, 0.0], "against": 2.9, "level": 0.99}),
+    ("slopes", {"a": x, "b": follows(-0.5), "prior": [0.0, 0.0], "margin": 0.2}), ("slopes", {"a": x[:3], "b": some_y[:3], "prior": [0.1, 0.0]}),
+    ("slopes", {"a": x[:5], "b": strong[:5], "prior": [0.3535533905932738, 0.0], "margin": 0.5}),
+    ("rates", {"events": [12], "exposure": [340.0], "prior": [2.0, 100.0], "against": 0.05}), ("rates", {"events": [0], "exposure": [8.5], "against": 0.1, "level": 0.9}),
+    ("rates", {"events": [12, 25], "exposure": [340.0, 310.0], "prior": [2.0, 100.0]}), ("rates", {"events": [0, 3], "exposure": [10.0, 30.0], "prior": [0.5, 0.0]}),
+    ("rates", {"events": [4100, 3900], "exposure": [1.5, 1.6], "prior": [1.0, 0.001], "level": 0.99}),
+]
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
+    later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]
     data["beliefs"], data["parts"] = [[j.result() for j in [pool.submit(f, *a, **k) for a, k in cases]] for f, cases in ((bayes.mean_case, beliefs), (bayes.share_case, parts))]
+    data["known"] = [j.result() for j in later]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

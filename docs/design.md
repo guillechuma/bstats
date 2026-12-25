@@ -67,6 +67,9 @@ writes that sentence, because it is what people copy into reports.
 | A conclusion has to change clearly to be called another one | An interval from -0.004 instead of 0.2 was reported as a conclusion that depends on the prior, with 97.4% instead of 99%. So a tail has to be twice, or half, what the interval leaves out |
 | A note about other priors, always | With few rows an answer can come from the prior alone, and only trying another one shows it |
 | No Bayes factor with a flat prior for means | It would depend on an arbitrary constant, and always speak for no difference |
+| A flat prior for correlations and rates | Every correlation is as likely, as Jeffreys had it and as JASP does. R's `BayesFactor` starts from a width of 1/3, which is `--prior 0.333`. For rates no exposure is a natural one to start from, so there is no Bayes factor until `--prior` gives one |
+| A Cauchy prior of width 0.354 for slopes | It is what `BayesFactor` uses, and for two groups of the same size it is the same prior as 0.707 for their difference, so `fit` and `compare` agree |
+| Rates with `--bayes` take events to be independent | Only then is there a formula (a gamma distribution). Counts often vary more, so they are checked, and a note says that the answer is too sure and how to do without |
 | A posterior is described by its median | The mean of a t distribution doesn't exist for 2 values, and the peak changes with the scale |
 | Models that need random walks (MCMC) are left out | Whether such a run has settled can't be decided for sure, so a wrong answer would look like a right one |
 | Silverman's rule for the width of a density | It is a formula that anyone can check, and R's default. It flattens several peaks, so there is `--width` |
@@ -120,13 +123,14 @@ thousands of times further out than the rest, 38 are too flat, and 4 that are sp
 Posteriors are integrals without a formula. `slices` climbs to the peak of what is to be integrated, puts places around it that get
 further apart, and halves the step until the area stays the same. `tools/bayes.py` works out the same from the definition,
 over a grid of every spread and every true value. R's `BayesFactor` and `asht` agree with both, as far as their own integrals go.
+For a correlation the library adds up Hotelling's series, and the reference integrates Fisher's formula instead.
 
 Two limits come from there. Methods that square values take them up to 1e60, with differences down to 1e-60, and
 fail with `extreme` outside of that instead of giving an answer that lost its digits. All others go up to 1e300.
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), two categories by ranks, posteriors for rates, correlations and regressions, fitting beta and uniform distributions,
+Repeated measurements in groups or with gaps (mixed models), two categories by ranks, posteriors for regressions with several predictors, fitting beta and uniform distributions,
 uncertainty for the parameters of a fitted one, equivalence of proportions, and interactions with a curve. For waits: subjects that are seen from
 later on, predictors that change over time, and several kinds of event.
 Another regression that compares likelihoods needs an `Outcome` for `lib/likelihood.blood`, which says how surprising a

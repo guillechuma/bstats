@@ -15,11 +15,14 @@ pub enum MeanPrior {
     Cauchy { width: f64 }
 }
 
+/// The width that is used most for the slope of a line. For two groups of the same size as x, it is the same prior as [[MEDIUM]] for their difference.
+pub const SLOPE_WIDTH: f64 = 0.3535533905932738
+
 /// Other reasonable priors, to see how much an answer depends on the one chosen: half and twice the width, and a flat one. For a flat one the
-/// three widths that are used most.
-pub fn MeanPrior.others(p: MeanPrior) -> Vec<MeanPrior> {
+/// three widths that are used most, around the `usual` one: [[SLOPE_WIDTH]] for a slope.
+pub fn MeanPrior.others(p: MeanPrior, usual: f64 = MEDIUM) -> Vec<MeanPrior> {
     match p {
-        .Flat => [MeanPrior.Cauchy { width: 0.5 * MEDIUM }, .Cauchy { width: MEDIUM }, .Cauchy { width: 2.0 * MEDIUM }]
+        .Flat => [MeanPrior.Cauchy { width: 0.5 * usual }, .Cauchy { width: usual }, .Cauchy { width: 2.0 * usual }]
         .Cauchy { width } => [MeanPrior.Cauchy { width: (0.5 * width).max(NARROWEST) }, .Cauchy { width: (2.0 * width).min(WIDEST) }, .Flat]
     }
 }
@@ -40,7 +43,33 @@ pub fn other_beta_priors(p: dist.Beta, around: Option<f64> = .None) -> Vec<dist.
 
 /// What a [[Posterior]] started from.
 @derive(Copy, Eq, Show)
-pub enum Prior { Mean(MeanPrior), Proportion(dist.Beta) }
+pub enum Prior {
+    Mean(MeanPrior)
+    /// For the slope of a line. A width is in standard deviations of what the line leaves over, for 1 standard deviation more of x.
+    Slope(MeanPrior)
+    Proportion(dist.Beta)
+    Rate(RatePrior)
+    /// The width of a [[CorrelationBeliefs]].
+    Correlation(f64)
+}
+
+/// What is taken to be likely about a rate: it counts like having seen this many events in this much exposure before (a gamma distribution). With 1 event
+/// and no exposure every rate is as likely.
+@derive(Copy, Eq, Show)
+pub struct RatePrior { pub events: f64 = 1.0, pub exposure: f64 = 0.0 }
+
+/// Other reasonable priors for a rate: one that counts half as much, one that counts twice as much, and one for which every rate is as likely. For a prior
+/// without exposure, one that leans to low rates instead (Jeffreys). `around` adds one that expects rates of about that size, and counts as a single event.
+pub fn RatePrior.others(p: RatePrior, around: Option<f64> = .None) -> Vec<RatePrior> {
+    let flat = RatePrior {}
+    let out: Vec<RatePrior> = []
+    if p.exposure > 0.0 {
+        for times in [0.5f64, 2.0] { out.push(RatePrior { events: (times * p.events).max(LEAST_SEEN).min(MOST_SEEN), exposure: times * p.exposure }) }
+    } else { out.push(RatePrior { events: 0.5, exposure: 0.0 }) }
+    if p != flat { out.push(flat) }
+    if around is .Some(x) && x > 0.0 && x.is_finite() { out.push(RatePrior { events: 1.0, exposure: 1.0 / x }) }
+    [o for o in out if o != p]
+}
 
 /// Choices for a posterior of a mean or a difference between means. Write only the ones to change:
 /// `difference_posterior(a, b, prior: .Flat)`.
@@ -66,6 +95,35 @@ pub struct ProportionBeliefs {
     pub margin: Option<f64> = .None
 }
 
+/// The same for a rate, or for one rate divided by another.
+@derive(Copy, Eq, Show)
+pub struct RateBeliefs {
+    pub prior: RatePrior = RatePrior {}
+    pub level: f64 = 0.95
+    /// For one rate: what to compare it with, above 0. A ratio is always compared with 1.
+    pub against: Option<f64> = .None
+}
+
+/// The same for a correlation.
+@derive(Copy, Eq, Show)
+pub struct CorrelationBeliefs {
+    /// With 1, every correlation from -1 to 1 is as likely. Smaller ones take it to be close to 0: with 1/3 it is within 0.26 with a probability of a half. Up to 2,
+    /// where strong ones are more likely (a stretched beta distribution with both parameters 1 / width).
+    pub width: f64 = 1.0
+    pub level: f64 = 0.95
+    /// The largest correlation, either way, that doesn't matter.
+    pub margin: Option<f64> = .None
+}
+
+/// Other reasonable widths for the prior of a correlation: half and twice as much, and one for which every correlation is as likely.
+pub fn other_correlation_widths(width: f64) -> Vec<f64> {
+    let out: Vec<f64> = [(0.5 * width).max(NARROWEST)]
+    let twice = (2.0 * width).min(2.0)
+    if twice > width { out.push(twice) }
+    if width != 1.0 && !out.contains(1.0) { out.push(1.0) }
+    out
+}
+
 /// How probable it is that the true value is above or below `against`.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Sides { pub against: f64, pub above: f64, pub below: f64 }
@@ -86,8 +144,8 @@ priv fn factor_of(ln: f64) -> BayesFactor { BayesFactor { value: ln.exp(), log10
 pub struct Posterior {
     pub measure: Measure
     pub prior: Prior
-    /// The value in the data itself.
-    pub observed: f64
+    /// The value in the data itself. `.None` for a ratio with nothing to divide by.
+    pub observed: Option<f64>
     /// The true value is as probably above this as below it.
     pub median: f64
     /// It holds the true value with a probability of `level`, and leaves out as much above as below.
@@ -115,19 +173,23 @@ pub fn posterior<D: dist.Continuous>(d: D, base: f64, measure: Measure, prior: P
     } else { .None }
     // An interval narrower than the last digit could otherwise lose its own middle to rounding.
     let median = base + d.quantile(0.5)
-    Posterior { measure, prior, observed, median, credible: Interval { low: (base + low).min(median), high: (base + high).max(median), level }, sides, closeness, bayes_factor: factor, effect: .None, n }
+    Posterior { measure, prior, observed: if observed.is_finite() { .Some(observed) } else { .None }, median, credible: Interval { low: (base + low).min(median), high: (base + high).max(median), level }, sides, closeness, bayes_factor: factor, effect: .None, n }
 }
 
 /// What the t-test knows: how far the mean is from what it is tested against, how many values that is worth, and the spread.
 @derive(Copy)
 priv struct Distance { value: f64, weight: f64, squares: f64, df: f64 }
 
+/// How wide slices of a blend can get, for [[slices]], when it is asked about something this far from its middle. The parts that reach there are the unlikely
+/// ones, about the log of the distance in squared errors away from the peak. Up to about 25 errors slices are narrow enough by themselves.
+priv fn widest(far: f64, error_squared: f64) -> f64 { if far * far / error_squared > 600.0 { 6.4 } else { std.f64.INFINITY } }
+
 /// Every size `g` that a difference can have in the prior, on the scale of its log, with what the data says about it. For each of them
 /// the answer is a t-distribution, and a Cauchy prior is all of them together (Zellner and Siow; Rouder and others).
-priv fn Distance.blend(d: Distance, width: f64) -> (dist.Blend, f64) {
+priv fn Distance.blend(d: Distance, width: f64, margin: f64) -> (dist.Blend, f64) {
     let t = d.value * d.value * d.weight / (d.squares / d.df)
     let worth = d.weight * width * width
-    let all = slices((t / worth).max(1.0).ln(), 700.0, 45.0, 1.0 / 16.0) { at =>
+    let all = slices((t / worth).max(1.0).ln(), 700.0, 45.0, 1.0 / 16.0, widest(d.value.abs() + margin, d.squares / d.df / d.weight)) { at =>
         // How much more the data counts than the prior does.
         let more = worth * at.exp()
         0.5 * (d.df + 1.0) * std.f64.log1p(t / d.df * (more / (1.0 + more)) / (1.0 + t / d.df / (1.0 + more))) - 0.5 * (std.f64.log1p(more) + at + (-at).exp() + std.f64.TAU.ln())
@@ -143,11 +205,11 @@ priv fn Distance.blend(d: Distance, width: f64) -> (dist.Blend, f64) {
 
 /// A difference between two means with spreads of their own is, for every way that the uncertainty can be split between them, a
 /// t-distribution (Behrens and Fisher).
-priv fn apart(x: Moments, y: Moments) -> dist.Blend fails { Error } {
+priv fn apart(x: Moments, y: Moments, far: f64) -> dist.Blend fails { Error } {
     let (k, l) = ((x.n - 1).to_f64(), (y.n - 1).to_f64())
     let (u, v) = (x.variance()? / x.n.to_f64() * k, y.variance()? / y.n.to_f64() * l)
     if u + v <= 0.0 { fail .NoSpread }
-    let all = slices((k / l).ln(), 700.0, 700.0, 1.0 / 16.0) { at => special.ln_split_term(0.5 * k, 0.5 * l, 1.0 / (1.0 + (-at).exp()), 1.0 / (1.0 + at.exp())) }
+    let all = slices((k / l).ln(), 700.0, 700.0, 1.0 / 16.0, widest(far, u / k + v / l)) { at => special.ln_split_term(0.5 * k, 0.5 * l, 1.0 / (1.0 + (-at).exp()), 1.0 / (1.0 + at.exp())) }
     let whole = ln_area(all)
     dist.Blend { df: k + l, parts: [dist.Part { share: (s.ln_area - whole).exp(), center: 0.0, scale: ((u * (1.0 + (-s.at).exp()) + v * (1.0 + s.at.exp())) / (k + l)).sqrt() } for s in all] }
 }
@@ -164,10 +226,10 @@ priv fn MeanBeliefs.checked(o: MeanBeliefs) -> MeanBeliefs fails { Error } {
     o
 }
 
-priv fn Distance.posterior(d: Distance, o: MeanBeliefs, width: f64, measure: Measure, observed: f64, n: u64) -> Posterior fails { Error } {
+priv fn Distance.posterior(d: Distance, o: MeanBeliefs, width: f64, measure: Measure, prior: Prior, observed: f64, n: u64) -> Posterior fails { Error } {
     if !(d.squares > 0.0) { fail .NoSpread }
-    let (b, ln) = d.blend(width)
-    posterior(b, o.against, measure, .Mean(o.prior), observed, o.level, .Some(o.against), o.margin, .Some(factor_of(ln)), n)?
+    let (b, ln) = d.blend(width, o.margin ?? 0.0)
+    posterior(b, o.against, measure, prior, observed, o.level, .Some(o.against), o.margin, .Some(factor_of(ln)), n)?
 }
 
 /// What is known about the mean. With a Cauchy prior it is taken to be around `against`, so give that, or a flat prior.
@@ -179,7 +241,7 @@ pub fn mean_posterior(xs: [f64], options: MeanBeliefs = MeanBeliefs {}) -> Poste
     let m = Moments.from_slice(xs)?
     let (df, n) = ((m.n - 1).to_f64(), m.n.to_f64())
     let found = match o.prior {
-        .Cauchy { width } => Distance { value: m.above(o.against), weight: n, squares: m.m2, df }.posterior(o, width, .Mean, m.mean(), m.n)?
+        .Cauchy { width } => Distance { value: m.above(o.against), weight: n, squares: m.m2, df }.posterior(o, width, .Mean, .Mean(o.prior), m.mean(), m.n)?
         .Flat => {
             let error = m.standard_error()?
             if !(error > 0.0) { fail .NoSpread }
@@ -204,8 +266,8 @@ pub fn difference_posterior(a: [f64], b: [f64], options: MeanBeliefs = MeanBelie
     let (n, m) = (x.n.to_f64(), y.n.to_f64())
     let observed = x.minus(y)
     let found = match o.prior {
-        .Cauchy { width } => Distance { value: observed - o.against, weight: n * (m / (n + m)), squares: x.m2 + y.m2, df: n + m - 2.0 }.posterior(o, width, .MeanDifference, observed, x.n + y.n)?
-        .Flat => posterior(apart(x, y)?, observed, .MeanDifference, .Mean(.Flat), observed, o.level, .Some(o.against), o.margin, .None, x.n + y.n)?
+        .Cauchy { width } => Distance { value: observed - o.against, weight: n * (m / (n + m)), squares: x.m2 + y.m2, df: n + m - 2.0 }.posterior(o, width, .MeanDifference, .Mean(o.prior), observed, x.n + y.n)?
+        .Flat => posterior(apart(x, y, (observed - o.against).abs() + (o.margin ?? 0.0))?, observed, .MeanDifference, .Mean(.Flat), observed, o.level, .Some(o.against), o.margin, .None, x.n + y.n)?
     }
     Posterior { effect: pooled_effect(x, y, o.against), ..found }
 }
@@ -243,4 +305,89 @@ pub fn proportion_difference_posterior(hits_a: u64, n_a: u64, hits_b: u64, n_b: 
     let ln = o.prior.ln_density(p, q) + both.ln_density(p, q) - a.ln_density(p, q) - b.ln_density(p, q)
     let observed = hits_a.to_f64() / n_a.to_f64() - hits_b.to_f64() / n_b.to_f64()
     posterior(dist.BetaDifference { first: a, second: b }, 0.0, .ProportionDifference, .Proportion(o.prior), observed, o.level, .Some(0.0), o.margin, .Some(factor_of(ln)), n_a + n_b)?
+}
+
+priv fn RateBeliefs.checked(o: RateBeliefs, exposures: [f64]) -> RateBeliefs fails { Error } {
+    let p = o.prior
+    if !(p.events >= LEAST_SEEN && p.events <= MOST_SEEN) { fail .OutOfRange { name: "events of the prior", value: p.events, low: LEAST_SEEN, high: MOST_SEEN } }
+    if p.exposure != 0.0 && !(p.exposure >= 1.0 / TO_SQUARE && p.exposure <= TO_SQUARE) { fail .OutOfRange { name: "exposure of the prior", value: p.exposure, low: 0.0, high: TO_SQUARE } }
+    if o.against is .Some(r) && !(r >= 1.0 / TO_SQUARE && r <= TO_SQUARE) { fail .OutOfRange { name: "against", value: r, low: 0.0, high: TO_SQUARE } }
+    for x in exposures { if !(x >= 1.0 / TO_SQUARE && x <= TO_SQUARE) { fail .OutOfRange { name: "exposure", value: x, low: 0.0, high: TO_SQUARE } } }
+    o
+}
+
+priv fn RatePrior.after(p: RatePrior, events: u64, exposure: f64) -> dist.Gamma { dist.Gamma { shape: p.events + events.to_f64(), scale: 1.0 / (p.exposure + exposure) } }
+
+/// What is known about a rate, from how many events there were in how much exposure. It takes the events to be independent. When they come in clumps
+/// it is too sure. The Bayes factor is for any other rate rather than `against`, and needs a prior with some exposure.
+///
+///     bstats.rate_posterior(12, 340.0, against: .Some(0.05))?.sides
+pub fn rate_posterior(events: u64, exposure: f64, options: RateBeliefs = RateBeliefs {}) -> Posterior fails { Error } {
+    let o = options.checked([exposure])?
+    if events > MOST_EVENTS { fail .Extreme { low: 0.0, high: events.to_f64() } }
+    let known = o.prior.after(events, exposure)
+    let factor: Option<BayesFactor> = if o.against is .Some(r) && o.prior.exposure > 0.0 { .Some(factor_of(o.prior.after(0, 0.0).ln_density(r) - known.ln_density(r))) } else { .None }
+    posterior(known, 0.0, .Rate, .Rate(o.prior), events.to_f64() / exposure, o.level, o.against, .None, factor, events)?
+}
+
+/// What is known about the first rate divided by the second. Both start from the same prior, and know nothing of each other. The Bayes factor is for two
+/// rates rather than a single one that both groups share, and needs a prior with some exposure. `against` has to stay out.
+///
+///     bstats.rate_ratio_posterior(12, 340.0, 25, 310.0)?.sides
+pub fn rate_ratio_posterior(events_a: u64, exposure_a: f64, events_b: u64, exposure_b: f64, options: RateBeliefs = RateBeliefs {}) -> Posterior fails { Error } {
+    let o = options.checked([exposure_a, exposure_b])?
+    if o.against is .Some(r) { fail .OutOfRange { name: "against", value: r, low: 1.0, high: 1.0 } }
+    for e in [events_a, events_b] { if e > MOST_EVENTS { fail .Extreme { low: 0.0, high: e.to_f64() } } }
+    let (a, b) = (o.prior.after(events_a, exposure_a), o.prior.after(events_b, exposure_b))
+    let factor: Option<BayesFactor> = if o.prior.exposure > 0.0 {
+        let both = o.prior.after(events_a + events_b, exposure_a + exposure_b)
+        // The same at any rate. Near the ones seen nothing is large, so no digits are lost.
+        let r = both.shape * both.scale
+        .Some(factor_of(o.prior.after(0, 0.0).ln_density(r) + both.ln_density(r) - a.ln_density(r) - b.ln_density(r)))
+    } else { .None }
+    let observed = events_a.to_f64() / exposure_a / (events_b.to_f64() / exposure_b)
+    posterior(dist.GammaRatio { first: a, second: b }, 0.0, .RateRatio, .Rate(o.prior), observed, o.level, .Some(1.0), .None, factor, events_a + events_b)?
+}
+
+/// What is known about the correlation of two lists, for values that are about normal. The Bayes factor is for any correlation rather than none (Jeffreys; Ly and
+/// others).
+///
+///     bstats.correlation_posterior(xs, ys, width: 0.5)?.bayes_factor
+pub fn correlation_posterior(xs: [f64], ys: [f64], options: CorrelationBeliefs = CorrelationBeliefs {}) -> Posterior fails { Error } {
+    let o = options
+    check_pairs(xs, ys, 4)?
+    if !(o.width >= NARROWEST && o.width <= 2.0) { fail .OutOfRange { name: "width of the prior", value: o.width, low: NARROWEST, high: 2.0 } }
+    let c = Comoments.from_slices(xs, ys)?
+    let r = c.correlation()?
+    // An exact line is one up to rounding, as all are that don't happen to have nothing left.
+    let left = (c.left_over(xs, ys) / c.yy).max(std.f64.EPSILON * std.f64.EPSILON).min(1.0)
+    let known = dist.TrueCorrelation.new(r, left, c.n, 1.0 / o.width)
+    posterior(known, 0.0, .Correlation, .Correlation(o.width), r, o.level, .Some(0.0), o.margin, .Some(factor_of(known.ln_whole)), c.n)?
+}
+
+/// Choices for a posterior of the slope of a line, as in [[MeanBeliefs]].
+@derive(Copy, Eq, Show)
+pub struct SlopeBeliefs {
+    /// In standard deviations of what the line leaves over, for 1 standard deviation more of x.
+    pub prior: MeanPrior = .Cauchy { width: SLOPE_WIDTH }
+    pub level: f64 = 0.95
+    pub against: f64 = 0.0
+    /// The largest change in y for each 1 of x that doesn't matter.
+    pub margin: Option<f64> = .None
+}
+
+/// What is known about how much y changes for each 1 more of x, along a straight line. The Bayes factor is for any slope rather than `against` (Zellner and Siow;
+/// Liang and others).
+///
+///     bstats.Line.fit(xs, ys)?.slope_posterior()?.credible
+pub fn Line.slope_posterior(l: Line, options: SlopeBeliefs = SlopeBeliefs {}) -> Posterior fails { Error } {
+    let o = MeanBeliefs { prior: options.prior, level: options.level, against: options.against, margin: options.margin }.checked()?
+    let df = l.errors().df
+    if !(l.residual_sd > 0.0) { fail .NoSpread }
+    let found = match o.prior {
+        // The slope is a distance that is worth as many values as the squares of x. The width is for 1 standard deviation of x.
+        .Cauchy { width } => Distance { value: l.slope - o.against, weight: l.sum_of_squares_x, squares: l.residual_sd * l.residual_sd * df, df }.posterior(o, width / (l.sum_of_squares_x / l.n.to_f64()).sqrt(), .Slope, .Slope(o.prior), l.slope, l.n)?
+        .Flat => posterior(dist.Blend { df, parts: [dist.Part { share: 1.0, center: 0.0, scale: l.residual_sd / l.sum_of_squares_x.sqrt() }] }, l.slope, .Slope, .Slope(.Flat), l.slope, o.level, .Some(o.against), o.margin, .None, l.n)?
+    }
+    Posterior { effect: .Some(.RSquared(l.r_squared)), ..found }
 }

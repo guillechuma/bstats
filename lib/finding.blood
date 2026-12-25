@@ -20,7 +20,7 @@ pub struct Estimate {
 /// What an estimate is about.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, RateRatio, HazardRatio }
+pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, ProportionDifference, Correlation, RankCorrelation, Slope, OddsRatio, Rate, RateRatio, HazardRatio }
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")

@@ -53,6 +53,8 @@ priv const CHOOSE: str = """
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Are two groups the same, give or take 5? | `compare FILE --value mass --by sex --margin 5`. `paired` and `mean --against` take `--margin` too |
 | How probable is it that one group is higher, or that they differ by less than 5? | add `--bayes`, with `--margin 5`, to `compare`, `paired`, `mean --against` or `proportion` |
+| How probable is it that two numbers go together, or that y goes up with x? | `relate --x --y --bayes`, or `fit --x --y --bayes` for how much |
+| How probable is it that something happens more often in one group? | `fit FILE --y falls --counts --per days --x group --bayes`. Without `--x`, one rate |
 | How strongly does the data speak for no difference? | the same: `bayes_factor` |
 | Which of two versions has more yes, and how sure is that? | `proportion FILE --value bought --is yes --by version --bayes` |
 | Did the same subjects change? | `paired FILE --before week0 --after week8` |
@@ -175,9 +177,10 @@ priv const REPORTS: str = """
 | `posteriors` | From `--bayes`, instead of `answers`. Each has `says`, `a` and `b`, the `prior`, the `median` of what is probable, and a `credible_interval` that holds the true value with a probability of its `level`. `observed` is the value in the data itself, which a prior pulls a little toward `against` |
 | `posteriors[].probability` | How probable it is that the true value is `above` or `below` `against` |
 | `posteriors[].equivalence` | With `--margin`: how probable it is that it lies `within` the margin, or beyond it: `further_above` or `further_below`. To know whether a gain is worth it, read `further_above` |
-| `posteriors[].effect` | The difference in the data itself in standard deviations, whatever the prior. Those are of the changes for `paired`, of the values for `mean`, and inside the groups for `compare`, and `--prior` counts in the same ones |
-| `posteriors[].bayes_factor` | How many times as probable the data is with a difference as without one. Below 1 it speaks for no difference. `value` is `null` when it is too large to write, and `log10` has it as a power of ten. A flat prior for means has none |
-| `posteriors[].other_priors` | The same answers from other reasonable priors: half and twice as strong or wide, a flat one, and for proportions one that expects about what both groups have together, or `--against`. When the conclusion changes, a note says how |
+| `posteriors[].n` | How many values it is from. For a rate, how many events |
+| `posteriors[].effect` | The difference in the data itself in standard deviations, whatever the prior, or for a slope its R². Standard deviations are of the changes for `paired`, of the values for `mean`, and inside the groups for `compare`, and `--prior` counts in the same ones |
+| `posteriors[].bayes_factor` | How many times as probable the data is with a difference as without one. Below 1 it speaks for no difference. `value` is `null` when it is too large to write, and `log10` has it as a power of ten. A flat prior for means, slopes and rates has none |
+| `posteriors[].other_priors` | The same answers from other reasonable priors: half and twice as strong or wide, a flat one, and for proportions and rates one that expects about what both groups have together, or `--against`. When the conclusion changes, a note says how |
 | `line` | From `fit` with one column of numbers |
 | `curves` | From `fit --curve`: whether a curve fits better than a straight line, and its `knots`. Whether there is any relation is in `categories`, or in `overall` when it is the only column. `answers` has the differences between the quartiles |
 | `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
@@ -235,7 +238,11 @@ priv const METHODS: str = """
   each has its own (Behrens and Fisher), which for one mean or for pairs gives the interval of the t-test, and there is no Bayes factor, because
   a prior without an end makes any data look like no difference.
 - **--bayes** for proportions starts from a beta distribution, by default a flat one, for each group on its own. The Bayes factor for two groups compares
-  two proportions with one they share. Another prior counts as changing the conclusion when it does so clearly, by a factor of 2, and not when an interval just touches a value. Credible intervals leave out as much on each side, and the integrals are exact to about 11 digits.
+  two proportions with one they share. Another prior counts as changing the conclusion when it does so clearly, by a factor of 2, and not when an interval just touches a value.
+- **--bayes** for `relate` starts from a stretched beta distribution, which with a width of 1 takes every correlation to be as likely (Jeffreys). It takes values to be about normal. For `fit` with one `--x`, it is a
+  Cauchy distribution over by how many standard deviations of what the line leaves over y changes with 1 standard deviation of x, with a width of 0.354 (Zellner and Siow, as in `BayesFactor`).
+- **--bayes** with `--counts` starts from a gamma distribution, by default a flat one, for the rate of each group on its own, and takes events to be independent. When counts vary more than that, a note says so, and the answer without `--bayes` is better. The ratio
+  of two rates then has an F distribution, and its Bayes factor, which needs a `--prior` with an exposure, compares two rates with one they share. Credible intervals leave out as much on each side, and the integrals are exact to about 11 digits.
 - **check** has Shapiro and Wilk's test in Royston's version, for 3 to 5000 values, and Levene's test with distances
   from the median (Brown and Forsythe's version), which also works for long tails.
 - **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
@@ -319,6 +326,8 @@ The parts the tests are made of are there to build with:
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |
 | `mean_posterior`, `paired_posterior`, `difference_posterior` | What is probable about a mean or a difference after seeing the data, from a `MeanPrior`, with a Bayes factor |
 | `proportion_posterior`, `proportion_difference_posterior` | The same for proportions, from a `dist.Beta` |
+| `rate_posterior`, `rate_ratio_posterior` | The same for rates, from a `RatePrior`. For one rate, `against` can be any value |
+| `correlation_posterior`, `Line.slope_posterior` | The same for a correlation, and for the slope of a line |
 | `posterior` | The same from any distribution of your own |
 | `dist.Blend`, `dist.BetaDifference` | A weighted mix of t distributions, and the difference between two proportions |
 | `slices`, `ln_area` | The area under any curve with one peak, given its log. It also works when the area is as small as 1e-1000 |

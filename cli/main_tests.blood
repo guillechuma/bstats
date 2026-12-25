@@ -920,7 +920,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 39
+        assert ran == 41
     }
 }
 
@@ -944,6 +944,58 @@ test "with --bayes, answers say how probable something is and from which prior" 
         assert pairs.contains("Mean change") && pairs.contains("It is above 0 with a probability of")
         let (_, parts) = bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f", "--bayes", "--prior", "2,8", "--against", "0.5", "--margin", "0.1"])?
         assert parts.contains("like having seen 2 yes and 8 no before") && parts.contains("It is below 50%") && parts.contains("no more than 10 percentage points away from it")
+    }
+}
+
+test "with --bayes, relations and rates say how probable they are" {
+    let (penguins, falls) = provide { std.sys.Host } { (std.sys.Fs.read("examples/penguins.csv")?, std.sys.Fs.read("examples/falls.csv")?) }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("penguins.csv", penguins)?
+        std.sys.Fs.write("falls.csv", falls)?
+        let all = "relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --margin 0.1"
+        let (code, out) = bstats_with(all.split(" "))?
+        assert code == 0 && out.contains("Correlation of bill_length_mm and bill_depth_mm: -0.23") && out.contains("times as probable with a relation as without one") && out.contains("every correlation is as likely (stretched beta, width 1)") && out.contains("ones of width 0.5 or 2")
+        let (_, line) = bstats_with("fit penguins.csv --x bill_length_mm --y body_mass_g --bayes".split(" "))?
+        assert line.contains("Change in body_mass_g for each 1 of bill_length_mm: 86.65 (95% credible interval 74 to 99.28)") && line.contains(r#""measure":"slope""#) && line.contains(r#""line":{"#) && !line.contains(r#""answers""#) && line.contains("instead of --bayes")
+        let (_, rates) = bstats_with("fit falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes --prior 2,500".split(" "))?
+        assert rates.contains("Rate of falls in exercise=yes, 31 in 8545 days: 0.003612") && rates.contains("Rate ratio of falls, exercise=yes against exercise=no: 0.5627") && rates.contains("It is below 1 with a probability of 99.6%") && rates.contains("like having seen 2 events in 500 days before (gamma)")
+        assert rates.contains(r#""code":"more_spread""#) && rates.contains("rates around 0.005121")
+        let (_, one) = bstats_with("fit falls.csv --y falls --counts --bayes".split(" "))?
+        assert one.contains("Rate of falls, 88 in 60 rows: 1.478") && !one.contains(r#""probability""#)
+    }
+}
+
+test "relations and rates refuse what --bayes has no answer for" {
+    let (penguins, falls) = provide { std.sys.Host } { (std.sys.Fs.read("examples/penguins.csv")?, std.sys.Fs.read("examples/falls.csv")?) }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("penguins.csv", penguins)?
+        std.sys.Fs.write("falls.csv", falls)?
+        for (ask, at) in [
+            ("relate penguins.csv --bayes", "--x"), ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --prior 1", "--prior"), ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --margin 0.1", "--margin")
+            ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --prior 3", "--prior"), ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --method spearman", "--method")
+            ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --margin 1", "--margin"), ("relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --tail less", "--tail")
+            ("fit penguins.csv --x species --y body_mass_g --bayes", "--bayes"), ("fit penguins.csv --x year --x bill_length_mm --y body_mass_g --bayes", "--bayes"), ("fit penguins.csv --x year --y sex --is male --bayes", "--bayes")
+            ("fit penguins.csv --x bill_length_mm --y body_mass_g --bayes --at 40", "--bayes"), ("fit penguins.csv --x bill_length_mm --y body_mass_g --margin 4", "--margin"), ("fit falls.csv --y falls --counts --x age --bayes", "--x")
+            ("fit falls.csv --y falls --counts --x exercise --bayes --margin 1", "--margin"), ("fit falls.csv --y falls --counts --bayes --prior 2", "--prior"), ("fit falls.csv --y falls --counts", "--x")
+        ] {
+            let (code, out) = bstats_with(ask.split(" "))?
+            if !(code == 1 && out.contains("\"at\":\"$at\"")) { let _ = dbg("$ask: $out") }
+            assert code == 1 && out.contains("\"at\":\"$at\"")
+        }
+    }
+}
+
+test "proportion takes the groups to compare, in their order" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("p.csv", std.bytes.of_str("g,y\na,1\na,0\na,1\nb,0\nb,0\nb,1\nc,1\nc,\nc,0\n,1\n"))?
+        let ask = "proportion p.csv --value y --is 1 --by g --group"
+        let (_, out) = bstats_with("$ask b --group a".split(" "))?
+        assert out.contains("in b, 1 of 3")
+        // Only the rows with something missing are said to have something missing.
+        assert out.contains("b minus a") && !out.contains(" c") && out.contains(r#""rows":{"read":10,"used":6}"#) && out.contains("2 rows had no `y` or no `g`")
+        assert bstats_with("$ask b --group a --bayes".split(" "))?.1.contains("b minus a")
+        for (more, code) in [("b", "too_few_groups"), ("b --group b", "repeated_group"), ("b --group d", "unknown_group")] { assert bstats_with("$ask $more".split(" "))?.1.contains(code) }
+        assert bstats_with("proportion p.csv --value y --is 1 --group a".split(" "))?.1.contains(r#""at":"--by""#)
     }
 }
 

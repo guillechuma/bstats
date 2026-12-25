@@ -324,6 +324,34 @@ test "beliefs about proportions" {
     }
 }
 
+test "beliefs about rates" {
+    verify.property(seed: 34, trials: 600) { mut t =>
+        let most = [3u64, 40, 1000000][t.pick(3)]
+        let k = [t.uint_span(0, most) for _ in 0..2u64]
+        let size = [[1.0f64, 0.001, 365.25, 1.0e9, 1.0e-30][t.pick(5)] for _ in 0..2u64]
+        let o = options(mut t)
+        t.show("events", k)
+        t.show("exposure", size)
+        let beliefs = bstats.RateBeliefs { prior: [bstats.RatePrior {}, bstats.RatePrior { events: 0.5, exposure: 0.0 }, bstats.RatePrior { events: 0.1, exposure: 3.0 }, bstats.RatePrior { events: 40.0, exposure: 1000.0 }][t.pick(4)], level: o.level }
+        belief(try bstats.rate_posterior(k[0], size[0], bstats.RateBeliefs { against: .Some(0.3), ..beliefs })) && belief(try bstats.rate_ratio_posterior(k[0], size[0], k[1], size[1], beliefs))
+    }
+}
+
+test "beliefs about correlations and slopes" {
+    verify.property(seed: 35, trials: 500) { mut t =>
+        let n = t.pick(9)
+        let (a, b, o) = (numbers(mut t, n), numbers(mut t, n), options(mut t))
+        t.show("a", a)
+        t.show("b", b)
+        let margin: Option<f64> = if t.pick(2) == 0 { .None } else { .Some(0.5) }
+        let slope = match (try bstats.Line.fit(a, b)) {
+            .Ok(l) => belief(try l.slope_posterior(bstats.SlopeBeliefs { prior: [bstats.MeanPrior.Flat, .Cauchy { width: 0.05 }, .Cauchy { width: 5.0 }][t.pick(3)], level: o.level, against: o.against, margin }))
+            .Err(e) => e.message().len() > 0
+        }
+        slope && belief(try bstats.correlation_posterior(a, b, bstats.CorrelationBeliefs { width: [1.0f64, 0.3, 2.0, 0.001][t.pick(4)], level: o.level, margin }))
+    }
+}
+
 test "plans and corrections" {
     verify.property(seed: 12, trials: 4000) { mut t =>
         let most = [4u64, 400][t.pick(2)]

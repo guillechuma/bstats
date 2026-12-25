@@ -116,6 +116,12 @@ run <- function(c) { o <- list(); lib <- "R"
       put_("belief", factor=BayesFactor::ttest.tstat(t, length(a), if (two) length(b) else 0, rscale=q[1])[["bf"]]/log(10)) }) }
     if (q[1] == 0 && two) { lib <- "asht (search)"; go("bf", { r <- asht::bfTest(a, b, mu=c$against, conf.level=lv); put_("belief", low=r$conf.int[1], high=r$conf.int[2]) }) }
     if (q[1] == 0 && !two) { r <- t.test(a, mu=c$against, conf.level=lv); put_("belief", median=r$estimate, low=r$conf.int[1], high=r$conf.int[2], below=pt(r$statistic, r$parameter, lower.tail=FALSE), above=pt(r$statistic, r$parameter)) } }
+  if (k=="relations") { lib <- "BayesFactor (search)"; go("bf", { put_("belief", factor=BayesFactor::correlationBF(a, b, rscale=q[1], progress=FALSE)@bayesFactor$bf/log(10)) }) }
+  if (k=="slopes") { if (q[1] > 0 && c$against == 0) { lib <- "BayesFactor (search)"; go("bf", { put_("belief", factor=BayesFactor::linearReg.R2stat(length(a), 1, cor(a, b)^2, rscale=q[1])[["bf"]]/log(10)) }) }
+    if (q[1] == 0) { lib <- "R"; e <- coef(summary(lm(b ~ a)))[2, ]; d <- length(a) - 2; w <- qt((1-lv)/2, d, lower.tail=FALSE)*e[2]; g <- (e[1]-c$against)/e[2]; put_("belief", median=e[1], low=e[1]-w, high=e[1]+w, below=pt(g, d, lower.tail=FALSE), above=pt(g, d)) } }
+  if (k=="rates") { e <- n1(c$counts); a1 <- q[1]+e[1]; b1 <- q[2]+a[1]; lib <- "R"
+    if (length(e) == 1) put_("belief", median=qgamma(.5, a1, b1), low=qgamma((1-lv)/2, a1, b1), high=qgamma((1-lv)/2, a1, b1, lower.tail=FALSE), below=pgamma(c$against, a1, b1), above=pgamma(c$against, a1, b1, lower.tail=FALSE))
+    else { a2 <- q[1]+e[2]; b2 <- q[2]+a[2]; u <- (a1/b1)/(a2/b2); f <- function(p, lower=TRUE) u*qf(p, 2*a1, 2*a2, lower.tail=lower); put_("belief", median=f(.5), low=f((1-lv)/2), high=f((1-lv)/2, FALSE), below=pf(1/u, 2*a1, 2*a2), above=pf(1/u, 2*a1, 2*a2, lower.tail=FALSE)) } }
   if (k=="parts") { h <- n1(c$counts); a1 <- q[1]+h[1]; b1 <- q[2]+h[2]-h[1]
     if (length(h) == 2) put_("belief", median=qbeta(.5, a1, b1), low=qbeta((1-lv)/2, a1, b1), high=qbeta((1-lv)/2, a1, b1, lower.tail=FALSE), below=pbeta(c$against, a1, b1), above=pbeta(c$against, a1, b1, lower.tail=FALSE))
     if (length(h) == 4 && q[1] == 1 && q[2] == 1) { lib <- "BayesFactor"; go("table", { m <- rbind(c(h[1], h[2]-h[1]), c(h[3], h[4]-h[3])); put_("belief", factor=suppressMessages(BayesFactor::contingencyTableBF(m, sampleType="indepMulti", fixedMargin="rows", priorConcentration=1))@bayesFactor$bf/log(10)) }) } }

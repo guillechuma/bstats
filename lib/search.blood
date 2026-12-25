@@ -16,6 +16,9 @@ pub fn crossing(low: f64, high: f64, f: f64 -> f64 fails E) -> f64 fails { E } {
     above
 }
 
+/// For x from 0 on.
+priv fn asinh(x: f64) -> f64 { std.f64.log1p(x + x * (x / (1.0 + std.f64.hypot(1.0, x)))) }
+
 /// A narrow part of the area under a curve: where it is, and the log of its area.
 @derive(Copy, Eq, Show)
 pub struct Slice { pub at: f64, pub ln_area: f64 }
@@ -24,10 +27,11 @@ pub struct Slice { pub at: f64, pub ln_area: f64 }
 /// near `start` or uphill from there, that keeps going down on both sides at least as fast as a straight line. The slices
 /// go on until `f` is `below` and `above` less than at its peak, on the lower and on the higher side of it. `first` is how wide they are to
 /// begin with, compared with the peak, and is halved until the area stays the same. Slices that something else is added up over, such as
-/// the parts of a `dist.Blend`, need 1/16, because that can change faster than `f`.
+/// the parts of a `dist.Blend`, need 1/16, because that can change faster than `f`. Slices also get wider with the distance from the peak, until they
+/// are `widest` times `first`. That matters when something far from it is asked about.
 ///
 ///     bstats.ln_area(bstats.slices(1.0) { x => -0.5 * x * x })
-pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.25, f: f64 -> f64) -> Vec<Slice> {
+pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.25, widest: f64 = std.f64.INFINITY, f: f64 -> f64) -> Vec<Slice> {
     let (at, top, step) = (start, f(start), 1.0f64)
     if !(top > std.f64.NEG_INFINITY) { return [] }
     // Uphill, and then to the step that goes down by about a half.
@@ -46,10 +50,13 @@ pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.2
         for (side, enough) in [(-1.0f64, below), (1.0, above)] {
             for i in (if side > 0.0 { 0u64 } else { 1u64 })..100000 {
                 let u = i.to_f64() * fine
-                let x = at + side * step * std.f64.sinh(u)
+                let far = step * std.f64.sinh(u)
+                // From here on in equal steps, without a kink on the way.
+                let (off, slower): (f64, f64) = if widest < std.f64.INFINITY { (widest * asinh(far / widest), std.f64.hypot(1.0, far / widest)) } else { (far, 1.0) }
+                let x = at + side * off
                 let y = f(x)
                 if !(y > top - enough) && i > 3 { break }
-                if y > std.f64.NEG_INFINITY { out.push(Slice { at: x, ln_area: y + (step * fine * std.f64.cosh(u)).ln() }) }
+                if y > std.f64.NEG_INFINITY { out.push(Slice { at: x, ln_area: y + (step * fine * std.f64.cosh(u) / slower).ln() }) }
             }
         }
         let whole = ln_area(out)

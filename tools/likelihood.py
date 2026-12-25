@@ -124,6 +124,10 @@ def model(columns, y, level, tail, q, some, weights):
     else:
         yes = int(y.sum())
         null = yes * math.log(yes / n) + (n - yes) * math.log(1 - yes / n)
+        # Rows with the same odds count half. These have 19 digits, so what differs after 14 is rounding.
+        odds = np.round((design @ beta) / max(1, float(np.abs(design @ beta).max())), 14)
+        gaps = odds[y > 0][:, None] - odds[y == 0][None, :]
+        out["concordance"] = float(np.where(gaps > 0, 1, np.where(gaps == 0, 0.5, 0)).mean())
     out["r2"] = 1 - (top - best) / (top - null)
     errors = stats.t(df) if df else stats.norm
 

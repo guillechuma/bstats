@@ -931,6 +931,21 @@ test "a flat prior gives the numbers of the t-test, and a very wide one almost t
     assert ((narrow.bayes_factor ?? return).log10).abs() < 1.0e-4 && narrow.median.abs() < 1.0e-3
 }
 
+test "a predictor that says nothing gives no evidence, and no better than guessing" {
+    // Both outcomes have the same average, so the best slope is 0, apart from rounding.
+    let m = LogisticRegression.fit([[3.0, 3.0, 3.0, 1.0, 4.0, 2.0, 1.0, 5.0, 3.0, 0.0, 3.0, 4.0]], [i == 1 || i == 6 || i == 11 for i in 0..12u64])?
+    let f = m.odds_ratio_test(0, tail: .Less)?
+    assert m.concordance == 0.5 && f.statistic.abs() < 1.0e-14 && (f.p - 0.5).abs() < 1.0e-14
+}
+
+test "the unlikely side of a very strong difference keeps its digits" {
+    // With 2 values each, both means have a Cauchy distribution, and so does their difference.
+    for d in [3.0f64, 400.0, 1.0e4, 1.0e7] {
+        let p = difference_posterior([d - 0.5, d + 0.5], [-2.0, 2.0], prior: .Flat)?
+        assert ((p.sides ?? return).below / ((2.5 / d).atan() / std.f64.PI) - 1.0).abs() < 1.0e-11
+    }
+}
+
 test "proportions turn around with the groups and with what counts as yes" {
     for (h, n, k, m) in [(0u64, 5u64, 5u64, 5u64), (3, 9, 200, 1000), (999999, 1000000, 999000, 1000000), (0, 40, 0, 3), (1, 1, 0, 1)] {
         for prior in [dist.Beta { a: 1.0, b: 1.0 }, dist.Beta { a: 0.1, b: 30.0 }] {
@@ -953,6 +968,13 @@ test "random values of what the posteriors are made of have the right middle and
     assert (x.mean() - (gap.mean() ?? 9.0)).abs() < 0.006 && (x.variance()? / (gap.variance() ?? 9.0) - 1.0).abs() < 0.05
     assert (y.mean() - (blend.mean() ?? 9.0)).abs() < 0.07 && (y.variance()? / (blend.variance() ?? 9.0) - 1.0).abs() < 0.05
     // The density is how fast the tail changes.
+    let ratio = dist.GammaRatio { first: dist.Gamma { shape: 6.0, scale: 0.5 }, second: dist.Gamma { shape: 12.0, scale: 0.1 } }
+    let known = dist.TrueCorrelation.new(0.6, 0.64, 12, 1.0)
+    let (z, w) = (Moments.from_slice(dist.draws(ratio, 20000))?, Moments.from_slice(dist.draws(known, 2000))?)
+    assert (z.mean() / (ratio.mean() ?? 9.0) - 1.0).abs() < 0.02 && (z.variance()? / (ratio.variance() ?? 9.0) - 1.0).abs() < 0.1
+    assert (w.mean() - (known.mean() ?? 9.0)).abs() < 0.02 && (w.variance()? / (known.variance() ?? 9.0) - 1.0).abs() < 0.15
+    for at in [0.3f64, 1.0, 2.5, 6.0] { assert ((ratio.cdf(at + 1.0e-5) - ratio.cdf(at - 1.0e-5)) / 2.0e-5 / ratio.pdf(at) - 1.0).abs() < 1.0e-5 }
+    for at in [-0.4f64, 0.1, 0.5, 0.8] { assert ((known.cdf(at + 1.0e-5) - known.cdf(at - 1.0e-5)) / 2.0e-5 / known.pdf(at) - 1.0).abs() < 1.0e-5 }
     for at in [-0.9f64, -0.3, 0.0, 0.2, 0.7] { assert ((gap.cdf(at + 1.0e-5) - gap.cdf(at - 1.0e-5)) / 2.0e-5 / gap.pdf(at) - 1.0).abs() < 1.0e-5 }
 }
 
@@ -967,6 +989,57 @@ test "posteriors without an answer say why" {
     assert code_of_posterior(try proportion_posterior(1, 3, prior: dist.Beta { a: 0.0, b: 1.0 })) == "out_of_range"
     assert code_of_posterior(try proportion_posterior(1, 3, against: .Some(1.0))) == "out_of_range"
     assert code_of_posterior(try proportion_posterior(4, 3)) == "out_of_range"
+    assert code_of_posterior(try rate_posterior(3, 0.0)) == "out_of_range"
+    assert code_of_posterior(try rate_posterior(3, 1.0, prior: RatePrior { events: 0.0, exposure: 1.0 })) == "out_of_range"
+    assert code_of_posterior(try rate_posterior(3, 1.0, against: .Some(0.0))) == "out_of_range"
+    assert code_of_posterior(try rate_ratio_posterior(3, 1.0, 4, 1.0, against: .Some(2.0))) == "out_of_range"
+    assert code_of_posterior(try correlation_posterior(xs, xs)) == "too_few"
+    assert code_of_posterior(try correlation_posterior([1.0, 1.0, 1.0, 1.0], [1.0, 2.0, 4.0, 3.0])) == "no_spread"
+    assert code_of_posterior(try correlation_posterior([5.0, 1.0, 1.0, 1.0], [1.0, 2.0, 4.0, 3.0], width: 3.0)) == "out_of_range"
+    // Points on a line leave nothing over to count the slope in.
+    assert code_of_posterior(try Line.fit([1.0, 2.0, 3.0], [2.0, 4.0, 6.0])?.slope_posterior()) == "no_spread"
+}
+
+test "the part of a correlation that isn't a power has its known values" {
+    // With 3/2 it is the arcsine, and at 1 a ratio of gamma functions (Gauss). These go through both ways to work it out.
+    for x in [0.01f64, 0.3, 0.77, 0.95, 0.999] { assert (special.half_hypergeometric(1.5, x * x, (1.0 - x) * (1.0 + x)) / (x.asin() / x) - 1.0).abs() < 1.0e-13 }
+    for c in [2.5f64, 3.5, 11.5, 13.0, 400.5] { assert (special.half_hypergeometric(c, 1.0, 0.0).ln() - (special.ln_gamma(c) + special.ln_gamma(c - 1.0) - 2.0 * special.ln_gamma(c - 0.5))).abs() < 1.0e-12 * c }
+}
+
+test "rates turn around with the groups, and the unit of exposure doesn't matter" {
+    for (k, l) in [(0u64, 0u64), (0, 7), (3, 1), (900000, 100)] {
+        for prior in [RatePrior {}, RatePrior { events: 0.5, exposure: 0.0 }, RatePrior { events: 2.0, exposure: 30.0 }] {
+            let (x, y) = (rate_ratio_posterior(k, 50.0, l, 8.0, prior: prior)?, rate_ratio_posterior(l, 8.0, k, 50.0, prior: prior)?)
+            let (s, t) = (x.sides ?? return, y.sides ?? return)
+            assert (x.median * y.median - 1.0).abs() < 1.0e-11 && (x.credible.low * y.credible.high - 1.0).abs() < 1.0e-11 && (s.above / t.below - 1.0).abs() < 1.0e-11
+            let hours = rate_ratio_posterior(k, 1200.0, l, 192.0, prior: RatePrior { exposure: 24.0 * prior.exposure, ..prior })?
+            assert (hours.median / x.median - 1.0).abs() < 1.0e-12 && x.bayes_factor.is_some() == (prior.exposure > 0.0)
+            if x.bayes_factor is .Some(f) && hours.bayes_factor is .Some(g) { assert (f.log10 - g.log10).abs() < 1.0e-9 }
+        }
+    }
+    // Two rates with the same prior and no data are as likely to be either way round.
+    let none = rate_ratio_posterior(0, 1.0, 0, 1.0)?
+    assert ((none.sides ?? return).above - 0.5).abs() < 1.0e-14 && none.observed is .None
+}
+
+test "a correlation turns around with one of its columns, and a slope goes with it" (seed: u64) {
+    let xs = some_values(seed, 25, 0.0)
+    let own = some_values(seed + 50, 25, 0.0)
+    let ys = [0.5 * xs[i] + own[i] for i in 0..25u64]
+    let (a, b) = (correlation_posterior(xs, ys, margin: .Some(0.2))?, correlation_posterior([-v for v in ys], xs, margin: .Some(0.2))?)
+    assert (a.median + b.median).abs() < 1.0e-11 && (a.credible.low + b.credible.high).abs() < 1.0e-11 && ((a.sides ?? return).above / (b.sides ?? return).below - 1.0).abs() < 1.0e-10
+    assert ((a.bayes_factor ?? return).log10 - (b.bayes_factor ?? return).log10).abs() < 1.0e-11
+    // A flat prior gives the interval of least squares, and another unit another number for the same slope.
+    let line = Line.fit(xs, ys)?
+    let (t, flat) = (line.slope_test()?, line.slope_posterior(prior: .Flat)?)
+    assert (flat.credible.low - t.estimate.interval.low).abs() < 1.0e-12 && (2.0 * (flat.sides ?? return).above.min((flat.sides ?? return).below) / t.p - 1.0).abs() < 1.0e-10
+    let (x, y) = (line.slope_posterior()?, Line.fit([1024.0 * v for v in xs], [v + 8.0 for v in ys])?.slope_posterior()?)
+    assert (x.median - 1024.0 * y.median).abs() < 1.0e-11 && ((x.bayes_factor ?? return).log10 - (y.bayes_factor ?? return).log10).abs() < 1.0e-10
+    // Two groups of the same size are a line between 0 and 1, and the usual priors for both are the same one.
+    let (p, q) = (some_values(seed, 12, 0.0), some_values(seed + 9, 12, 1.0))
+    let groups = difference_posterior(q, p)?
+    let same = Line.fit([if i < 12 { 0.0 } else { 1.0 } for i in 0..24u64], [if i < 12 { p[i] } else { q[i - 12] } for i in 0..24u64])?.slope_posterior()?
+    assert (groups.median - same.median).abs() < 1.0e-11 && ((groups.bayes_factor ?? return).log10 - (same.bayes_factor ?? return).log10).abs() < 1.0e-11
 }
 
 /// The priors to try besides `p`, as pairs.

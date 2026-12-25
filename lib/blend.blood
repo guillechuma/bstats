@@ -102,3 +102,115 @@ impl Continuous for BetaDifference {
     fn variance(d: BetaDifference) -> Option<f64> { .Some((d.first.variance() ?? 0.0) + (d.second.variance() ?? 0.0)) }
     fn draw(d: BetaDifference, mut r: std.rand.Rng) -> f64 { let a = d.first.draw(mut r); a - d.second.draw(mut r) }
 }
+
+/// One rate divided by another, when each has a gamma distribution of its own.
+@derive(Copy, Eq, Show)
+pub struct GammaRatio { pub first: Gamma, pub second: Gamma }
+
+/// The log of how dense it is around `x` for the log of x.
+fn Gamma.ln_density(d: Gamma, x: f64) -> f64 { d.shape.ln() + bstats.special.ln_poisson_term(d.shape, x / d.scale) }
+
+/// What the ratio is as a share of the first one and the rest, which has a beta distribution.
+priv fn GammaRatio.shares(d: GammaRatio, x: f64) -> (f64, f64) {
+    let times = x * (d.second.scale / d.first.scale)
+    if times == std.f64.INFINITY { (1.0, 0.0) } else { (times / (1.0 + times), 1.0 / (1.0 + times)) }
+}
+
+impl Continuous for GammaRatio {
+    fn support(d: GammaRatio) -> (f64, f64) { (0.0, std.f64.INFINITY) }
+    fn middle(d: GammaRatio) -> f64 { d.first.scale / d.second.scale * (d.first.shape / d.second.shape) }
+    fn pdf(d: GammaRatio, x: f64) -> f64 {
+        if x <= 0.0 { return 0.0 }
+        let (p, q) = d.shares(x)
+        Beta { a: d.first.shape, b: d.second.shape }.ln_density(p, q).exp() / x
+    }
+    fn tails(d: GammaRatio, x: f64) -> bstats.special.Tails {
+        if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        let (p, q) = d.shares(x)
+        bstats.special.beta_tails(d.first.shape, d.second.shape, p, q)
+    }
+    fn mean(d: GammaRatio) -> Option<f64> { if d.second.shape > 1.0 { .Some(d.first.scale / d.second.scale * (d.first.shape / (d.second.shape - 1.0))) } else { .None } }
+    fn variance(d: GammaRatio) -> Option<f64> {
+        let m = d.mean() ?? return .None
+        let (a, b) = (d.first.shape, d.second.shape)
+        if b > 2.0 { .Some(m * m * (a + b - 1.0) / (a * (b - 2.0))) } else { .Some(std.f64.INFINITY) }
+    }
+    fn draw(d: GammaRatio, mut r: std.rand.Rng) -> f64 { let a = d.first.draw(mut r); a / d.second.draw(mut r) }
+}
+
+/// The log of 2.
+priv const LN_2: f64 = 0.6931471805599453
+
+/// Where the true correlation is after seeing one of `r` in `n` pairs of normal values, when it was taken to be within -1 and 1 as a beta distribution
+/// with both parameters `a` is within 0 and 1. With 1 every correlation was as likely.
+@derive(Copy, Eq, Show)
+pub struct TrueCorrelation {
+    pub r: f64
+    pub n: u64
+    pub a: f64
+    /// `1 - r`² with all its digits.
+    priv left: f64
+    /// The log of the area under [[TrueCorrelation.ln_height]], which is that of the Bayes factor against no correlation.
+    ln_whole: f64
+}
+
+/// `left` is `1 - r * r`, which has more digits when it doesn't come from an r close to 1.
+fn TrueCorrelation.new(r: f64, left: f64, n: u64, a: f64) -> TrueCorrelation {
+    let d = TrueCorrelation { r, n, a, left, ln_whole: 0.0 }
+    let start = 0.5 * (std.f64.log1p(r.abs()) * 2.0 - left.ln()).copysign(r)
+    d.ln_whole = bstats.ln_area(bstats.slices(start) { z => d.ln_height(z) })
+    d
+}
+
+/// The prior times how well a true correlation explains the one seen, compared with none, for `z = atanh(correlation)`. It is the exact
+/// distribution of a correlation (Hotelling).
+priv fn TrueCorrelation.ln_height(d: TrueCorrelation, z: f64) -> f64 {
+    let n = d.n.to_f64()
+    let ln_cosh = z.abs() + std.f64.log1p((-2.0 * z.abs()).exp()) - LN_2
+    // 1 - r and 1 + r, of which one can be small.
+    let small = d.left / (1.0 + d.r.abs())
+    let (less, more) = if d.r >= 0.0 { (small, 1.0 + d.r) } else { (1.0 - d.r, small) }
+    // 1 - r times the true one, and 1 plus that, both times cosh(z) / exp(|z|).
+    let (up, down) = (0.5 * (z - z.abs()).exp(), 0.5 * (-z - z.abs()).exp())
+    let (apart, alike) = (less * up + more * down, more * up + less * down)
+    let (y, x) = (apart / (2.0 * (up + down)), alike / (2.0 * (up + down)))
+    let c = n - 0.5
+    -(2.0 * d.a + n - 1.0) * ln_cosh - (n - 1.5) * (apart.ln() + z.abs() - ln_cosh) + (bstats.special.half_hypergeometric(c, x, y) / bstats.special.half_hypergeometric(c, 0.5, 0.5)).ln()
+        - (2.0 * d.a - 1.0) * LN_2 - bstats.special.ln_beta(d.a, d.a)
+}
+
+/// The probability above `z`, or below it.
+priv fn TrueCorrelation.beyond(d: TrueCorrelation, z: f64, up: bool) -> f64 {
+    let way = if up { 1.0f64 } else { -1.0 }
+    (bstats.ln_area(bstats.slices(0.0) { v => let off = v.exp(); d.ln_height(z + way * off) + v }) - d.ln_whole).exp().min(1.0)
+}
+
+impl Continuous for TrueCorrelation {
+    fn support(d: TrueCorrelation) -> (f64, f64) { (-1.0, 1.0) }
+    fn middle(d: TrueCorrelation) -> f64 { d.r.max(-0.999999).min(0.999999) }
+    fn pdf(d: TrueCorrelation, x: f64) -> f64 { if x.abs() >= 1.0 { 0.0 } else { (d.ln_height(atanh(x)) - d.ln_whole).exp() / ((1.0 - x) * (1.0 + x)) } }
+    fn tails(d: TrueCorrelation, x: f64) -> bstats.special.Tails {
+        if x <= -1.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
+        if x >= 1.0 { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
+        let z = atanh(x)
+        if x < d.r {
+            let lower = d.beyond(z, false)
+            bstats.special.Tails { lower, upper: if lower < 0.5 { 1.0 - lower } else { d.beyond(z, true) } }
+        } else {
+            let upper = d.beyond(z, true)
+            bstats.special.Tails { lower: if upper < 0.5 { 1.0 - upper } else { d.beyond(z, false) }, upper }
+        }
+    }
+    fn mean(d: TrueCorrelation) -> Option<f64> { .Some(d.over { x => x }) }
+    fn variance(d: TrueCorrelation) -> Option<f64> { let m = d.over { x => x }; .Some(d.over { x => (x - m) * (x - m) }) }
+}
+
+/// The average of `f` of the true correlation.
+priv fn TrueCorrelation.over(d: TrueCorrelation, f: f64 -> f64) -> f64 {
+    let all: f64 = 0.0
+    let parts = bstats.slices(atanh(d.middle()), 45.0, 45.0, 1.0 / 16.0) { z => d.ln_height(z) }
+    for s in parts { all += (s.ln_area - d.ln_whole).exp() * f(s.at.tanh()) }
+    all
+}
+
+priv fn atanh(x: f64) -> f64 { 0.5 * (std.f64.log1p(x) - std.f64.log1p(-x)) }

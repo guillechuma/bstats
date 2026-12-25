@@ -35,6 +35,40 @@ priv fn proportion_prior(a: ProportionArgs) -> bstats.dist.Beta fails { Problem 
     bstats.dist.Beta { a: numbers[0], b: numbers[1] }
 }
 
+/// The prior for the slope of a line.
+priv fn slope_prior(given_prior: Option<str>) -> bstats.MeanPrior fails { Problem } {
+    let text = given_prior ?? return bstats.SlopeBeliefs {}.prior
+    if squash(text) == "flat" { return .Flat }
+    let width = number_in(text) ?? fail Problem { code: "invalid_value", at: "--prior", message: "`$text` is not a prior for a slope", suggest: "a number of standard deviations such as 0.354, or flat" }
+    if !(width >= 1.0e-6 && width <= 1.0e6) { fail Problem { code: "out_of_range", at: "--prior", message: "${given(width)} has to be above 0, and is in standard deviations", suggest: "--prior 0.354" } }
+    .Cauchy { width }
+}
+
+/// The width of the prior for a correlation.
+priv fn correlation_prior(given_prior: Option<str>) -> f64 fails { Problem } {
+    let text = given_prior ?? return 1.0
+    if squash(text) == "flat" { return 1.0 }
+    let width = number_in(text) ?? fail Problem { code: "invalid_value", at: "--prior", message: "`$text` is not a prior for a correlation", suggest: "a width such as 0.33 when strong ones are rare, or flat" }
+    if !(width >= 1.0e-6 && width <= 2.0) { fail Problem { code: "out_of_range", at: "--prior", message: "${given(width)} has to be above 0 and no more than 2", suggest: "--prior 1, for which every correlation is as likely" } }
+    width
+}
+
+/// The prior for a rate.
+priv fn rate_prior(given_prior: Option<str>) -> bstats.RatePrior fails { Problem } {
+    let text = given_prior ?? return bstats.RatePrior {}
+    if squash(text) == "flat" { return bstats.RatePrior {} }
+    let numbers: Vec<f64> = [number_in(p.trim()) ?? -1.0 for p in text.split(",")]
+    if numbers.len() != 2 || !(numbers[0] >= 0.1 && numbers[0] <= 1.0e9 && numbers[1] >= 1.0e-50 && numbers[1] <= 1.0e50) { fail Problem { code: "invalid_value", at: "--prior", message: "`$text` is not a prior for a rate. It needs two numbers: events, of at least 0.1, and an exposure above 0", suggest: "--prior 2,100 for having seen 2 events in 100 before, or flat" } }
+    bstats.RatePrior { events: numbers[0], exposure: numbers[1] }
+}
+
+/// What the largest thing that doesn't matter can be, when only --bayes has it.
+priv fn check_own_margin(bayes: bool, margin: Option<f64>, most: f64, example: str) fails { Problem } {
+    let m = margin ?? return
+    if !bayes { fail Problem { code: "missing_option", at: "--margin", message: "here, this is only there with --bayes", suggest: "add --bayes, or leave it out and read the interval" } }
+    if !(m > 0.0 && m < most) { fail Problem { code: "out_of_range", at: "--margin", message: if most == 1.0 { "${given(m)} has to be between 0 and 1" } else { "${given(m)} has to be above 0" }, suggest: example.clone() } }
+}
+
 priv fn needs_bayes(bayes: bool, prior: Option<str>) fails { Problem } {
     if !bayes && prior is .Some(_) { fail Problem { code: "missing_option", at: "--prior", message: "only an answer with --bayes starts from a prior", suggest: "add --bayes" } }
 }
@@ -44,16 +78,84 @@ priv fn check_beliefs(tail: bstats.dist.Tail, level: f64) fails { Problem } {
     if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
 }
 
-/// What a posterior is about. `spread` says of what the standard deviations are that the prior counts in, and `compared` whether there is something to
+/// What a posterior is about. `spread` says what the prior counts in: of what the standard deviations are, or the unit of an exposure, and `compared` whether there is something to
 /// compare the value with.
 struct About { what: str, spread: str = "", a: str, b: str = "", compared: bool = true }
 
 /// The posterior with one prior for a mean, and with the others that are reasonable.
 priv fn weighed(prior: bstats.MeanPrior, asked: About, ask: bstats.MeanPrior -> bstats.Posterior fails E) -> Belief fails { E } {
-    let others: Vec<OtherBelief> = []
     // Without a value to be around, there is no other prior to try.
-    if asked.compared { for p in prior.others() { others.push(OtherBelief.of(ask(p)?, asked.spread)) } }
-    Belief.of(ask(prior)?, asked, others)
+    from_each(prior, if asked.compared { prior.others() } else { [] }, asked) { p => ask(p)? }?
+}
+
+/// The posterior with the prior that was chosen, and with each of the others.
+priv fn from_each<P>(prior: P, others: Vec<P>, asked: About, ask: P -> bstats.Posterior fails E) -> Belief fails { E } {
+    let found: Vec<OtherBelief> = [OtherBelief.of(ask(p)?, asked.spread) for p in others]
+    Belief.of(ask(prior)?, asked, found)
+}
+
+/// The correlation of two columns.
+priv fn believed_correlation(mut r: Report, a: RelateArgs, b: Both, x: str, y: str) fails { Problem } {
+    let width = correlation_prior(a.prior)?
+    r.posteriors.push(try { from_each(width, bstats.other_correlation_widths(width), About { what: "Correlation of $x and $y", a: x.clone(), b: y.clone() }) { w => bstats.correlation_posterior(b.x, b.y, bstats.CorrelationBeliefs { width: w, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, if !all_same(b.x) && all_same(b.y) { "--y" } else { "--x" }) })
+    note_priors(mut r)
+}
+
+/// How much y changes along a line.
+priv fn believed_slope(mut r: Report, a: FitArgs, l: bstats.Line, x: str) fails { Problem } {
+    let prior = slope_prior(a.prior)?
+    r.posteriors.push(try { from_each(prior, prior.others(bstats.SLOPE_WIDTH), About { what: "Change in ${a.y} for each 1 of $x", a: x.clone(), b: a.y.clone() }) { p => l.slope_posterior(bstats.SlopeBeliefs { prior: p, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, "--y") })
+    note_priors(mut r)
+}
+
+/// The rate of a count in every group, and of each group against those before it. Without a column to group by, one rate.
+priv fn believed_rates(t: Table, a: FitArgs) -> Report fails { Problem } {
+    let prior = rate_prior(a.prior)?
+    let place = t.find(a.y, "--y")?
+    let ys = numbers_or_words(t, place, "--y", CHANCE)?
+    let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else { [.Some(1.0) for _ in 0..t.rows] }
+    let by: Option<u64> = if a.x.len() > 0 { .Some(t.find(a.x[0], "--x")?) } else { .None }
+    if by is .Some(c) && t.any_number(c) && a.category.len() == 0 { fail Problem { code: "conflicting_options", at: "--x", message: "with --bayes, rates are compared between groups, and `${a.x[0]}` has numbers", suggest: "--category ${word(a.x[0])} if they are names of groups, or leave out --bayes" } }
+    let r = Report.new()
+    let used: Vec<u64> = [row for row in 0..t.rows if ys[row] is .Some(_) && per[row] is .Some(_) && !(by is .Some(c) && is_missing(t.cell(row, c)))]
+    if used.len() == 0 { fail Problem { code: "no_rows", at: "--y", message: "no row has a value for all of these columns", suggest: "`bstats describe FILE` counts what is missing" } }
+    r.rows = .Some(Rows { read: t.rows, used: used.len() })
+    note_missing(mut r, t.rows - used.len(), "had no value for ${listed_or(a)}")
+    let (counts, sizes): (Vec<f64>, Vec<f64>) = ([ys[row] ?? 0.0 for row in used], [per[row] ?? 1.0 for row in used])
+    check_counts(a, counts, sizes)?
+    r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: counts.clone() })? } catch { e => fail explained(e, "--y") })
+    if a.per is .Some(name) { r.numbers.push(try { summary(name, Group { name: "", missing: 0, values: sizes.clone() })? } catch { e => fail explained(e, "--per") }) }
+    // The groups as `fit` has them, with the reference first.
+    let p = Predictor { name: "", place: by ?? 0, category: true, groups: [""], first: 0 }
+    let columns: Vec<Vec<f64>> = []
+    if by is .Some(c) { p = Predictor { name: a.x[0].clone(), place: c, category: true, groups: [], first: 0 }; add_category(mut r, t, a, mut p, used, mut columns)? }
+    // Rows are what matters less here, and events more.
+    r.notes = [n.clone() for n in r.notes if n.code != "small_groups"]
+    let groups = p.groups.clone()
+    let at: Vec<u64> = [{ let g: u64 = 0; for k in 0..columns.len() { if columns[k][i] == 1.0 { g = k + 1 } }; g } for i in 0..used.len()]
+    let events: Vec<u64> = [bstats.sum([counts[i] for i in 0..used.len() if at[i] == g]).to_u64() for g in 0..groups.len()]
+    let exposure: Vec<f64> = [bstats.sum([sizes[i] for i in 0..used.len() if at[i] == g]) for g in 0..groups.len()]
+    let unit = if a.per is .Some(name) { name.clone() } else { "rows" }
+    let who: Vec<str> = [spoken(p.name, g) for g in groups]
+    for g in 0..groups.len() {
+        let what = "Rate of ${a.y}${if groups[g] != "" { " in ${who[g]}" } else { "" }}, ${events[g]} in ${given(exposure[g])} $unit"
+        r.posteriors.push(try { from_each(prior, prior.others(), About { what, a: groups[g].clone(), spread: unit.clone(), compared: false }) { q => bstats.rate_posterior(events[g], exposure[g], bstats.RateBeliefs { prior: q, level: a.level })? }? } catch { e => fail explained(e, if a.per is .Some(_) { "--per" } else { "--y" }) })
+    }
+    for i in 0..groups.len() { for j in i + 1..groups.len() {
+        let shared = (events[i] + events[j]).to_f64() / (exposure[i] + exposure[j])
+        r.posteriors.push(try { from_each(prior, prior.others(.Some(shared)), About { what: "Rate ratio of ${a.y}, ${who[j]} against ${who[i]}", a: groups[j].clone(), b: groups[i].clone(), spread: unit.clone() }) { q => bstats.rate_ratio_posterior(events[j], exposure[j], events[i], exposure[i], bstats.RateBeliefs { prior: q, level: a.level })? }? } catch { e => fail explained(e, if a.per is .Some(_) { "--per" } else { "--y" }) })
+    } }
+    note_clumps(mut r, a.y, counts, [events[at[i]].to_f64() / exposure[at[i]] * sizes[i] for i in 0..used.len()], groups.len())
+    note_priors(mut r)
+    r
+}
+
+/// Counts that vary more than independent events do make these answers too sure.
+priv fn note_clumps(mut r: Report, y: str, counts: [f64], means: [f64], groups: u64) {
+    if counts.len() <= groups { return }
+    let df = (counts.len() - groups).to_f64()
+    let off = bstats.sum([(counts[i] - means[i]) / means[i] * (counts[i] - means[i]) for i in 0..counts.len() if means[i] > 0.0])
+    if off > df && bstats.dist.p_value(bstats.dist.ChiSquared { df }, off, .Greater) < 0.05 { r.note("more_spread", "`$y` varies ${short(off / df)} times as much from row to row as it would if events came independently, which --bayes takes for granted here. These intervals are too narrow and the probabilities too sure", "leave out --bayes, which then measures how much counts vary") }
 }
 
 /// The proportions of one or more groups, and every difference between two of them.
@@ -101,6 +203,11 @@ priv fn shown(p: bstats.Posterior, spread: str) -> PriorShown {
             let what = if from == 0.0 && p.measure is .MeanDifference { "the difference is less than $size $spread, either way" } else { "the true value is less than $size $spread away from ${given(from)}" }
             PriorShown { kind: "cauchy", width: .Some(width), says: "a probability of 50% that $what (Cauchy)" }
         }
+        .Slope(.Flat) => PriorShown { kind: "flat", says: "every slope is as likely (flat)" }
+        .Slope(.Cauchy { width }) => PriorShown { kind: "cauchy", width: .Some(width), says: "a probability of 50% that 1 standard deviation more of x changes y by less than ${short(width)} standard deviations of what the line leaves over, either way (Cauchy)" }
+        .Correlation(width) => PriorShown { kind: "stretched_beta", width: .Some(width), says: if width == 1.0 { "every correlation is as likely (stretched beta, width 1)" } else { "correlations ${if width < 1.0 { "close to 0" } else { "far from 0" }} are more likely (stretched beta, width ${short(width)})" } }
+        .Rate(b) => if b.exposure > 0.0 { PriorShown { kind: "gamma", events: .Some(b.events), exposure: .Some(b.exposure), says: "like having seen ${short(b.events)} ${if b.events == 1.0 { "event" } else { "events" }} in ${short(b.exposure)} $spread before (gamma)" } }
+            else if b.events == 1.0 { PriorShown { kind: "flat", says: "every rate is as likely (flat)" } } else { PriorShown { kind: "jeffreys", says: "low rates are somewhat more likely (Jeffreys)" } }
         .Proportion(b) => PriorShown { kind: "beta", yes: .Some(b.a), no: .Some(b.b), says: if b.a == 1.0 && b.b == 1.0 { "every proportion is as likely (beta 1, 1)" } else { "like having seen ${given(b.a)} yes and ${given(b.b)} no before (beta ${given(b.a)}, ${given(b.b)})" } }
     }
 }
@@ -109,6 +216,9 @@ priv fn shown(p: bstats.Posterior, spread: str) -> PriorShown {
 priv fn probability_text(p: f64) -> str { if p > 0.9999 { "more than 99.99%" } else if p < 0.0001 { "less than 0.01%" } else { percent(p) } }
 
 priv fn Belief.is_proportion(b: Belief) -> bool { b.measure is .Proportion | .ProportionDifference }
+
+/// What there can be or not be.
+priv fn Belief.thing(b: Belief) -> str { if b.measure is .Correlation | .Slope { "relation" } else { "difference" } }
 
 /// What it is compared with, as a percentage for a proportion.
 priv fn Belief.place(b: Belief, against: f64) -> str { if b.is_proportion() && against != 0.0 { percent_given(against) } else { given(against) } }
@@ -129,7 +239,8 @@ priv fn Belief.sentence(b: Belief, what: str) -> str {
     }
     if b.bayes_factor is .Some(f) {
         let little = if speaks(f) == 0 { ", which says little" } else { "" }
-        out.push(if f.log10.abs() < 0.002 { ". The data is as probable with a difference as without one, which says nothing" } else if f.log10 > 0.0 { ". The data is ${plain_factor(f.log10)} times as probable with a difference as without one$little" } else { ". The data is ${plain_factor(-f.log10)} times as probable without a difference as with one$little" })
+        let thing = b.thing()
+        out.push(if f.log10.abs() < 0.002 { ". The data is as probable with a $thing as without one, which says nothing" } else if f.log10 > 0.0 { ". The data is ${plain_factor(f.log10)} times as probable with a $thing as without one$little" } else { ". The data is ${plain_factor(-f.log10)} times as probable without a $thing as with one$little" })
         out.push(" (Bayes factor)")
     }
     if b.effect is .Some(e) { out.push(". ${effect_text(e)} in the data") }
@@ -200,9 +311,10 @@ priv fn Belief.spans(b: Belief) -> str {
     if b.bayes_factor is .Some(f) { low = f.log10; high = f.log10 }
     for o in b.other_priors { if o.bayes_factor is .Some(f) { low = low.min(f.log10); high = high.max(f.log10) } else { without = true } }
     if low <= high {
-        parts.push(if low >= 0.0 { "the data is ${span(plain_factor(low), plain_factor(high))} times as probable with a difference as without one" } else if high <= 0.0 { "the data is ${span(plain_factor(-high), plain_factor(-low))} times as probable without a difference as with one" }
-            else { "the data is anything from ${plain_factor(-low)} times as probable without a difference to ${plain_factor(high)} times as probable with one" })
-        if without { parts[parts.len() - 1].push(" (a flat prior has no Bayes factor)") }
+        let thing = b.thing()
+        parts.push(if low >= 0.0 { "the data is ${span(plain_factor(low), plain_factor(high))} times as probable with a $thing as without one" } else if high <= 0.0 { "the data is ${span(plain_factor(-high), plain_factor(-low))} times as probable without a $thing as with one" }
+            else { "the data is anything from ${plain_factor(-low)} times as probable without a $thing to ${plain_factor(high)} times as probable with one" })
+        if without { parts[parts.len() - 1].push(if b.measure is .RateRatio { " (priors without an exposure have no Bayes factor)" } else { " (a flat prior has no Bayes factor)" }) }
     }
     std.text.join(parts, ", and ")
 }
@@ -212,13 +324,26 @@ priv fn plain_factor(log10: f64) -> str { if log10.abs() < 6.0 { short(std.f64.p
 
 /// The priors that were tried, in words.
 priv fn tried(b: Belief) -> str {
+    let last = b.other_priors[b.other_priors.len() - 1].prior.clone()
+    if b.measure is .Correlation {
+        let widths = [short(o.prior.width ?? 1.0) for o in b.other_priors]
+        let end = widths[widths.len() - 1].clone()
+        let first: Vec<str> = [widths[i].clone() for i in 0..widths.len() - 1]
+        return if widths.len() == 1 { "with this prior, or with one of width $end" } else { "with this prior, or with ones of width ${std.text.join(first, ", ")} or $end" }
+    }
+    if b.measure is .Rate | .RateRatio {
+        let flat = b.prior.kind == "flat"
+        // The last one, when it expects a certain rate.
+        let near = if last.events == .Some(1.0) && last.exposure is .Some(x) && b.other_priors.len() > (if flat { 1 } else { 3 }) { ", or with one that expects rates around ${short(1.0 / x)}" } else { "" }
+        let or = if near == "" { "or " } else { "" }
+        return if flat { "with this prior, ${or}with one that leans to lower rates$near" } else { "with this prior, with one that counts half or twice as much, ${or}with a flat one$near" }
+    }
     match b.prior.kind {
-        "flat" => "with this prior, or with ones that expect differences of about 0.35, 0.71 or 1.4 standard deviations"
+        "flat" => if b.measure is .Slope { "with this prior, or with ones that expect changes of about 0.18, 0.35 or 0.71 standard deviations" } else { "with this prior, or with ones that expect differences of about 0.35, 0.71 or 1.4 standard deviations" }
         "cauchy" => "with this prior, with one half or twice as wide, or with a flat one"
         _ => {
             let flat = if b.other_priors.any({ o => o.prior.yes == .Some(1.0) && o.prior.no == .Some(1.0) }) { ", with a flat one" } else { "" }
             // The last one, when it expects a certain size.
-            let last = b.other_priors[b.other_priors.len() - 1].prior.clone()
             let (yes, no) = (last.yes ?? 1.0, last.no ?? 1.0)
             let near = if yes.min(no) == 1.0 && yes != no { ", or with one that expects proportions around ${percent(yes / (yes + no))}" } else { "" }
             "with this prior, with one that counts half or twice as much$flat$near"
@@ -227,7 +352,7 @@ priv fn tried(b: Belief) -> str {
 }
 
 /// What to call it in a note about several.
-priv fn Belief.name(b: Belief) -> str { if b.b != "" { "${b.a} minus ${b.b}" } else { b.a.clone() } }
+priv fn Belief.name(b: Belief) -> str { if b.b != "" { "${b.a} ${if b.measure is .RateRatio { "against" } else { "minus" }} ${b.b}" } else { b.a.clone() } }
 
 /// The answers from each prior, one below the other.
 fn Belief.by_prior(b: Belief) -> Vec<Vec<str>> {
@@ -245,7 +370,7 @@ fn Belief.by_prior(b: Belief) -> Vec<Vec<str>> {
         let i = o.credible_interval
         let wide = i.high - i.low
         let show = [if b.is_proportion() { percent_within(x, wide) } else { within(x, wide) } for x in [o.median, i.low, i.high]]
-        let name = match o.prior.kind { "flat" => "flat", "cauchy" => "width ${short(o.prior.width ?? 0.0)}", _ => "${given(o.prior.yes ?? 0.0)},${given(o.prior.no ?? 0.0)}" }
+        let name = match o.prior.kind { "flat" => "flat", "jeffreys" => "low rates", "cauchy" | "stretched_beta" => "width ${short(o.prior.width ?? 0.0)}", "gamma" => "${short(o.prior.events ?? 0.0)},${short(o.prior.exposure ?? 0.0)}", _ => "${given(o.prior.yes ?? 0.0)},${given(o.prior.no ?? 0.0)}" }
         let row: Vec<str> = [move name, show[0].clone(), "${show[1]} to ${show[2]}"]
         if b.probability is .Some(_) && o.probability is .Some(s) { row.push(probability_text(if up { s.above } else { s.below })) }
         if b.equivalence is .Some(_) && o.equivalence is .Some(c) { row.push(probability_text(c.within)) }
@@ -267,7 +392,7 @@ priv fn note_priors(mut r: Report) {
     let pairs: u64 = 0
     let one = r.posteriors.len() == 1
     for b in r.posteriors {
-        if b.b != "" { pairs += 1 }
+        if b.b != "" && b.thing() == "difference" { pairs += 1 }
         let how = b.turned()
         if how != "" { turned.push("${if one { "" } else { "for ${b.name()}, " }}${tried(b)}, ${b.spans()}, so $how") }
         if b.at_odds() { odd.push(b.name()) }
@@ -283,8 +408,11 @@ priv fn note_priors(mut r: Report) {
         r.note("prior", "${tried(r.posteriors[r.posteriors.len() - 1])}, no conclusion changes. `other_priors` in --json has the numbers", "")
     }
     if odd.len() > 0 {
-        let rare = r.posteriors[0].is_proportion()
-        r.note("factor_at_odds", "${if one { "" } else { "for ${listed(odd)}, " }}the interval leaves out no difference, but the Bayes factor leans to it. Both are right: this prior also expects ${if rare { "proportions" } else { "differences" }} far from the ones seen, and the Bayes factor counts that against a small difference", "go by the probabilities for the direction and size, and use a Bayes factor only with a --prior that says what was expected before the data${if rare { ", such as 4,96 for about 4%" } else { ", such as 0.2 for small differences" }}")
+        let (kind, hint) = match r.posteriors[r.posteriors.len() - 1].measure {
+            .Proportion | .ProportionDifference => ("proportions", "such as 4,96 for about 4%"), .Rate | .RateRatio => ("rates", "such as 2,100 for about 2 in 100"), .Correlation => ("correlations", "such as 0.3 for weak ones"), .Slope => ("slopes", "such as 0.1 for weak relations"), _ => ("differences", "such as 0.2 for small differences")
+        }
+        let thing = r.posteriors[0].thing()
+        r.note("factor_at_odds", "${if one { "" } else { "for ${listed(odd)}, " }}the interval leaves out no $thing, but the Bayes factor leans to it. Both are right: this prior also expects $kind far from the ones seen, and the Bayes factor counts that against a small $thing", "go by the probabilities for the direction and size, and use a Bayes factor only with a --prior that says what was expected before the data, $hint")
     }
     if pairs > 1 { r.note("several_comparisons", "nothing here is corrected for making $pairs comparisons, and the most striking of them is probably exaggerated", "") }
 }

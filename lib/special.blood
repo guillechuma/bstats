@@ -146,6 +146,32 @@ pub fn ln_poisson_term(x: f64, mean: f64) -> f64 {
     -stirling_error(x) - deviance(x, mean) - 0.5 * (std.f64.TAU * x).ln()
 }
 
+/// Gauss's hypergeometric function with both upper parameters a half: 1 + x / (4 c) + 9 x² / (32 c (c + 1)) and on. It is the part of the
+/// distribution of a correlation that isn't a power. `x` is from 0 to 1 and `y` is `1 - x`, which has more digits when x is close to 1.
+pub fn half_hypergeometric(c: f64, x: f64, y: f64) -> f64 requires c > 1.0 {
+    if x < 0.9 || c > 12.0 {
+        // The terms get small because of x, or because c is large.
+        let (term, total): (f64, f64) = (1.0, 1.0)
+        for k in 0..2000 {
+            let i = k.to_f64()
+            term *= x * (i + 0.5) * (i + 0.5) / ((i + c) * (i + 1.0))
+            let next = total + term
+            if next == total { break }
+            total = next
+        }
+        return total
+    }
+    // Euler's integral over the log of the odds, where equal steps are right to the last digit.
+    let step = 0.5
+    let total: f64 = 0.0
+    for i in 0..400 {
+        let u = -80.0 + step * i.to_f64()
+        let (t, rest) = (1.0 / (1.0 + (-u).exp()), 1.0 / (1.0 + u.exp()))
+        total += (0.5 * t.ln() + (c - 0.5) * rest.ln() - 0.5 * (rest + y * t).ln()).exp()
+    }
+    total * step * (-ln_beta(0.5, c - 0.5)).exp()
+}
+
 priv const TINY: f64 = 1.0e-300
 priv const LONGEST: u64 = 1000000
 

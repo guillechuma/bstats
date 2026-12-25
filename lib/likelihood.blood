@@ -287,12 +287,26 @@ priv fn Likelihood.end<O: Outcomes>(r: Likelihood<O>, place: [f64], z: f64) -> f
 /// `exp` of this is the largest number there is, and of minus this it is 0.
 priv const FURTHEST: f64 = 750.0
 
+/// Logs that are this close, compared with the largest one, are the same.
+priv const SAME: f64 = 1.0e-12
+
+/// The logs of rows, to put them in order. Rows with the same one are ties, also when rounding makes one of them a little higher.
+fn with_ties(logs: [f64]) -> Vec<f64> {
+    let most: f64 = 1.0
+    for l in logs { most = most.max(l.abs()) }
+    [(l / (SAME * most)).round() for l in logs]
+}
+
+/// Errors away from the best model within which its bend says more than the likelihood ratio does.
+priv const CLOSE: f64 = 1.0e-5
+
 /// The signed root of the likelihood ratio when a weighted sum of the parts has to be `value`, how much the negative of
 /// it changes with that value, and the model there. `from` is a model near it, or the best one.
 priv fn Likelihood.away<O: Outcomes>(r: Likelihood<O>, place: [f64], value: f64, from: Likeliest) -> (f64, f64, Likeliest) fails { Error } {
     let far = value - dot(place, r.best.along)
     let error = squares(r.best.bends.solve_down(place))
-    if far == 0.0 { return (0.0, 1.0 / error.sqrt(), r.best.clone()) }
+    // This close the surprise only changes in its last digits, and the root of that is mostly rounding. The bend at the top gives it better.
+    if far.abs() < CLOSE * error.sqrt() { return (-far / error.sqrt(), 1.0 / error.sqrt(), r.best.clone()) }
     let toward = from.bends.solve(place)
     let more = (value - dot(place, from.along)) / dot(place, toward)
     let start: Vec<f64> = [from.along[i] + more * toward[i] for i in 0..place.len()]

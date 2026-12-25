@@ -28,6 +28,12 @@ priv const BELIEFS: [str; 10] = [
     "proportion f.csv --value a --is 1 --by g --bayes --margin 0.1", "proportion f.csv --value a --is 1 --by g --bayes --prior 0.5,7"
 ]
 
+/// The same for relations and rates.
+priv const RELATIONS: [str; 9] = [
+    "relate f.csv --x a --y b --bayes", "relate f.csv --x a --y b --bayes --prior 0.3 --margin 0.1", "fit f.csv --x a --y b --bayes", "fit f.csv --x a --y b --bayes --prior flat --margin 1", "fit f.csv --y a --counts --bayes"
+    "fit f.csv --y a --counts --per b --bayes", "fit f.csv --y a --counts --x g --category g --bayes", "fit f.csv --y a --counts --per b --x g --category g --bayes --prior 2,100", "proportion f.csv --value a --is 1 --by g --group 1 --group 2"
+]
+
 /// Each distribution with the options it needs.
 priv const DISTRIBUTIONS: [str; 17] = [
     "normal --mean --sd", "t --df", "chi-squared --df", "f --df --df2", "beta --a --b", "gamma --a --b", "weibull --a --b", "exponential --mean", "log-normal --mean --sd", "uniform --low --high"
@@ -79,6 +85,10 @@ test "the program answers or explains with --bayes for means" {
 
 test "the program answers or explains with --bayes for proportions" {
     verify.property(seed: 33, trials: 80) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
+}
+
+test "the program answers or explains with --bayes for relations and rates" {
+    verify.property(seed: 36, trials: 500) { mut t => let command = RELATIONS[t.pick(9)]; answers(mut t, command) }
 }
 
 test "every distribution answers or explains" {

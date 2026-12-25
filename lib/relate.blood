@@ -86,7 +86,7 @@ priv fn in_steps(ranks: [f64]) -> Vec<u64> {
 }
 
 /// The sum of squared distances from the best line.
-priv fn Comoments.left_over(c: Comoments, xs: [f64], ys: [f64]) -> f64 {
+fn Comoments.left_over(c: Comoments, xs: [f64], ys: [f64]) -> f64 {
     let (slope, left) = (c.xy / c.xx, Sum.new())
     for i in 0..xs.len() { let e = ((ys[i] - c.mean_y) - c.rest_y) - slope * ((xs[i] - c.mean_x) - c.rest_x); left.push(e * e) }
     left.total()
@@ -155,7 +155,7 @@ pub fn Line.at(l: Line, x: f64) -> f64 { l.mean_y + (l.slope * l.from_middle(x) 
 
 priv fn Line.from_middle(l: Line, x: f64) -> f64 { (x - l.mean_x) - l.rest_x }
 
-priv fn Line.errors(l: Line) -> dist.StudentT { dist.StudentT { df: (l.n - 2).to_f64() } }
+fn Line.errors(l: Line) -> dist.StudentT { dist.StudentT { df: (l.n - 2).to_f64() } }
 
 /// Whether y changes with x at all.
 pub fn Line.slope_test(l: Line, o: TestOptions = TestOptions {}) -> Finding fails { Error } {

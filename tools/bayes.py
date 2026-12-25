@@ -171,8 +171,9 @@ def summary(tails, level, at, step, against=0, margin=None, inside=(-float("inf"
     below, above = tails(against)
     near = []
     if margin is not None:
-        (low, _), (_, high) = tails(against - margin), tails(against + margin)
-        near = [float(1 - mp.mpf(low) - mp.mpf(high)), float(high), float(low)]
+        (low, more), (less, high) = tails(against - margin), tails(against + margin)
+        # From the side where both are smaller, which has more digits.
+        near = [float(mp.mpf(less) - mp.mpf(low) if less < more else mp.mpf(more) - mp.mpf(high)), float(high), float(low)]
     return [*around, float(above), float(below), *near]
 
 
@@ -266,7 +267,135 @@ def looked(mine, tails, level, against, margin, step):
     """What `summary` gives, for places close to the ones in `mine`."""
     out = (1 - level) / 2
     low, high = tails(against)
+    if margin is None: return dict(median=corrected(tails, mine["median"], .5, step), low=corrected(tails, mine["low"], out, step), high=corrected(tails, mine["high"], 1 - out, step), above=high, below=low)
     (under, more), (less, over) = tails(against - margin), tails(against + margin)
     # From the side where both are smaller, which has more digits.
     near = less - under if less < more else more - over
     return dict(median=corrected(tails, mine["median"], .5, step), low=corrected(tails, mine["low"], out, step), high=corrected(tails, mine["high"], 1 - out, step), above=high, below=low, over=over, under=under, within=near)
+
+
+# ---- Correlations, slopes and rates
+
+def correlation(xs, ys, width, L=L):
+    """The log of the Bayes factor for any correlation rather than none, and a function for the probabilities below and above one. How likely a
+    correlation is to be seen comes from Fisher's integral, and not from the series that the library has. `L` is the kind of number to use."""
+    x, y = [mp.mpf(v) for v in xs], [mp.mpf(v) for v in ys]
+    n, p, q = len(x), mp.fsum(x) / len(x), mp.fsum(y) / len(y)
+    xx, yy, xy = mp.fsum((v - p) ** 2 for v in x), mp.fsum((v - q) ** 2 for v in y), mp.fsum((v - p) * (w - q) for v, w in zip(x, y))
+    exact = xy / mp.sqrt(xx * yy)
+    less, more = L(mp.nstr(1 - exact, 25)), L(mp.nstr(1 + exact, 25))
+    a = 1 / L(str(width))
+    # It is the same on both sides of 0, so equal steps from there on are right to the last digit.
+    u = np.arange(0, 22, 0.1, dtype=L)
+    ends = np.where(u == 0, L(0.5), L(1))
+
+    def waiting(gap):
+        """The log of the integral of (cosh w - c)^-(n - 1) over w from 0 on, where `gap` is 1 - c."""
+        gap = np.atleast_1d(gap)[:, None]
+        unit = np.sqrt(2 * gap / (n - 1))
+        w = np.minimum(unit * np.sinh(u), 600)
+        f = np.exp(-(n - 1) * np.log1p(2 * np.sinh(w / 2) ** 2 / gap)) * np.cosh(u) * ends
+        return (np.log(f.sum(axis=1, keepdims=True)) + np.log(unit) - (n - 1) * np.log(gap))[:, 0]
+
+    none = waiting(L(1))[0]
+    prior = L(mp.nstr((2 * mp.mpf(str(a)) - 1) * mp.log(2) + mp.log(mp.beta(mp.mpf(str(a)), mp.mpf(str(a)))), 25))
+
+    def height(z):
+        up, down = 1 / (1 + np.exp(-2 * z)), 1 / (1 + np.exp(2 * z))
+        flat = np.abs(z) + np.log1p(np.exp(-2 * np.abs(z))) - np.log(L(2))
+        return -(2 * a + n - 1) * flat + waiting(less * up + more * down) - none - prior
+
+    middle = float(mp.atanh(exact))
+    points = around(middle, 1 / math.sqrt(n)) + around(0, 1 / math.sqrt(n + float(2 * a))) + list(np.linspace(-40, 40, 80))
+
+    def area(low, high):
+        z, w = panels(points, low, high)
+        return lse(height(z.astype(L)) + np.log(w.astype(L)))
+
+    whole = lse(np.array([area(-45.0, middle), area(middle, 45.0)]))
+
+    def tails(at):
+        at = min(max(math.atanh(at), -44.0), 44.0) if abs(at) < 1 else math.copysign(44.0, at)
+        return float(np.exp(area(-45.0, at) - whole)), float(np.exp(area(at, 45.0) - whole))
+
+    return float(whole), tails, float(exact)
+
+
+def line(xs, ys):
+    """The slope as [[distance]] has a mean: how large it is, how many values it is worth, the squares left over, and degrees of freedom."""
+    x, y = [mp.mpf(v) for v in xs], [mp.mpf(v) for v in ys]
+    n, p, q = len(x), mp.fsum(x) / len(x), mp.fsum(y) / len(y)
+    xx, xy = mp.fsum((v - p) ** 2 for v in x), mp.fsum((v - p) * (w - q) for v, w in zip(x, y))
+    b = xy / xx
+    return b, xx, mp.fsum((w - q - b * (v - p)) ** 2 for v, w in zip(x, y)), n - 2
+
+
+def slope(xs, ys, width, against=0.0):
+    """The same two as [[cauchy]], for a slope less `against`. The width is in standard deviations of x."""
+    b, xx, left, df = line(xs, ys)
+    return cauchy((b - mp.mpf(against), xx, left, df), mp.nstr(mp.mpf(str(width)) / mp.sqrt(xx / len(xs)), 25))
+
+
+def flat_slope(xs, ys):
+    b, xx, left, df = line(xs, ys)
+    se = mp.sqrt(left / df / xx)
+    return lambda x: (float(t_tail(-(mp.mpf(x) - b) / se, df)), float(t_tail((mp.mpf(x) - b) / se, df)))
+
+
+def ln_rates(events, exposures, prior):
+    """The log of how probable these counts are if they share a rate, apart from what doesn't depend on it."""
+    a, b = map(mp.mpf, prior)
+    k, t = mp.mpf(sum(events)), mp.fsum(mp.mpf(x) for x in exposures)
+    return a * mp.log(b) - mp.loggamma(a) + mp.loggamma(a + k) - (a + k) * mp.log(b + t)
+
+
+def rate(events, exposure, prior, against=None):
+    """One rate: the log of the Bayes factor, when there is one, and the probabilities below and above a value."""
+    a, b = prior[0] + events, float(mp.mpf(prior[1]) + mp.mpf(exposure))
+    r = against and mp.mpf(against)
+    factor = float(ln_rates([events], [exposure], prior) - (events * mp.log(r) - r * mp.mpf(exposure))) if against and prior[1] else None
+    return factor, lambda x: (float(special.gammainc(a, b * max(x, 0))), float(special.gammaincc(a, b * max(x, 0))))
+
+
+def rates(k, t, l, s, prior):
+    """One rate divided by another, over every value of the second one."""
+    a, b, p, q = prior[0] + k, prior[0] + l, float(mp.mpf(prior[1]) + mp.mpf(t)), float(mp.mpf(prior[1]) + mp.mpf(s))
+    factor = float(ln_rates([k], [t], prior) + ln_rates([l], [s], prior) - ln_rates([k, l], [t, s], prior)) if prior[1] else None
+
+    def tails(x):
+        if x <= 0: return 0.0, 1.0
+        # The second rate is b / q times exp(z), and the first one has to be x times that.
+        turn = math.log(a / p / (x * (b / q)))
+        z, w = panels(around(0, 1 / math.sqrt(b)) + around(turn, 1 / math.sqrt(a)) + list(np.linspace(-300, 8, 400)), -700.0 / min(b, 1), 8.0)
+        dense = w * np.exp(b * (z - np.expm1(z)))
+        at = p * x * (b / q) * np.exp(z)
+        return tuple(float((dense * f(a, at)).sum() / dense.sum()) for f in (special.gammainc, special.gammaincc))
+
+    return factor, tails
+
+
+def known(kind, c):
+    """The reference for one of these cases: the log of the Bayes factor, the probabilities, a value to start from, a small step, and where it can be."""
+    if kind == "relations":
+        factor, tails, r = correlation(c["a"], c["b"], c["prior"][0])
+        step = max((1 - r * r), 1e-6) / math.sqrt(len(c["a"]))
+        return factor, tails, r, min(step, (1 - abs(r)) / 5), (-1, 1)
+    if kind == "slopes":
+        b, xx, left, df = line(c["a"], c["b"])
+        se = float(mp.sqrt(left / df / xx))
+        return *(slope(c["a"], c["b"], c["prior"][0], c["against"]) if c["prior"][0] else (None, flat_slope(c["a"], c["b"]))), float(b), se, (-math.inf, math.inf)
+    n = c["events"]
+    if len(n) == 1: factor, tails = rate(n[0], c["exposure"][0], c["prior"], c["against"])
+    else: factor, tails = rates(n[0], c["exposure"][0], n[1], c["exposure"][1], c["prior"])
+    size = [(c["prior"][0] + k) / (c["prior"][1] + t) for k, t in zip(n, c["exposure"])]
+    at = size[0] / (size[1] if len(n) == 2 else 1)
+    return factor, tails, at, at * min(0.2, math.sqrt(sum(1 / (c["prior"][0] + k) for k in n))), (0, math.inf)
+
+
+def known_case(kind, **c):
+    c = {"a": [], "b": [], "events": [], "exposure": [], "prior": [1.0, 0.0], "level": 0.95, "against": 1.0 if len(c.get("events", [])) == 2 else 0.0, "margin": None, **c}
+    factor, tails, at, step, inside = known(kind, c)
+    # With a Cauchy prior everything is counted from `against`.
+    base = c["against"] if kind == "slopes" and c["prior"][0] else 0.0
+    around = summary(tails, c["level"], at - base, step, c["against"] - base, c["margin"], inside)
+    return {"kind": kind, **c, "factor": factor, "want": [v + base if i < 3 else v for i, v in enumerate(around)]}

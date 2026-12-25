@@ -40,6 +40,7 @@ Examples (from the repository root):
   bstats repeated examples/pain_rows.csv --value pain --subject subject --time week
   bstats crosstab examples/penguins.csv --rows species --columns island
   bstats relate examples/penguins.csv --x flipper_length_mm --y body_mass_g
+  bstats relate examples/penguins.csv --x bill_length_mm --y bill_depth_mm --bayes
   bstats relate examples/penguins.csv --column bill_length_mm --column bill_depth_mm --column body_mass_g
   bstats fit examples/penguins.csv --x flipper_length_mm --y body_mass_g --at 200
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x species --x flipper_length_mm --at sex=female,species=Gentoo,flipper_length_mm=210
@@ -47,6 +48,7 @@ Examples (from the repository root):
   bstats fit examples/penguins.csv --y sex --is male --x bill_depth_mm --x species --at bill_depth_mm=18,species=Adelie
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x flipper_length_mm --interaction sex,flipper_length_mm
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no
+  bstats fit examples/falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --at 14 --at 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --until 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --within smoker
@@ -203,6 +205,7 @@ pub struct ProportionArgs {
     @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
     @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: str
     @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
+    @cli.Command(value_name: "GROUP", help: "With --by: only these groups, in this order. Repeat it for each group") pub group: Vec<str>
     @cli.Command(value_name: "NUMBER", help: "Test whether the true proportion is this, from 0 to 1. Not with --by") pub against: Option<f64>
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
@@ -236,6 +239,9 @@ pub struct RelateArgs {
     @cli.Command(help: "Ask whether the correlation is above or below 0", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(value_name: "NUMBER", help: "With --bayes: give the probability of a correlation no stronger than this, either way, which is the strongest that doesn't matter") pub margin: Option<f64>
+    @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: how strong a correlation was expected before the data, as a width from 0 to 2. 1, which is used unless given, takes every correlation to be as likely, and so does flat. Smaller, such as 0.3, when strong ones are rare") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 
@@ -258,6 +264,9 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one. The first in the data unless given") pub reference: Vec<str>
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
+    @cli.Command(value_name: "NUMBER", help: "With --bayes, for a line: give the probability of a change no larger than this for 1 more of x, either way, which is the largest that doesn't matter") pub margin: Option<f64>
+    @cli.Command(help: "For a line with one --x, or with --counts for the rates of groups: say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
+    @cli.Command(value_name: "PRIOR", help: "With --bayes: what was expected before the data. For a line, by how many standard deviations of what it leaves over y changes with 1 standard deviation more of x: 0.354 unless given. With --counts, EVENTS,EXPOSURE: 2,100 is like having seen 2 events in 100. flat, which counts start from unless given, takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
 }
 

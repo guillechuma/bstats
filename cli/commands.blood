@@ -565,6 +565,14 @@ priv fn place_of(mut names: Vec<str>, mut places: Map<str, u64>, name: view str)
 }
 
 priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
+    needs_bayes(a.bayes, a.prior)?
+    check_own_margin(a.bayes, a.margin, 1.0, "--margin 0.1")?
+    if a.bayes {
+        check_beliefs(a.tail, a.level)?
+        if a.method is .Spearman { fail Problem { code: "conflicting_options", at: "--method", message: "--bayes is about straight relations, and not about ranks", suggest: "leave out one of them" } }
+        if !(a.adjust is .Holm) { fail Problem { code: "conflicting_options", at: "--adjust", message: "--bayes has no p-values to correct", suggest: "leave out one of them" } }
+        if a.x is .None && a.y is .None { fail Problem { code: "missing_option", at: "--x", message: "with --bayes, this is about one pair of columns", suggest: "--x and --y" } }
+    }
     if a.x is .None && a.y is .None { return every_pair(t, a)? }
     if a.column.len() > 0 { fail Problem { code: "conflicting_options", at: "--column", message: "--column compares every pair, and --x with --y only one", suggest: "leave out --x and --y" } }
     let x = a.x ?? fail Problem { code: "missing_option", at: "--x", message: "say which column to relate to `${a.y ?? ""}`", suggest: "--x, or leave out --y for every pair" }
@@ -577,7 +585,7 @@ priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
     // Only for the note below. The ranks have an answer whenever the numbers do.
     let s = if (try bstats.spearman_test(b.x, b.y)) is .Ok(ranked) { ranked.estimate.value } else { p }
     let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of $x and $y"
-    r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None })
+    if a.bayes { believed_correlation(mut r, a, b, x, y)? } else { r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None }) }
     if a.method is .Pearson && (p - s).abs() > 0.15 { r.note("not_straight", "the rank correlation is ${short(s)}, quite different from ${short(p)}, so the relation is bent or a few points decide it", "--method spearman, and plot the points") }
     if a.method is .Pearson && p.abs() > EXACT_LINE { r.note("exact_line", "every point is on one line, so one column is probably worked out from the other. The p-value and interval mean nothing then", "") }
     r
@@ -698,10 +706,13 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     let column = t.find(a.value, "--value")?
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
     if by is .Some(_) && a.against is .Some(_) { fail Problem { code: "conflicting_options", at: "--against", message: "with --by, groups are compared with each other", suggest: "leave out --against or --by" } }
+    if a.group.len() > 0 && by is .None { fail Problem { code: "missing_option", at: "--by", message: "say which column has these groups", suggest: "--by COLUMN, or --where to only use some rows" } }
     let prior = proportion_prior(a)?
     // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
     let marks = hits(t, column, a.r#is)
-    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, marks, b), [], a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in marks if h is .Some(_)], missing: 0 }] }
+    // Rows of groups that were not chosen are not missing anything.
+    let usable = [i for i in 0..t.rows if marks[i] is .Some(_) && !(by is .Some(b) && is_missing(t.cell(i, b)))].len()
+    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, marks, b), a.group, a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in marks if h is .Some(_)], missing: 0 }] }
     if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by ?? ""}` has ${groups.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "use `bstats crosstab`" } }
     for g in groups { if g.values.len() == 0 { fail Problem { code: "too_few", at: "--by", message: "`${g.name}` has no `${a.value}` in any of its rows", suggest: "--where ${quoted("${a.by ?? ""}!=${g.name}")}" } } }
     let r = Report.new()
@@ -710,7 +721,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     for (h, n) in counts { used += n; found += h }
     if found == 0 { fail not_there(t, column, a.r#is) }
     r.rows = .Some(Rows { read: t.rows, used })
-    note_missing(mut r, t.rows - used, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
+    note_missing(mut r, t.rows - usable, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
     if a.bayes { return believed(move r, a, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     // Each group's own proportion first. Without --against its p-value means nothing, and the sentence leaves it out.

@@ -81,6 +81,13 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             let b = bstats.MeanBeliefs { prior: if q[0] == 0.0 { .Flat } else { .Cauchy { width: q[0] } }, level: c.level, against: c.against, margin: .Some(q[1]) }
             o.posterior(if c.b.len() == 0 { bstats.mean_posterior(c.a, b)? } else { bstats.difference_posterior(c.a, c.b, b)? })
         }
+        "relations" => o.posterior(bstats.correlation_posterior(c.a, c.b, width: q[0], level: c.level, margin: .Some(q[1]))?)
+        "slopes" => o.posterior(bstats.Line.fit(c.a, c.b)?.slope_posterior(prior: if q[0] == 0.0 { .Flat } else { .Cauchy { width: q[0] } }, level: c.level, against: c.against, margin: .Some(q[1]))?)
+        "rates" => {
+            let b = bstats.RateBeliefs { prior: bstats.RatePrior { events: q[0], exposure: q[1] }, level: c.level }
+            let e = [x[0] for x in c.counts]
+            o.posterior(if e.len() == 1 { bstats.rate_posterior(e[0], c.a[0], bstats.RateBeliefs { against: .Some(c.against), ..b })? } else { bstats.rate_ratio_posterior(e[0], c.a[0], e[1], c.a[1], b)? })
+        }
         "parts" => {
             let b = bstats.ProportionBeliefs { prior: bstats.dist.Beta { a: q[0], b: q[1] }, level: c.level, against: if c.against == 0.0 { .None } else { .Some(c.against) }, margin: .Some(q[2]) }
             let h = c.counts.clone()

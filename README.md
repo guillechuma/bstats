@@ -11,8 +11,8 @@ Mean difference in body_mass_g, male minus female: 683.4 (95% interval 526.2 to 
 note: 11 rows had no `body_mass_g` or no `sex`
 ```
 
-`--where "species=Adelie"` uses only some of the rows, with any command. With `--bayes`, `compare`, `paired`, `mean` and
-`proportion` say how probable a difference is, and how much of that comes from the prior. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
+`--where "species=Adelie"` uses only some of the rows, with any command. With `--bayes`, `compare`, `paired`, `mean`,
+`proportion`, `relate` and `fit` say how probable a difference or a relation is, and how much of that comes from the prior. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
 and JSON when piped.
 
 | To | Run |

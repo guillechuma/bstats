@@ -218,7 +218,7 @@ pub fn CoxRegression.fit_within(columns: [Vec<f64>], waits: [f64], happened: [bo
     let model = Likelihood.fit(own, sets, 0.0, alone)?
     let best = model.best.surprise()
     CoxRegression {
-        coefficients: model.coefficients.clone(), r_squared: -std.f64.expm1(-2.0 * (alone - best).max(0.0) / events.to_f64()), concordance: model.outcomes.concordance(model.best.logs)
+        coefficients: model.coefficients.clone(), r_squared: -std.f64.expm1(-2.0 * (alone - best).max(0.0) / events.to_f64()), concordance: model.outcomes.concordance(with_ties(model.best.logs))
         n, events, log_likelihood: -best, ends, model
     }
 }

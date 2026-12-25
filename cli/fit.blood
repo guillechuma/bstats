@@ -19,7 +19,10 @@ fn Predictor.put(p: Predictor, own: [f64], mut all: Vec<f64>) { for k in 0..own.
 fn Predictor.row(p: Predictor, x: f64) -> Vec<f64> { if p.curve is .Some(c) { c.row(x) } else { [x] } }
 
 priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
-    if a.x.len() == 0 { fail Problem { code: "missing_option", at: "--x", message: "say which column to predict from", suggest: "--x with one of ${listed(t.names)}" } }
+    needs_bayes(a.bayes, a.prior)?
+    check_own_margin(a.bayes, a.margin, std.f64.INFINITY, "give the largest change in y that doesn't matter, for 1 more of x")?
+    if a.bayes { check_for_bayes(a)? }
+    if a.x.len() == 0 && !(a.bayes && a.counts) { fail Problem { code: "missing_option", at: "--x", message: "say which column to predict from", suggest: "--x with one of ${listed(t.names)}" } }
     for i in 0..a.x.len() {
         if a.x[i] == a.y { fail Problem { code: "same_column", at: "--y", message: "both are `${a.y}`" } }
         for j in 0..i { if a.x[i] == a.x[j] { fail Problem { code: "repeated_column", at: "--x", message: "`${a.x[i]}` is there twice" } } }
@@ -40,9 +43,26 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         if a.within is .Some(name) { if name == a.y || name == event || a.x.contains(name) { fail Problem { code: "same_column", at: "--within", message: "`$name` is there twice", suggest: "leave it out of --x to compare inside each one, or out of --within to see what it does" } } }
     } else if a.within is .Some(name) { fail Problem { code: "conflicting_options", at: "--within", message: "this is only for how long until something happens", suggest: "add --x ${word(name)} to take it into account" }
     } else if a.after.len() > 0 { fail Problem { code: "conflicting_options", at: "--after", message: "this is only for how long until something happens", suggest: "add --event with the column that says if it did" } }
+    if a.bayes && a.counts { return believed_rates(t, a)? }
     let places = t.find_each(a.x, "--x")?
+    if a.bayes && (a.category.len() > 0 || a.reference.len() > 0 || !t.any_number(places[0])) { fail Problem { code: "conflicting_options", at: "--bayes", message: "`${a.x[0]}` has groups, and this is for a straight line", suggest: "bstats compare FILE --value ${word(a.y)} --by ${word(a.x[0])} --bayes" } }
     if a.event is .None && a.r#is is .None && !a.counts && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places)?
+}
+
+/// What `--bayes` has no answer for yet.
+priv fn check_for_bayes(a: FitArgs) fails { Problem } {
+    check_beliefs(.TwoSided, a.level)?
+    let wrong = if a.r#is is .Some(_) { "--is" } else if a.event is .Some(_) { "--event" } else if a.interaction is .Some(_) { "--interaction" } else if a.curve.len() > 0 { "--curve" } else if a.at.len() > 0 { "--at" } else { "" }
+    if wrong != "" { fail Problem { code: "conflicting_options", at: "--bayes", message: "this is for the slope of a straight line, or with --counts for rates, and $wrong asks for something else", suggest: "leave out one of them" } }
+    if a.x.len() > 1 { fail Problem { code: "conflicting_options", at: "--bayes", message: "this takes one --x, and there are ${a.x.len()}", suggest: "leave out --bayes, or the other --x columns" } }
+    if a.counts && a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "this is for the slope of a line, and not for rates", suggest: "leave it out and read the interval" } }
+}
+
+/// Counts and what they are for, before anything is worked out from them.
+priv fn check_counts(a: FitArgs, ys: [f64], per: [f64]) fails { Problem } {
+    for y in ys { if !is_count(y) { fail Problem { code: "not_counts", at: "--counts", message: "`${a.y}` has ${given(y)}, and counts are whole numbers from 0", suggest: "leave out --counts. For a rate, give the count as --y and what it is for as --per" } } }
+    for x in per { if x <= 0.0 { fail Problem { code: "out_of_range", at: "--per", message: "`${a.per ?? ""}` has ${given(x)}, and a count needs a time or an amount above 0", suggest: "empty those cells to leave the rows out" } } }
 }
 
 /// One number: a straight line.
@@ -54,10 +74,12 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     note_kind(mut r, a.y, b.y)
     note_wait(mut r, t, a.y, .None)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
-    let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
+    let f = try { l.slope_test(level: if a.bayes { 0.95 } else { a.level })? } catch { e => fail explained(e, "--y") }
     r.line = .Some(LineModel { slope: l.slope, intercept: l.intercept, residual_sd: l.residual_sd, r_squared: l.r_squared, n: l.n, mean_x: l.mean_x, mean_y: l.mean_y, sum_of_squares_x: l.sum_of_squares_x })
-    r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None })
+    if a.bayes { believed_slope(mut r, a, l, x)? } else { r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None }) }
     note_curved(mut r, [Predictor { name: x.clone(), place: 0, category: false, groups: [], first: 0 }], .None, [b.x.clone()]) { columns => (try bstats.Regression.fit(columns, b.y)).ok() }
+    // --bayes has no curves.
+    if a.bayes { for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--curve ${word(x)} instead of --bayes" } } }
     for text in a.at {
         let named = if split_name(text, [x.clone()]) is .Some(both) && both.0 == x { both.1 } else { text.clone() }
         let at = number_in(named.trim()) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$text` is not a value of `$x`", suggest: "--at 40" }
@@ -223,10 +245,9 @@ priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i:
 
 /// How often something happens from the columns, by Poisson regression.
 priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, file_rows: [u64]) fails { Problem } {
-    for y in ys { if !is_count(y) { fail Problem { code: "not_counts", at: "--counts", message: "`${a.y}` has ${given(y)}, and counts are whole numbers from 0", suggest: "leave out --counts. For a rate, give the count as --y and what it is for as --per" } } }
+    check_counts(a, ys, per)?
     let unit = (a.per ?? "").clone()
     if per.len() > 0 {
-        for x in per { if x <= 0.0 { fail Problem { code: "out_of_range", at: "--per", message: "`$unit` has ${given(x)}, and a count needs a time or an amount above 0", suggest: "empty those cells to leave the rows out" } } }
         r.numbers.push(try { summary(unit, Group { name: "", missing: 0, values: per.clone() })? } catch { e => fail explained(e, "--per") })
     }
     if ys.all({ y => y == 0.0 }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is 0 in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }

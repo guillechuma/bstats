@@ -50,6 +50,7 @@ PROGRAM = [
     "describe cars.csv --column mpg --by cyl --density", "power survival --hazard-ratio 1.5 --n 100 --happens 0.7",
     "survival lung.csv --wait time --event status --is 2 --by sex --where age>=60 --where ph.ecog!=0",
     "compare air.csv --value Wind --by Month --bayes --margin 2", "mean air.csv --value Wind --against 10 --bayes --prior 1 --margin 0.5", "proportion cars.csv --value am --is 1 --by cyl --bayes",
+    "relate cars.csv --x mpg --y qsec --bayes --prior 0.5 --margin 0.2", "fit cars.csv --x qsec --y mpg --bayes --margin 0.5", "fit cars.csv --y carb --counts --per wt --x cyl --category cyl --bayes --prior 2,1",
 ]
 
 

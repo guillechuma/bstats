@@ -246,7 +246,7 @@ How likely each true value was before seeing the data. It is chosen, so it is al
 _Avoid_: Assumption, guess
 
 **Flat**:
-Of a prior: every value is as likely. It is a choice like any other, and not the absence of one.
+Of a prior: every value is as likely, for a correlation from -1 to 1. It is a choice like any other, and not the absence of one.
 _Avoid_: Uninformative, objective, no prior
 
 **Posterior**:
@@ -262,7 +262,7 @@ A range that holds the true value with a given probability, its level, given the
 _Avoid_: Interval alone, which is a confidence interval
 
 **Bayes factor**:
-How many times as probable the data is with a difference as without one. It says how much the data should change a belief, not what to believe, and it depends on the prior far more than a probability or an interval does. The two can point in different directions.
+How many times as probable the data is with a difference, or a relation, as without one. It says how much the data should change a belief, not what to believe, and it depends on the prior far more than a probability or an interval does. The two can point in different directions.
 _Avoid_: Probability of a difference, odds
 
 ## Evidence

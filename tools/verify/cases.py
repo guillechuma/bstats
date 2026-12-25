@@ -137,6 +137,15 @@ for i in range(120):
     n,m=q.choice([1,7,30,400,20000]),q.choice([2,12,90,1000]); one=[[q.choice([0,1,n//2,n,r.randint(0,n)]),n]]; two=one+[[q.choice([0,m//3,m,r.randint(0,m)]),m]]; own=q.choice([[1,1],[1,1],[.5,.5],[2,8],[.1,3],[40,7.5]])
     add(f"rand parts {i}","parts",counts=two if i%3 else one,q=own+[q.choice([.01,.1])],against=0 if i%3 else q.choice([.1,.5,.93]),level=L[i%4])
 r.setstate(state)
+q=random.Random(92+SEED); state=r.getstate(); r.seed(93+SEED)
+for i in range(60):
+    n=q.choice([4,5,9,30,120,600]); a=draw(n,SH[i%5]); k=q.choice([0,.1,.5,2,30]); b=[k*q.choice([1,1,1,-1] if i%7==0 else [1])*(x-a[0])+z for x,z in zip(a,draw(n,SH[(i//5)%4]))]
+    if len(set(a))<2 or len(set(b))<2: continue
+    add(f"rand relations {i}","relations",a=a,b=b,q=[q.choice([1,1,1/3,.5,2,.05]),q.choice([.05,.3])],level=L[i%4])
+    add(f"rand slopes {i}","slopes",a=a,b=b,q=[q.choice([0,.3535533905932738,.3535533905932738,.1,1,10]),q.choice([.1,1])],against=q.choice([0,0,.4]),level=L[i%4])
+    t,s=q.choice([.02,1,7.5,365.25,8640]),q.choice([.5,1,90,9000]); own=q.choice([[1,0],[1,0],[.5,0],[2,100],[.3,.01],[40,7.5]]); e=[q.choice([0,1,4,25,300,20000]) for _ in range(1+(i%3>0))]
+    add(f"rand rates {i}","rates",a=[t,s][:len(e)],counts=[[x] for x in e],q=own,against=1 if len(e)==2 else q.choice([.5,1,1.3])*(e[0]+.5)/t,level=L[i%4])
+r.setstate(state)
 for f in sorted(pathlib.Path("nist").glob("*.dat")):
     t=f.read_text().splitlines(); n=f.stem
     if n in("Longley","Filip","Pontius") or n.startswith("Wampler"):

@@ -63,7 +63,9 @@ struct BeliefCase { name: str, a: Vec<f64>, b: Vec<f64>, width: Option<f64>, lev
 @derive(std.Json)
 struct PartsCase { hits: Vec<u64>, prior: Vec<f64>, level: f64, against: Option<f64>, margin: f64, factor: f64, want: Vec<f64> }
 @derive(std.Json)
-struct Answers { beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct KnownCase { kind: str, a: Vec<f64>, b: Vec<f64>, events: Vec<u64>, exposure: Vec<f64>, prior: Vec<f64>, level: f64, against: f64, margin: Option<f64>, factor: Option<f64>, want: Vec<f64> }
+@derive(std.Json)
+struct Answers { known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -355,12 +357,30 @@ test "regressions match statsmodels" {
 
 /// Whether a posterior has the numbers it should.
 priv fn believes(name: str, p: Posterior, want: Vec<f64>, factor: Option<f64>) -> bool {
-    let (s, c) = (p.sides ?? return false, p.closeness ?? return false)
-    let got = [p.median, p.credible.low, p.credible.high, s.above, s.below, c.within, c.further_above, c.further_below]
-    let ok = true
-    for i in 0..8 { if !near("$name number $i${if i > 2 { " p" } else { "" }}", got[i], want[i]) { ok = false } }
+    let s = p.sides ?? return false
+    let got: Vec<f64> = [p.median, p.credible.low, p.credible.high, s.above, s.below]
+    if p.closeness is .Some(c) { for x in [c.within, c.further_above, c.further_below] { got.push(x) } }
+    let ok = got.len() == want.len()
+    for i in 0..std.num.min(got.len(), want.len()) { if !near("$name number $i${if i > 2 { " p" } else { "" }}", got[i], want[i]) { ok = false } }
     if factor is .Some(f) { ok = near("$name Bayes factor", (p.bayes_factor ?? return false).log10, f / 10.0f64.ln()) && ok }
     ok && p.bayes_factor.is_some() == factor.is_some()
+}
+
+test "posteriors of correlations, slopes and rates match integrals" {
+    let bad: u64 = 0
+    for c in answers()?.known {
+        let e = c.events.clone()
+        let p = match c.kind {
+            "relations" => correlation_posterior(c.a, c.b, width: c.prior[0], level: c.level, margin: c.margin)?
+            "slopes" => Line.fit(c.a, c.b)?.slope_posterior(prior: if c.prior[0] == 0.0 { .Flat } else { .Cauchy { width: c.prior[0] } }, level: c.level, against: c.against, margin: c.margin)?
+            _ => {
+                let prior = RatePrior { events: c.prior[0], exposure: c.prior[1] }
+                if e.len() == 1 { rate_posterior(e[0], c.exposure[0], prior: prior, level: c.level, against: .Some(c.against))? } else { rate_ratio_posterior(e[0], c.exposure[0], e[1], c.exposure[1], prior: prior, level: c.level)? }
+            }
+        }
+        if !believes("${c.kind} ${c.a.len()} ${e}", p, c.want, c.factor) { bad += 1 }
+    }
+    assert bad == 0
 }
 
 test "posteriors match integrals over every spread and every true value" {
