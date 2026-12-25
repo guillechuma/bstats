@@ -206,6 +206,8 @@ pub struct Changed { gained: u64, lost: u64, n: u64 }
 pub struct Report {
     ok: bool = true
     @std.Json(omit_empty) rows: Option<Rows>
+    /// Early, because they can change how the rest is read, and long output is often cut at the end.
+    @std.Json(omit_empty) notes: Vec<Problem>
     @std.Json(omit_empty) numbers: Vec<Numbers>
     @std.Json(omit_empty) words: Vec<Words>
     @std.Json(omit_empty) waits: Vec<WaitSummary> = []
@@ -218,19 +220,19 @@ pub struct Report {
     /// Whether groups differ in spread, which is not about their means.
     @std.Json(omit_empty) spread: Option<OverallAnswer> = .None
     @std.Json(omit_empty) changed: Option<Changed> = .None
+    /// Whether each category, or number with a curve, matters at all. They come before the answers, which only compare two places.
+    @std.Json(omit_empty) categories: Vec<CategoryAnswer>
+    @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) answers: Vec<Answer>
     @std.Json(omit_empty) line: Option<bstats.Line>
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
     @std.Json(omit_empty) cox: Option<CoxModel> = .None
-    @std.Json(omit_empty) categories: Vec<CategoryAnswer>
-    @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
     /// Distributions fitted to a column, from the best to the worst.
     @std.Json(omit_empty) resembles: Vec<Resembles>
-    @std.Json(omit_empty) notes: Vec<Problem>
 }
 
 fn Report.new() -> Report { Report { rows: .None, numbers: [], words: [], crosstab: .None, correlations: .None, overall: .None, answers: [], line: .None, model: .None, categories: [], predicted: [], plan: .None, resembles: [], notes: [] } }
@@ -436,10 +438,10 @@ fn Report.to_text(r: Report) -> str {
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for x in r.normality { parts.push(x.says.clone()) }
     if r.spread is .Some(s) { parts.push(s.says.clone()) }
-    if r.interaction is .Some(i) { parts.push(i.says.clone()); for c in r.categories { parts.push(c.says.clone()) } }
-    for a in r.answers { parts.push(a.says.clone()) }
-    if r.interaction is .None { for c in r.categories { parts.push(c.says.clone()) } }
+    if r.interaction is .Some(i) { parts.push(i.says.clone()) }
+    for c in r.categories { parts.push(c.says.clone()) }
     for c in r.curves { parts.push(c.says.clone()) }
+    for a in r.answers { parts.push(a.says.clone()) }
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
     for p in r.predicted {

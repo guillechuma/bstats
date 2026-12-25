@@ -63,7 +63,7 @@ priv fn survival(t: Table, a: SurvivalArgs) -> Report fails { Problem } {
     if events == 0 { fail Problem { code: "no_spread", at: "--event", message: "${e.what} never happens in the rows that are used", suggest: "check --event, or leave out the option that leaves most rows out" } }
     let strata = if a.within is .Some(_) && all.len() > 1 { strata_of(groups)? } else { [] }
     let expected = if all.len() > 1 { try { if strata.len() > 0 { bstats.expected_events_within(strata)? } else { bstats.expected_events(all)? } } catch { e => fail explained(e, "--by") } } else { [] }
-    let asked = WaitDetails { level: a.level, at: a.at.clone(), until: a.until, curve: a.curve }
+    let asked = WaitDetails { level: a.level, at: a.at.clone(), until: a.until, curve: a.curve, by: (a.by ?? "").clone() }
     for i in 0..all.len() { r.waits.push(described(mut r, asked, e.what, groups[i].name, all[i], if expected.len() > 0 { .Some(expected[i]) } else { .None })?) }
     if all.len() < 2 { return r }
 
@@ -121,16 +121,19 @@ priv fn strata_of(groups: [Waited]) -> Vec<Vec<Option<bstats.Waits>>> fails { Pr
 }
 
 /// What to tell about the waits of a group, besides when half had it.
-struct WaitDetails { level: f64, at: Vec<f64> = [], until: Option<f64> = .None, curve: bool = false }
+struct WaitDetails { level: f64, at: Vec<f64> = [], until: Option<f64> = .None, curve: bool = false, by: str = "" }
 
 /// What is known about the waits of one group.
 priv fn described(mut r: Report, a: WaitDetails, what: str, name: str, w: bstats.Waits, expected: Option<f64>) -> WaitSummary fails { Problem } {
     let median = try { w.median(a.level)? } catch { e => fail explained(e, "--level") }
-    let who = if name != "" { "$name: " } else { "" }
+    let who = if name != "" { "${spoken(a.by, name)}: " } else { "" }
     let waiting: Vec<StillWaiting> = []
     for at in a.at {
         if !(at >= 0.0) { fail Problem { code: "out_of_range", at: "--at", message: "${given(at)} has to be 0 or more" } }
-        if (try w.waiting_at(at, a.level)) is .Ok(e) { waiting.push(StillWaiting { after: at, proportion: e }) } else { r.note("not_seen_so_long", "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(at)}, so how many still wait then is unknown", "--at ${given(w.longest())} at most") }
+        if (try w.waiting_at(at, a.level)) is .Ok(e) {
+            if at > 0.0 && e.value == 1.0 && w.events() > 0 { r.note("before_any", "nothing had happened yet after ${given(at)}${if name != "" { " in `$name`" } else { "" }}, where the longest wait is ${given(w.longest())}", "check that --at is in the unit of --wait, such as 365 for a year in days") }
+            waiting.push(StillWaiting { after: at, proportion: e })
+        } else { r.note("not_seen_so_long", "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(at)}, so how many still wait then is unknown", "--at ${given(w.longest())} at most") }
     }
     let average: Option<bstats.Estimate> = .None
     if a.until is .Some(until) {
@@ -176,7 +179,7 @@ priv fn pairs_of_waits(mut r: Report, a: SurvivalArgs, what: str, groups: [Waite
         r.answers.push(Answer { says: "", a: x, b: y, finding: move f, p_adjusted: .None })
     } }
     if r.answers.len() == 0 { return }
-    if a.until is .Some(until) { finish_pairs(mut r, "Difference in average ${a.wait} up to ${given(until)}", a.adjust)? } else { finish_pairs(mut r, "Hazard ratio of $what${if a.within is .Some(w) { " inside each $w" } else { "" }}", a.adjust, "against")? }
+    if a.until is .Some(until) { finish_pairs(mut r, "Difference in average ${a.wait} up to ${given(until)}", a.by ?? "", a.adjust)? } else { finish_pairs(mut r, "Hazard ratio of $what${if a.within is .Some(w) { " inside each $w" } else { "" }}", a.by ?? "", a.adjust, "against")? }
 }
 
 /// The same strata with numbers from 0 on and none left out.
@@ -221,9 +224,16 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     note_curved(mut r, predictors, i, columns) { all => (try bstats.CoxRegression.fit_within(all, waits, happened, within)).ok() }
     // Each stratum has its own hazard, so a prediction is for one of them.
     let (places, rest) = strata_asked(a, predictors, strata)?
-    let places_at = asked(mut r, FitArgs { at: move rest, ..a.clone() }, predictors, i, m.coefficients.len())?
+    let places_at: Vec<Vec<f64>> = []
+    for at in 0..rest.len() {
+        let one = try { asked(mut r, FitArgs { at: [rest[at].clone()], ..a.clone() }, predictors, i, m.coefficients.len())? } catch { e => {
+            // What it suggests has to be for a group as well.
+            fail if strata is .Some(s) { Problem { suggest: e.suggest.replace("--at \"", "--at \"${s.name}=${s.groups[places[at]]},"), ..e } } else { e }
+        } }
+        for (_, xs) in one { places_at.push(xs.clone()) }
+    }
     for at in 0..places_at.len() { for after in a.after {
-        let (text, xs) = (a.at[at].clone(), places_at[at].1.view_of())
+        let (text, xs) = (a.at[at].clone(), places_at[at].view_of())
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), waiting: .Some(m.waiting_at(after, xs, a.level, places[at])?), after: .Some(after), of: what.clone() } } catch {
             bstats.Error.OutOfRange { low, high, .. } => fail Problem { code: "out_of_range", at: "--after", message: "${given(after)} is outside the data, where $what is first seen after ${given(low)} and nobody was seen for longer than ${given(high)}", suggest: "--after with a time between those" }
             e => fail explained(e, "--at")
@@ -235,10 +245,13 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
 priv fn strata_asked(a: FitArgs, predictors: [Predictor], strata: Option<Strata>) -> (Vec<u64>, Vec<str>) fails { Problem } {
     let s = strata ?? return ([0u64 for _ in a.at], a.at.clone())
     let (places, rest): (Vec<u64>, Vec<str>) = ([], [])
-    let example = "--at \"${s.name}=${s.groups[0]},${predictors[0].name}=...\""
     for text in a.at {
         let own: Option<u64> = .None
         let others: Vec<str> = []
+        // The same with a group that exists.
+        let kept: Vec<str> = ["${s.name}=${s.groups[0]}"]
+        for piece in parted(text, predictors) { if !piece.trim_start().starts_with("${s.name}=") { kept.push(piece.trim()) } }
+        let example = "--at \"${std.text.join(kept, ",")}\""
         for piece in parted(text, predictors) {
             if !piece.trim_start().starts_with("${s.name}=") { others.push(piece.clone()); continue }
             let value = std.text.splitn(piece, "=", 2)[1].trim()

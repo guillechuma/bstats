@@ -100,7 +100,7 @@ pub enum Bstats {
     Dist(DistArgs)
     /// Explain how to use bstats and which method to choose. Agents should start with `bstats guide quick`.
     Guide {
-        @cli.Command(positional: true, value_name: "TOPIC", help: "Read everything (all) or choose a topic", default: "all") topic: Topic
+        @cli.Command(positional: true, value_name: "TOPIC", help: "Read the start, or choose a topic. all has everything", default: "quick") topic: Topic
     }
 }
 
@@ -346,8 +346,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         return 0
     }
     let args = try { cli.try_parse_env_as<Bstats>("bstats", VERSION)? } catch { wrong => {
-        let code = cli.report(wrong)
-        if code != 0 { std.sys.Stdio.eprintln("`bstats guide choose` lists the commands with examples.") }
+        if wrong.code == 0 { return cli.report(wrong) }
+        let (code, p) = (wrong.code, refused(first ?? "", wrong))
+        let json = !std.sys.Stdio.is_tty(1)
+        let i: u64 = 1
+        while std.sys.Env.arg(i) is .Some(word) { if word == "--json" { json = true }; i += 1 }
+        if json { std.sys.Stdio.write_out("${std.json.encode(Failure { errors: [p] })}\n")? } else {
+            std.sys.Stdio.eprintln(problem_text("error", p))
+            std.sys.Stdio.eprintln("`bstats guide choose` lists the commands with examples.")
+        }
         return code
     } }
     run(args)?
@@ -385,17 +392,17 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
 
 priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let report = match args {
-        .Describe(a) => describe(load(a.file)?, a)?
-        .Compare(a) => compare(load(a.file)?, a)?
+        .Describe(a) => { let t = load(a.file)?; describe(t, a)?.checked(t) }
+        .Compare(a) => { let t = load(a.file)?; compare(t, a)?.checked(t) }
         .Paired(a) => paired(load(a.file)?, a)?
         .Repeated(a) => repeated(load(a.file)?, a)?
-        .Check(a) => check(load(a.file)?, a)?
-        .Mean(a) => mean(load(a.file)?, a)?
-        .Proportion(a) => proportion(load(a.file)?, a)?
-        .Crosstab(a) => crosstab(load(a.file)?, a)?
-        .Relate(a) => relate(load(a.file)?, a)?
-        .Fit(a) => fit(load(a.file)?, a)?
-        .Survival(a) => survival(load(a.file)?, a)?
+        .Check(a) => { let t = load(a.file)?; check(t, a)?.checked(t) }
+        .Mean(a) => { let t = load(a.file)?; mean(t, a)?.checked(t) }
+        .Proportion(a) => { let t = load(a.file)?; proportion(t, a)?.checked(t) }
+        .Crosstab(a) => { let t = load(a.file)?; crosstab(t, a)?.checked(t) }
+        .Relate(a) => { let t = load(a.file)?; relate(t, a)?.checked(t) }
+        .Fit(a) => { let t = load(a.file)?; fit(t, a)?.checked(t) }
+        .Survival(a) => { let t = load(a.file)?; survival(t, a)?.checked(t) }
         .Power(a) => power(a)?
         .Resemble(a) => resemble(load(a.file)?, a)?
         .Adjust(a) => return adjusted(a, json)?

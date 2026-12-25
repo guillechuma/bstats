@@ -6,8 +6,9 @@ priv const ROWS_EACH: u64 = 10
 
 /// A column to predict from. A category has its reference group first, and a column of 0 and 1 for each of
 /// the others. A number that y follows along a curve has the columns of that, and `quartiles` to compare y between.
+/// A number has its different `values` in order, and a `usual` one: the median, or the value below it.
 /// `first` is where its columns start.
-struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64, curve: Option<bstats.Curve> = .None, quartiles: Vec<f64> = [] }
+struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64, curve: Option<bstats.Curve> = .None, quartiles: Vec<f64> = [], values: Vec<f64> = [], usual: f64 = 0.0 }
 
 fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else if p.curve is .Some(c) { c.count() } else { 1 } }
 
@@ -51,6 +52,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
     let r = b.report(t, x, a.y)?
     note_kind(mut r, a.y, b.y)
+    note_wait(mut r, t, a.y, .None)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
     let f = try { l.slope_test(level: a.level)? } catch { e => fail explained(e, "--y") }
     r.line = .Some(l)
@@ -122,8 +124,11 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
             let values = [numbers[i][row] ?? 0.0 for row in used]
             let s = try { summary(a.x[i], Group { name: "", missing: 0, values: values.clone() })? } catch { e => fail explained(e, "--x") }
             if s.min == s.max { fail Problem { code: "no_spread", at: "--x", message: "`${a.x[i]}` is ${given(s.min)} in every row that is used, so there is no telling what it adds", suggest: "leave it out" } }
+            let s_median = s.median
             r.numbers.push(move s)
             note_codes(mut r, a.x[i], values)
+            predictors[i].values = different(values)
+            for v in predictors[i].values { if v <= s_median { predictors[i].usual = v } }
             if a.curve.contains(a.x[i]) { add_curve(mut predictors[i], values, mut columns)? } else { columns.push(move values) }
         }
     }
@@ -135,6 +140,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
     if a.counts { rates(mut r, a, predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, used)?; return r }
     note_kind(mut r, a.y, ys)
+    note_wait(mut r, t, a.y, .None)
 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
         e => fail not_fitted(e, predictors, i, columns.len())
@@ -455,7 +461,7 @@ priv fn note_curved<M: Fitted>(mut r: Report, predictors: [Predictor], i: Option
     let bends: Vec<(str, Vec<u64>)> = []
     for at in 0..predictors.len() {
         let p = predictors[at].clone()
-        if p.category || p.curve is .Some(_) || (i is .Some(both) && (at == both.a || at == both.b)) { continue }
+        if p.category || p.curve is .Some(_) { continue }
         let c = (try bstats.Curve.from_slice(columns[p.first])).ok() ?? continue
         let own = c.columns(columns[p.first])
         bends.push((p.name.clone(), [all.len() + k for k in 0..own.len() - 1]))
@@ -465,7 +471,7 @@ priv fn note_curved<M: Fitted>(mut r: Report, predictors: [Predictor], i: Option
     let m = refit(all) ?? return
     for (name, at) in bends {
         let found = (try m.part(at)).ok() ?? continue
-        if found.p < 0.05 / bends.len().to_f64() && found.effect.named().1 >= LEAST_BEND { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(found.p)})", "--curve $name") }
+        if found.p < 0.05 / bends.len().to_f64() && found.effect.named().1 >= LEAST_BEND { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(found.p)})", if i is .Some(both) && (predictors[both.a].name == name || predictors[both.b].name == name) { "look at --curve $name without --interaction as well, because an interaction only takes straight relations and a bend can look like one" } else { "--curve $name" }) }
     }
 }
 
@@ -511,11 +517,43 @@ priv fn parted(text: str, predictors: [Predictor]) -> Vec<str> {
 
 /// What each `--at` asks for: the values in `age=40,sex=f`, one for each coefficient. A piece without `=` belongs to the one before it, for
 /// groups with a comma in their name.
+/// The different values, in order.
+priv fn different(xs: [f64]) -> Vec<f64> {
+    let s = (try bstats.Sorted.from_slice(xs)).ok() ?? return []
+    let out: Vec<f64> = []
+    for x in s.as_slice() { if out.len() == 0 || x != out[out.len() - 1] { out.push(x) } }
+    out
+}
+
+/// What there is of a number: `is 0 or 1 here`, or `goes from 14 to 80`.
+priv fn Predictor.known(p: Predictor) -> str {
+    let n = p.values.len()
+    if n == 0 { return "has numbers" }
+    if n > 5 { return "goes from ${given(p.values[0])} to ${given(p.values[n - 1])}" }
+    let all: Vec<str> = [given(x) for x in p.values]
+    "is ${std.text.join(all, " or ")} here"
+}
+
+/// An `--at` that works: what was given and can be used, and for the rest a value that is there.
+priv fn example_at(pieces: [str], predictors: [Predictor]) -> str {
+    let usual: Vec<str> = [if p.category { p.groups[0].clone() } else { given(p.usual) } for p in predictors]
+    for piece in pieces {
+        let parts = std.text.splitn(piece, "=", 2)
+        if parts.len() < 2 { continue }
+        let (name, value) = (parts[0].trim(), parts[1].trim())
+        for k in 0..predictors.len() {
+            if predictors[k].name == name && (if predictors[k].category { predictors[k].groups.contains(value) } else { number_in(value) is .Some(_) }) { usual[k] = value.clone() }
+        }
+    }
+    let all: Vec<str> = ["${predictors[k].name}=${usual[k]}" for k in 0..predictors.len()]
+    std.text.join(all, ",")
+}
+
 priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
     let out: Vec<(str, Vec<f64>)> = []
-    let example = std.text.join(["${p.name}=${if p.category { p.groups[0].clone() } else { "0" }}" for p in predictors], ",")
     for text in a.at {
         let pieces = parted(text, predictors)
+        let example = example_at(pieces, predictors)
         let xs = Vec.filled<f64>(coefficients, 0.0)
         let given = Vec.filled<bool>(predictors.len(), false)
         for piece in pieces {
@@ -528,7 +566,7 @@ priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
             given[which] = true
             let p = predictors[which].clone()
             if !p.category {
-                let x = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`", suggest: "--at \"$example\"" }
+                let x = number_in(value) ?? fail Problem { code: "not_a_number", at: "--at", message: "`$value` is not a value of `$name`, which ${p.known()}", suggest: "--at \"$example\"" }
                 p.put(p.row(x), mut xs)
                 note_outside(mut r, name, x)
                 continue

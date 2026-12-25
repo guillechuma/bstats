@@ -27,3 +27,62 @@ priv fn note_other_outcomes(mut r: Report, t: Table, column: u64, yes: str) {
     let others: Vec<str> = [c.value.clone() for c in words(t, column).common if c.value != yes]
     if others.len() > 1 { r.note("several_outcomes", "`${t.names[column]}` has more than two values. ${listed(others)} ${if others.len() > 3 { "and any others " } else { "" }}all count as not `$yes`", "empty those cells to leave the rows out instead") }
 }
+
+/// Words in the names of columns that say how long, and that something happened.
+priv const LONG: [str; 14] = ["time", "days", "weeks", "months", "years", "hours", "duration", "wait", "followup", "survival", "tenure", "os", "pfs", "tte"]
+priv const HAPPENED: [str; 22] = ["event", "status", "death", "died", "dead", "deceased", "censor", "censored", "relapse", "relapsed", "recurrence", "progression", "churn", "churned", "healed", "recovered", "failed", "failure", "mortality", "readmitted", "discharged", "survived"]
+
+priv fn has_word(name: str, words: [str]) -> bool {
+    let parts = name.replace("-", "_").replace(" ", "_").replace(".", "_").split("_")
+    parts.push(name.clone())
+    for part in parts { for w in words { if squash(part) == w { return true } } }
+    false
+}
+
+/// Averages take a wait that isn't over to be as short as it was seen. Only names can hint at that, so this says "if". `by` is the
+/// option for the groups that are compared, if there is one, and `.None` for a model, which can take the event as well.
+priv fn note_wait(mut r: Report, t: Table, name: str, by: Option<str>) {
+    if !has_word(name, LONG) { return }
+    for c in 0..t.names.len() {
+        let event = t.names[c].clone()
+        if event == name || !has_word(event, HAPPENED) { continue }
+        let w = words(t, c)
+        if w.distinct != 2 { continue }
+        let plain = w.common.all({ v => v.value == "0" || v.value == "1" })
+        let which = "--event $event${if plain { "" } else { " --is VALUE" }}"
+        let instead = if by is .Some(groups) { "bstats survival FILE --wait $name $which${if groups == "" || groups == "--by $event" { "" } else { " $groups" }}" } else { "add $which" }
+        r.note("maybe_waits", "if `$name` is how long until `$event`, or until a subject was last seen, then some were still waiting. This takes their waits to be over, which can turn the answer around", "$instead")
+        return
+    }
+}
+
+/// Words for who was measured, and what can be around them in the name of a column.
+priv const WHO: [str; 14] = ["id", "subject", "patient", "participant", "person", "respondent", "student", "animal", "mouse", "user", "customer", "case", "record", "individual"]
+priv const AROUND: [str; 7] = ["id", "no", "nr", "num", "number", "code", "key"]
+
+/// Adds a first note when subjects seem to be there more than once, for commands that take each row to be another subject.
+fn Report.checked(move r: Report, t: Table) -> Report {
+    for c in 0..t.names.len() {
+        let name = t.names[c].clone()
+        let parts = name.replace("-", "_").replace(" ", "_").replace(".", "_").split("_")
+        let who = false
+        let only = true
+        for part in parts {
+            let word = squash(part)
+            let (is_who, is_around) = (is_word(word, WHO) || is_word(word.replace("id", ""), WHO), is_word(word, AROUND))
+            if is_who { who = true }
+            if !is_who && !is_around { only = false }
+        }
+        if !who || !only { continue }
+        let w = words(t, c)
+        // Two or three different ones are more likely to be groups.
+        if w.distinct < 4 || w.distinct == w.n { continue }
+        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "keep one row for each `$name` that is about the question, or use `bstats paired` or `bstats repeated`" }]
+        for x in r.notes { notes.push(x.clone()) }
+        r.notes = move notes
+        return r
+    }
+    r
+}
+
+priv fn is_word(word: str, words: [str]) -> bool { for w in words { if word == w { break true } } else { false } }
