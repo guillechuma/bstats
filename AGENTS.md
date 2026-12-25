@@ -44,13 +44,14 @@ Each file uses only those above it.
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.
 
-## Blood 0.0.22
+## Blood 0.0.23
 
 What the compiler's messages don't make obvious:
 
 - `test` and `is` are keywords.
 - A `priv` method can only be called in its own file. A `priv` free function or field works in the whole package.
-- Closures can't be stored in a local. Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
+- A closure that captures can't be stored. One that captures nothing and can't fail can, with its type: `let f: fn(f64) -> f64 = { v => v * 2.0 }`, also in a field.
+- Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
 - `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.
 - A function that takes a closure which can fail writes `f: T -> U fails E` and `fails E` itself. `E` is not in the type parameters.
 - A named argument only sets a field of the last struct parameter. Plain parameters go by position.

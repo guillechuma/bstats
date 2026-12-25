@@ -120,8 +120,8 @@ test "power is the false alarm rate without a difference, and planning finds the
     assert smallest_n(0.8, 2) { n => means_power(0.5, n, n)? }? == 64
     let effect = smallest_effect(0.8, 10.0) { d => means_power(d, 64, 64)? }?
     assert effect < 0.5 && (means_power(effect, 64, 64)? - 0.8).abs() < 1.0e-12
-    assert (try smallest_n(0.8, 2) { n => means_power(0.5, n, n, tail: .Less)? }) is .Err(.Unreachable { .. })
-    assert (try means_power(5000.0, 5, 5)) is .Err(.OutOfRange { .. })
+    assert (try smallest_n(0.8, 2) { n => means_power(0.5, n, n, tail: .Less)? }) is .Err(.Unreachable)
+    assert (try means_power(5000.0, 5, 5)) is .Err(.OutOfRange)
 }
 
 test "decimals that are rounded in memory give the answers of whole numbers" {
@@ -174,7 +174,7 @@ test "bins have round edges and hold every value once" (seed: u64) {
     // Scores get a bin each.
     let scores = Sorted.from_slice([1.0, 5.0, 2.0, 2.0, 3.0])?
     assert scores.round_edges() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && scores.counts_between(scores.round_edges())? == [1, 2, 1, 0, 1]
-    assert scores.counts_between([2.0, 3.0, 5.0])? == [2, 2] && scores.count_below(2.0) == 1 && (try scores.counts_between([2.0, 2.0])) is .Err(.OutOfRange { .. })
+    assert scores.counts_between([2.0, 3.0, 5.0])? == [2, 2] && scores.count_below(2.0) == 1 && (try scores.counts_between([2.0, 2.0])) is .Err(.OutOfRange)
     assert Sorted.from_slice([1.0e17, 1.0e17 + 16.0])?.round_edges().len() < 40
     for same in [0.0f64, 7.0, -0.25, 1.0e15, 1.0e17, 1.0e300] { assert Sorted.from_slice([same, same])?.round_edges().len() == 2 }
 }
@@ -184,7 +184,7 @@ test "a geometric mean doesn't care about the unit" (seed: u64) {
     let (a, b) = (geometric_mean(xs)?, geometric_mean([1000.0 * x for x in xs])?)
     assert close(1000.0 * a.mean.value, b.mean.value) && close(1000.0 * a.mean.interval.low, b.mean.interval.low) && close(a.sd, b.sd)
     assert close(geometric_mean([1.0, 100.0])?.mean.value, 10.0)
-    assert (try geometric_mean([1.0, 0.0])) is .Err(.OutOfRange { .. }) && (try geometric_mean([2.0, 2.0])) is .Err(.NoSpread) && (try geometric_mean([2.0])) is .Err(.TooFew { .. })
+    assert (try geometric_mean([1.0, 0.0])) is .Err(.OutOfRange) && (try geometric_mean([2.0, 2.0])) is .Err(.NoSpread) && (try geometric_mean([2.0])) is .Err(.TooFew)
 }
 
 test "a regression says the same as the simpler tests inside it" (seed: u64) {
@@ -235,7 +235,7 @@ test "a regression gives NIST's certified answers for Longley's data" {
 
 test "a regression without an answer fails with a reason" {
     let (a, b): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 7.0], [3.0, 1.0, 4.0, 1.0, 5.0, 9.0])
-    assert (try Regression.fit([], b)) is .Err(.TooFew { .. }) && (try Regression.fit([[1.0, 2.0]], [1.0, 5.0])) is .Err(.TooFew { need: 3, .. })
+    assert (try Regression.fit([], b)) is .Err(.TooFew) && (try Regression.fit([[1.0, 2.0]], [1.0, 5.0])) is .Err(.TooFew { need: 3, .. })
     assert (try Regression.fit([a.clone(), [3.0 * x - 7.1 for x in a]], b)) is .Err(.Redundant { at: 1 })
     assert (try Regression.fit([[1.0e6 + 0.1 * x for x in a], [x / 3.0 for x in a]], b)) is .Err(.Redundant { at: 1 })
     assert (try Regression.fit([[0.1 for _ in a]], b)) is .Err(.Redundant { at: 0 })
@@ -245,7 +245,7 @@ test "a regression without an answer fails with a reason" {
     let exact = Regression.fit([a.clone(), b.clone()], [0.1 + 0.2 * a[i] - 0.3 * b[i] for i in 0..6])?
     assert (exact.coefficients[1] + 0.3).abs() < 1.0e-14 && exact.residual_sd == 0.0 && (try exact.coefficient_test(0)) is .Err(.NoSpread) && (try exact.overall_test()) is .Err(.NoSpread)
     let r = Regression.fit([a.clone()], b)?
-    assert (try r.coefficient_test(1)) is .Err(.OutOfRange { .. }) && (try r.together_test([])) is .Err(.TooFew { .. }) && (try r.mean_at([1.0, 2.0])) is .Err(.UnequalLengths { .. })
+    assert (try r.coefficient_test(1)) is .Err(.OutOfRange) && (try r.together_test([])) is .Err(.TooFew) && (try r.mean_at([1.0, 2.0])) is .Err(.UnequalLengths)
 }
 
 test "repeated measurements without an answer fail with a reason" {
@@ -259,8 +259,8 @@ priv fn code_of_overall(f: Result<Overall, Error>) -> str { match f { .Ok(_) => 
 test "two categories and contrasts without an answer fail with a reason" {
     let (one, same, fine): (Vec<f64>, Vec<f64>, Vec<f64>) = ([1.0], [2.0, 2.0, 2.0], [1.0, 2.0, 4.0])
     let row: Vec<Vec<f64>> = [fine.clone(), fine.clone()]
-    assert (try welch_two_way([row.clone()])) is .Err(.TooFew { .. }) && (try welch_two_way([[fine.clone()], [fine.clone()]])) is .Err(.TooFew { .. })
-    assert (try pooled_two_way([row.clone(), [fine.clone(), one.clone()]])) is .Err(.TooFew { .. }) && (try pooled_two_way([row.clone(), [fine.clone()]])) is .Err(.UnequalLengths { .. })
+    assert (try welch_two_way([row.clone()])) is .Err(.TooFew) && (try welch_two_way([[fine.clone()], [fine.clone()]])) is .Err(.TooFew)
+    assert (try pooled_two_way([row.clone(), [fine.clone(), one.clone()]])) is .Err(.TooFew) && (try pooled_two_way([row.clone(), [fine.clone()]])) is .Err(.UnequalLengths)
     assert (try welch_two_way([row.clone(), [fine.clone(), same.clone()]])) is .Err(.NoSpread) && (try pooled_two_way([row.clone(), [fine.clone(), same.clone()]])) is .Ok(_)
     assert (try pooled_two_way([[same.clone(), same.clone()], [same.clone(), same.clone()]])) is .Err(.NoSpread)
     assert code_of(try contrast_test(row, [1.0, 1.0])) == "out_of_range" && code_of(try contrast_test(row, [1.0])) == "unequal_lengths"
@@ -273,7 +273,7 @@ test "several groups without an answer fail with a reason" {
     assert code_of_overall(try welch_anova([fine.clone(), same.clone()])) == "no_spread" && code_of_overall(try pooled_anova([fine.clone(), same.clone()])) == "ok"
     assert code_of_overall(try pooled_anova([same.clone(), same.clone()])) == "no_spread" && code_of_overall(try kruskal_wallis_test([same.clone(), same.clone()])) == "no_spread"
     assert (try Crosstab.from_counts([[1, 0], [2, 0]])) is .Err(.NoSpread)
-    assert (try Crosstab.from_counts([[1, 2], [2]])) is .Err(.UnequalLengths { .. })
+    assert (try Crosstab.from_counts([[1, 2], [2]])) is .Err(.UnequalLengths)
     assert code_of(try fisher_test(TwoByTwo { a: 0, b: 0, c: 1, d: 2 })) == "no_spread"
 }
 
@@ -338,7 +338,7 @@ test "data without an answer fails with a reason" {
     assert code_of(try proportion_test(5, 4, 0.5)) == "out_of_range"
     assert (try Sorted.from_slice(bad)) is .Err(.NotFinite { at: 1 })
     assert (try shapiro_wilk_test([1.0, 2.0])) is .Err(.TooFew { need: 3, got: 2 }) && (try shapiro_wilk_test(same)) is .Err(.NoSpread) && (try shapiro_wilk_test(bad)) is .Err(.NotFinite { at: 1 })
-    assert (try shapiro_wilk_test([i.to_f64() for i in 0..5001u64])) is .Err(.OutOfRange { .. })
+    assert (try shapiro_wilk_test([i.to_f64() for i in 0..5001u64])) is .Err(.OutOfRange)
     assert code_of_overall(try levene_test([fine.clone()])) == "too_few" && code_of_overall(try levene_test([fine.clone(), one.clone()])) == "too_few" && code_of_overall(try levene_test([same.clone(), same.clone()])) == "no_spread"
     assert code_of(try proportion_change_test(3, 4, 6)) == "out_of_range" && code_of(try proportion_change_test(std.u64.MAX, 1, 6)) == "out_of_range" && code_of(try proportion_change_test(0, 0, 0)) == "too_few" && code_of(try proportion_change_test(1, 2, 6, against: 0.1)) == "out_of_range"
     assert (try mean([])) is .Err(.TooFew { need: 1, got: 0 })
@@ -350,11 +350,11 @@ test "sizes that can't be squared fail with a reason, and nearly as large ones d
     for g in [huge, tiny] {
         for f in [try welch_anova(g), try pooled_anova(g), try repeated_anova(g)] { assert code_of_overall(f) == "extreme" }
         for f in [try welch_test(g[0], g[1]), try pooled_test(g[0], g[1]), try paired_test(g[0], g[2]), try mean_test(g[0]), try contrast_test(g, [1.0, 1.0, -2.0])] { assert code_of(f) == "extreme" }
-        assert (try sd(g[0])) is .Err(.Extreme { .. })
+        assert (try sd(g[0])) is .Err(.Extreme)
         // Methods that only use the order have no such limit.
         assert code_of(try mann_whitney_test(g[0], g[1])) == "ok" && code_of_overall(try kruskal_wallis_test(g)) == "ok"
     }
-    assert (try mean([1.0e301])) is .Err(.Extreme { .. }) && code_of(try mean_test([1.0, 2.0, 4.0], against: std.f64.NAN)) == "out_of_range"
+    assert (try mean([1.0e301])) is .Err(.Extreme) && code_of(try mean_test([1.0, 2.0, 4.0], against: std.f64.NAN)) == "out_of_range"
     // Inside the limits only the unit changes.
     let groups: Vec<Vec<f64>> = [[1.0, 2.0, 4.0], [3.0, 5.0, 4.0], [9.0, 5.0, 6.0]]
     for unit in [1.0e55f64, 1.0e-55] {
@@ -429,12 +429,12 @@ test "regression of counts compares rates, and stops where nothing happens" (see
     assert close(sum([u.rate_at([a[i], b[i]])?.value for i in 0..40]), u.events.to_f64())
 
     assert (try PoissonRegression.fit([[1.0, 1.0, 1.0, 0.0, 0.0]], [3, 1, 2, 0, 0])) is .Err(.Separated { at: 0 }) && (try PoissonRegression.fit([[1.0, 2.0, 3.0]], [0, 0, 0])) is .Err(.NoSpread)
-    assert (try PoissonRegression.fit([[1.0, 2.0, 3.0, 4.0]], [1, 2, 0, 4], [1.0, 0.0, 1.0, 1.0])) is .Err(_) && (try PoissonRegression.fit([[1.0, 2.0, 3.0, 4.0]], [1, 2, 0, 4], [1.0])) is .Err(.UnequalLengths { .. })
+    assert (try PoissonRegression.fit([[1.0, 2.0, 3.0, 4.0]], [1, 2, 0, 4], [1.0, 0.0, 1.0, 1.0])) is .Err(_) && (try PoissonRegression.fit([[1.0, 2.0, 3.0, 4.0]], [1, 2, 0, 4], [1.0])) is .Err(.UnequalLengths)
     assert (try PoissonRegression.fit([[1.0, 2.0, 3.0, 4.0], [2.0, 4.0, 6.0, 8.0]], [1, 2, 0, 4])) is .Err(.Redundant { at: 1 })
     // One more of something that varies by thousandths is a ratio that no number can hold. In thousandths it is fine.
     let small: Vec<f64> = [0.001, 0.002, 0.003, 0.004, 0.005]
     let steep = PoissonRegression.fit([small.clone()], [2, 9, 30, 200, 800])?
-    assert (try steep.rate_ratio_test(0)) is .Err(.Beyond { .. }) && (try steep.rate_at([1.0])) is .Err(.Beyond { .. }) && steep.rate_at([0.003])?.value > 9.0
+    assert (try steep.rate_ratio_test(0)) is .Err(.Beyond) && (try steep.rate_at([1.0])) is .Err(.Beyond) && steep.rate_at([0.003])?.value > 9.0
     assert close(PoissonRegression.fit([[1000.0 * v for v in small]], [2, 9, 30, 200, 800])?.rate_ratio_test(0)?.p, steep.overall_test()?.p)
     // A count that is impossible for the rest leaves nothing certain, and the interval is open on both sides.
     let odd = PoissonRegression.fit([[0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 40.0, 40.0]], [100000, 99000, 20000, 21000, 4000, 4100, 3, 0])?
@@ -464,7 +464,7 @@ test "products of columns are an interaction" (seed: u64) {
     let same = pooled_contrast_test(flat, [0.0, 0.0, -1.0, 0.0, 0.0, 1.0])?
     assert close(there.estimate.value, same.estimate.value) && close(there.p, same.p) && close(there.estimate.interval.low, same.estimate.interval.low)
     assert close(r.weighted_test([0.0, 0.0, 0.0, 0.0, 1.0])?.p, r.coefficient_test(4)?.p)
-    assert (try r.weighted_test([1.0])) is .Err(_) && (try r.weighted_test([0.0, 0.0, 0.0, 0.0, 0.0])) is .Err(_) && (try products([[1.0, 2.0]], [[1.0]])) is .Err(.UnequalLengths { .. })
+    assert (try r.weighted_test([1.0])) is .Err(_) && (try r.weighted_test([0.0, 0.0, 0.0, 0.0, 0.0])) is .Err(_) && (try products([[1.0, 2.0]], [[1.0]])) is .Err(.UnequalLengths)
 }
 
 test "logistic regression says the same as counts, and stops at a perfect split" (seed: u64) {
@@ -493,11 +493,11 @@ test "logistic regression says the same as counts, and stops at a perfect split"
     let other: Vec<f64> = [3.0, 1.0, 2.0, 2.0, 5.0, 1.0]
     assert (try LogisticRegression.fit([other, up.clone()], [false, false, false, true, true, true])) is .Err(.Separated { at: 1 })
     // Yes and no can also meet at one value only, or be told apart in one group only.
-    assert (try LogisticRegression.fit([[1.0, 2.0, 3.0, 3.0, 4.0, 5.0]], [false, false, false, true, true, true])) is .Err(.Separated { .. })
-    assert (try LogisticRegression.fit([[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]], [false, true, false, true, true, true, true])) is .Err(.Separated { .. })
+    assert (try LogisticRegression.fit([[1.0, 2.0, 3.0, 3.0, 4.0, 5.0]], [false, false, false, true, true, true])) is .Err(.Separated)
+    assert (try LogisticRegression.fit([[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]], [false, true, false, true, true, true, true])) is .Err(.Separated)
     assert (try LogisticRegression.fit([up.clone()], [false, true, false, true, false, true])) is .Ok(_)
     assert (try LogisticRegression.fit([up.clone()], [true, true, true, true, true, true])) is .Err(.NoSpread) && (try LogisticRegression.fit([up.clone(), up.clone()], [false, true, false, true, false, true])) is .Err(.Redundant { at: 1 })
-    assert (try LogisticRegression.fit([], [true])) is .Err(.TooFew { .. }) && (try LogisticRegression.fit([up.clone()], [true, false])) is .Err(.UnequalLengths { .. })
+    assert (try LogisticRegression.fit([], [true])) is .Err(.TooFew) && (try LogisticRegression.fit([up.clone()], [true, false])) is .Err(.UnequalLengths)
 }
 
 /// Waits with some open ones, and no ties.
@@ -564,19 +564,19 @@ test "comparing waits doesn't depend on order, direction or unit" (seed: u64) {
 
 test "waits without an answer fail with a reason" {
     let (waits, yes, no): (Vec<f64>, Vec<bool>, Vec<bool>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [true, true, false, true, true, false], [false for _ in 0..6u64])
-    assert (try Waits.from_lists([], [])) is .Err(.TooFew { .. }) && (try Waits.from_lists([1.0], [])) is .Err(.UnequalLengths { .. }) && (try Waits.from_lists([-1.0], [true])) is .Err(.OutOfRange { .. })
+    assert (try Waits.from_lists([], [])) is .Err(.TooFew) && (try Waits.from_lists([1.0], [])) is .Err(.UnequalLengths) && (try Waits.from_lists([-1.0], [true])) is .Err(.OutOfRange)
     assert (try Waits.from_lists([std.f64.NAN], [true])) is .Err(.NotFinite { at: 0 })
     let (w, still) = (Waits.from_lists(waits, yes)?, Waits.from_lists(waits, no)?)
     // Nobody was seen for longer than the longest wait, unless it ended with the event.
-    assert (try w.waiting_at(6.1)) is .Err(.OutOfRange { .. }) && (try w.average_until(6.1)) is .Err(.OutOfRange { .. }) && Waits.from_lists([1.0], [true])?.waiting_at(9.0)?.value == 0.0
-    assert (try w.waiting_at(-1.0)) is .Err(.OutOfRange { .. }) && (try w.quantile(1.0)) is .Err(.OutOfRange { .. }) && (try w.median(95.0)) is .Err(.OutOfRange { .. })
+    assert (try w.waiting_at(6.1)) is .Err(.OutOfRange) && (try w.average_until(6.1)) is .Err(.OutOfRange) && Waits.from_lists([1.0], [true])?.waiting_at(9.0)?.value == 0.0
+    assert (try w.waiting_at(-1.0)) is .Err(.OutOfRange) && (try w.quantile(1.0)) is .Err(.OutOfRange) && (try w.median(95.0)) is .Err(.OutOfRange)
     assert still.waiting_at(6.0)?.value == 1.0 && (try still.average_until(6.0)) is .Err(.NoSpread) && code_of_overall(try log_rank_test([still.clone(), still.clone()])) == "no_spread"
     assert code_of_overall(try log_rank_test([w.clone()])) == "too_few"
     // The first group is over before the other one has anyone with the event, and there is nobody else to compare with.
     assert code_of_overall(try log_rank_test([Waits.from_lists([0.0], [false])?, w.clone()])) == "no_spread"
 
     let x: Vec<f64> = [3.0, 1.0, 4.0, 1.0, 5.0, 2.0]
-    assert (try CoxRegression.fit([], waits, yes)) is .Err(.TooFew { .. }) && (try CoxRegression.fit([x.clone()], waits, no)) is .Err(.NoSpread) && (try CoxRegression.fit([[1.0, 2.0]], waits, yes)) is .Err(.UnequalLengths { .. })
+    assert (try CoxRegression.fit([], waits, yes)) is .Err(.TooFew) && (try CoxRegression.fit([x.clone()], waits, no)) is .Err(.NoSpread) && (try CoxRegression.fit([[1.0, 2.0]], waits, yes)) is .Err(.UnequalLengths)
     assert (try CoxRegression.fit([[2.0 for _ in x]], waits, yes)) is .Err(.Redundant { at: 0 })
     assert (try CoxRegression.fit([[-v for v in waits]], waits, yes)) is .Err(.Separated { at: 0 })
     // Nobody in the group has the event.
@@ -584,8 +584,8 @@ test "waits without an answer fail with a reason" {
     let r = CoxRegression.fit([x.clone()], waits, yes)?
     // Found by tools/properties: this far out, the hazard is too large to square.
     for far in [1.0e3f64, -1.0e3, 1.0e6, -1.0e6, 1.0e60] { let e = r.waiting_at(3.0, [far])?; assert e.interval.low <= e.value && e.value <= e.interval.high && e.interval.low >= 0.0 && e.interval.high <= 1.0 }
-    assert (try r.steady_test([])) is .Err(.TooFew { .. }) && (try r.steady_test([1])) is .Err(.OutOfRange { .. }) && code_of(try r.hazard_ratio_test(1)) == "out_of_range"
-    assert (try r.waiting_at(0.5, [1.0])) is .Err(.OutOfRange { .. }) && (try r.waiting_at(6.5, [1.0])) is .Err(.OutOfRange { .. }) && (try r.waiting_at(3.0, [1.0, 2.0])) is .Err(.UnequalLengths { .. })
+    assert (try r.steady_test([])) is .Err(.TooFew) && (try r.steady_test([1])) is .Err(.OutOfRange) && code_of(try r.hazard_ratio_test(1)) == "out_of_range"
+    assert (try r.waiting_at(0.5, [1.0])) is .Err(.OutOfRange) && (try r.waiting_at(6.5, [1.0])) is .Err(.OutOfRange) && (try r.waiting_at(3.0, [1.0, 2.0])) is .Err(.UnequalLengths)
 }
 
 test "an effect is its name and size in JSON, and comes back" {
@@ -616,7 +616,7 @@ test "a curve is straight where the data is, and outside its knots" {
     let same = Regression.fit(d.columns(moved), [(x - 20.0) * (x - 20.0) / 20.0 + noise[0] for x in xs])?
     assert close(same.at(d.row(1024.0 * 7.0 + 4096.0))?, bent.at(c.row(7.0))?) && close(same.r_squared, bent.r_squared)
     assert c.count() == 3 && c.bends() == [1, 2] && Curve.from_slice(xs, 7)?.count() == 6
-    assert (try Curve.from_slice([1.0, 1.0, 2.0, 2.0])) is .Err(.TooFew { need: 4, got: 2 }) && (try Curve.from_slice(xs, 2)) is .Err(.OutOfRange { .. }) && (try Curve.from_knots([1.0, 3.0, 2.0])) is .Err(.OutOfRange { .. }) && (try Curve.from_slice([1.0, std.f64.NAN, 2.0])) is .Err(.NotFinite { at: 1 })
+    assert (try Curve.from_slice([1.0, 1.0, 2.0, 2.0])) is .Err(.TooFew { need: 4, got: 2 }) && (try Curve.from_slice(xs, 2)) is .Err(.OutOfRange) && (try Curve.from_knots([1.0, 3.0, 2.0])) is .Err(.OutOfRange) && (try Curve.from_slice([1.0, std.f64.NAN, 2.0])) is .Err(.NotFinite { at: 1 })
 }
 
 test "groups are the same exactly when the interval is within the margin" {
@@ -632,7 +632,7 @@ test "groups are the same exactly when the interval is within the margin" {
     } }
     // A difference as large as the margin is never shown to be smaller.
     assert equivalence_test(0.5) { o => mean_test([0.4, 0.5, 0.6], o)? }?.p == 0.5
-    assert (try equivalence_test(0.0) { o => mean_test(a, o)? }) is .Err(.OutOfRange { .. }) && (try equivalence_test(1.0, 0.5) { o => mean_test(a, o)? }) is .Err(.OutOfRange { .. }) && (try equivalence_test(1.0) { o => mean_test([1.0], o)? }) is .Err(.TooFew { .. })
+    assert (try equivalence_test(0.0) { o => mean_test(a, o)? }) is .Err(.OutOfRange) && (try equivalence_test(1.0, 0.5) { o => mean_test(a, o)? }) is .Err(.OutOfRange) && (try equivalence_test(1.0) { o => mean_test([1.0], o)? }) is .Err(.TooFew)
 }
 
 test "comparing within strata" {
@@ -657,9 +657,9 @@ test "comparing within strata" {
     let rest: Vec<u64> = [i for i in 1..n]
     let (u, v) = (CoxRegression.fit_within([first.clone()], waits, happened, alone)?, CoxRegression.fit_within([[first[i] for i in rest]], [waits[i] for i in rest], [happened[i] for i in rest], [half[i] for i in rest])?)
     assert close(u.coefficients[0], v.coefficients[0])
-    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths { .. }) && (try CoxRegression.fit_within([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange { .. })
+    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths) && (try CoxRegression.fit_within([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange)
     // Nobody is ever compared with anyone.
-    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, 2)) is .Err(.OutOfRange { .. })
+    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, 2)) is .Err(.OutOfRange)
     assert code_of_overall(try log_rank_within_test([])) == "too_few" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None, .Some(two.clone())]])) == "no_spread" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None]])) == "unequal_lengths"
 }
 
@@ -667,7 +667,7 @@ test "planning for events" {
     assert close(hazards_power(2.0, 80.0)?, hazards_power(0.5, 80.0)?) && close(hazards_power(1.0, 80.0)?, 0.05) && hazards_power(2.0, 100.0)? > hazards_power(2.0, 80.0)? && hazards_power(2.0, 80.0, 0.2)? < hazards_power(2.0, 80.0)?
     // The textbook number: 66 events for a hazard ratio of 2.
     assert smallest_n(0.8, 1) { d => hazards_power(2.0, d.to_f64())? }? == 66
-    assert (try smallest_n(0.8, 1) { d => hazards_power(1.0, d.to_f64())? }) is .Err(.Unreachable { .. }) && (try hazards_power(0.0, 10.0)) is .Err(.OutOfRange { .. }) && (try hazards_power(2.0, 0.5)) is .Err(.OutOfRange { .. }) && (try hazards_power(2.0, 10.0, 1.0)) is .Err(.OutOfRange { .. })
+    assert (try smallest_n(0.8, 1) { d => hazards_power(1.0, d.to_f64())? }) is .Err(.Unreachable) && (try hazards_power(0.0, 10.0)) is .Err(.OutOfRange) && (try hazards_power(2.0, 0.5)) is .Err(.OutOfRange) && (try hazards_power(2.0, 10.0, 1.0)) is .Err(.OutOfRange)
 }
 
 test "a smooth curve is around the values, with an area of 1" {
@@ -687,7 +687,7 @@ test "a smooth curve is around the values, with an area of 1" {
     assert close(Density.with_width([2.0], 3.0)?.at(4.0), dist.Normal { mean: 2.0, sd: 3.0 }.pdf(4.0))
     // Without a middle half, the standard deviation is left.
     assert Density.from_slice([1.0, 1.0, 1.0, 1.0, 1.0, 9.0])?.width > 0.0
-    assert (try Density.from_slice([2.0, 2.0])) is .Err(.NoSpread) && (try Density.from_slice([2.0])) is .Err(.TooFew { .. }) && (try Density.with_width(xs, 0.0)) is .Err(.OutOfRange { .. }) && (try Density.with_width(xs, std.f64.NAN)) is .Err(.OutOfRange { .. })
+    assert (try Density.from_slice([2.0, 2.0])) is .Err(.NoSpread) && (try Density.from_slice([2.0])) is .Err(.TooFew) && (try Density.with_width(xs, 0.0)) is .Err(.OutOfRange) && (try Density.with_width(xs, std.f64.NAN)) is .Err(.OutOfRange)
 }
 
 test "the width of the middle half keeps its digits far from 0" {

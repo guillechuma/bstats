@@ -7,16 +7,16 @@ priv const MOST_GROUPS: u64 = 12
 /// Turns an error of the library into a problem with a place in the command line or the data.
 priv fn explained(e: bstats.Error, at: str) -> Problem {
     let suggest = match e {
-        .TooFew { .. } => "use a method for fewer values, or collect more"
-        .Beyond { .. } => "use values inside the data, or a smaller unit for a column that varies much less than 1"
-        .Extreme { .. } => "check for mistakes, or use another unit, such as millions or millionths"
+        .TooFew => "use a method for fewer values, or collect more"
+        .Beyond => "use values inside the data, or a smaller unit for a column that varies much less than 1"
+        .Extreme => "check for mistakes, or use another unit, such as millions or millionths"
         .NoSpread => "check that this is the right column"
-        .Redundant { .. } => "leave it out"
+        .Redundant => "leave it out"
         .OutOfRange { name, .. } => if name == "level" { "--level 0.95" } else { "" }
-        .Unreachable { .. } => "a larger effect, or a lower --power"
-        .Separated { .. } => "leave it out, or join groups"
-        .NoExtraSpread { .. } => "use poisson"
-        .NotFinite { .. } | .UnequalLengths { .. } => ""
+        .Unreachable => "a larger effect, or a lower --power"
+        .Separated => "leave it out, or join groups"
+        .NoExtraSpread => "use poisson"
+        .NotFinite | .UnequalLengths => ""
     }
     let place = if e is .OutOfRange { name, .. } && name == "level" { "--level" } else { at }
     Problem { code: e.code(), at: place.clone(), message: e.message(), suggest: suggest.clone() }
@@ -99,7 +99,7 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
                     s.mean_interval = .Some(f.estimate.interval)
                     if a.level is .Some(_) { s.says = sentence("Mean $name${if g.name != "" { " of ${g.name}" } else { "" }}", f, .None, false) }
                 }
-                .Err(e) => if e is .Extreme { .. } { r.note("no_spread_known", "$label has no standard deviation here: ${e.message()}", "check for mistakes, or use another unit") } else if a.level is .Some(_) { r.note("no_interval", "$label has no interval for its mean: ${e.message()}", "") }
+                .Err(e) => if e is .Extreme { r.note("no_spread_known", "$label has no standard deviation here: ${e.message()}", "check for mistakes, or use another unit") } else if a.level is .Some(_) { r.note("no_interval", "$label has no interval for its mean: ${e.message()}", "") }
             }
             let sorted = try { bstats.Sorted.from_slice(g.values)? } catch { e => fail explained(e, "--column") }
             s.quantiles = [Quantile { p, value: sorted.quantile(p) } for p in a.quantile]
@@ -561,7 +561,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
         for k in 0..t.rows { if columns[i][k] is .Some(p) && columns[j][k] is .Some(q) { x.push(p); y.push(q); rows[k] = true } }
         let found = try { (bstats.pearson_test(x, y, o)?, bstats.spearman_test(x, y, o)?) } catch {
             e => {
-                if e is .OutOfRange { .. } { fail explained(e, "--level") }
+                if e is .OutOfRange { fail explained(e, "--level") }
                 r.note("no_answer", "`${names[i]}` and `${names[j]}`: ${e.message()}", "")
                 continue
             }

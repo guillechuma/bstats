@@ -221,11 +221,11 @@ test "fitted distributions agree with exact answers" {
 }
 
 test "data that a distribution can't describe fails" {
-    assert (try Normal.fit([2.0, 2.0, 2.0])) == .Err(.NoSpread) && (try Normal.fit([])) is .Err(.TooFew { .. })
-    assert (try Gamma.fit([0.0, 1.0])) is .Err(.OutOfRange { .. }) && (try LogNormal.fit([-1.0, 1.0])) is .Err(.OutOfRange { .. }) && (try Weibull.fit([0.0, 1.0])) is .Err(.OutOfRange { .. })
-    assert (try Exponential.fit([-1.0, 1.0])) is .Err(.OutOfRange { .. }) && (try Exponential.fit([0.0, 0.0])) == .Err(.NoSpread) && Exponential.fit([0.0, 2.0])?.distribution.mean == 1.0
-    assert (try Gamma.fit([1000.0, 1000.1, 1000.2])) is .Err(.OutOfRange { .. })
-    assert (try NegativeBinomial.fit([3, 4, 3, 4])) is .Err(.NoExtraSpread { .. }) && Poisson.fit([0, 0])?.distribution.mean == 0.0
+    assert (try Normal.fit([2.0, 2.0, 2.0])) == .Err(.NoSpread) && (try Normal.fit([])) is .Err(.TooFew)
+    assert (try Gamma.fit([0.0, 1.0])) is .Err(.OutOfRange) && (try LogNormal.fit([-1.0, 1.0])) is .Err(.OutOfRange) && (try Weibull.fit([0.0, 1.0])) is .Err(.OutOfRange)
+    assert (try Exponential.fit([-1.0, 1.0])) is .Err(.OutOfRange) && (try Exponential.fit([0.0, 0.0])) == .Err(.NoSpread) && Exponential.fit([0.0, 2.0])?.distribution.mean == 1.0
+    assert (try Gamma.fit([1000.0, 1000.1, 1000.2])) is .Err(.OutOfRange)
+    assert (try NegativeBinomial.fit([3, 4, 3, 4])) is .Err(.NoExtraSpread) && Poisson.fit([0, 0])?.distribution.mean == 0.0
 }
 
 test "fitting draws finds what they came from" {

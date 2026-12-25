@@ -140,7 +140,7 @@ priv fn described(mut r: Report, a: WaitDetails, what: str, name: str, w: bstats
         if !(until > 0.0) { fail Problem { code: "out_of_range", at: "--until", message: "${given(until)} has to be above 0" } }
         match (try w.average_until(until, a.level)) {
             .Ok(e) => average = .Some(e)
-            .Err(.OutOfRange { .. }) => fail Problem { code: "out_of_range", at: "--until", message: "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(until)}, so the average up to then is unknown", suggest: "--until ${given(w.longest())}" }
+            .Err(.OutOfRange) => fail Problem { code: "out_of_range", at: "--until", message: "nobody${if name != "" { " of `$name`" } else { "" }} was seen for ${given(until)}, so the average up to then is unknown", suggest: "--until ${given(w.longest())}" }
             .Err(_) => r.note("no_average", "${if name != "" { "`$name` has" } else { "there is" }} no interval for the average wait, because ${what} never happens before ${given(until)}", "")
         }
     }

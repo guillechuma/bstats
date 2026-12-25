@@ -45,7 +45,7 @@ priv fn refused(command: str, wrong: cli.Usage) -> Problem {
     let first = if lines.len() > 0 { lines[0].trim() } else { "" }
     let message = if first.starts_with("error: ") { std.text.splitn(first, ": ", 2)[1].clone() } else { first.clone() }
     let help = "bstats $command --help"
-    if !(wrong.kind is .Error { .. }) { return Problem { code: "usage", message } }
+    if !(wrong.kind is .Error) { return Problem { code: "usage", message } }
     let err = match wrong.kind { .Error { err } => err, _ => return Problem { code: "usage", message } }
     match err {
         .UnknownFlag { flag, suggestion, .. } => {
@@ -62,7 +62,7 @@ priv fn refused(command: str, wrong: cli.Usage) -> Problem {
             let each: Vec<str> = ["$flag $p" for p in parts]
             Problem { code: "invalid_value", at: flag.clone(), message, suggest: if parts.len() > 1 && parts.all({ p => number_in(p) is .Some(_) }) { std.text.join(each, " ") } else { "" } }
         }
-        .MissingRequired { .. } => {
+        .MissingRequired => {
             // One on each line, until the usage.
             let missing: Vec<str> = []
             for i in 1..lines.len() { if lines[i].starts_with("  ") { missing.push(lines[i].trim()) } else if missing.len() > 0 { break } }

@@ -391,7 +391,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         .Adjust(a) => a.json
         .Dist(a) => a.json
         .Resemble(a) => a.json
-        .Guide { .. } => false
+        .Guide => false
     }
     let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
         if json { (std.json.encode(Failure { errors: [p.clone()] }), 1) } else {

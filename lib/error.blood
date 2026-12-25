@@ -37,17 +37,17 @@ pub enum Error {
 /// A stable name for the kind of error, for programs to match on.
 pub fn Error.code(e: Error) -> str {
     match e {
-        .TooFew { .. } => "too_few"
-        .NotFinite { .. } => "not_finite"
-        .Extreme { .. } => "extreme"
+        .TooFew => "too_few"
+        .NotFinite => "not_finite"
+        .Extreme => "extreme"
         .NoSpread => "no_spread"
-        .UnequalLengths { .. } => "unequal_lengths"
-        .OutOfRange { .. } => "out_of_range"
-        .Redundant { .. } => "redundant"
-        .Separated { .. } => "separated"
-        .Beyond { .. } => "beyond"
-        .NoExtraSpread { .. } => "no_extra_spread"
-        .Unreachable { .. } => "unreachable"
+        .UnequalLengths => "unequal_lengths"
+        .OutOfRange => "out_of_range"
+        .Redundant => "redundant"
+        .Separated => "separated"
+        .Beyond => "beyond"
+        .NoExtraSpread => "no_extra_spread"
+        .Unreachable => "unreachable"
     }
 }
 

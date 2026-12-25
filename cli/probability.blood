@@ -78,7 +78,7 @@ priv fn Report.add<D>(mut r: Report, column: str, name: str, found: Result<bstat
             let why = match e {
                 .OutOfRange { name: "shape", .. } => "`$column` varies so little that it is the same as normal"
                 .OutOfRange { value, .. } => "`$column` has ${given(value)}, and it only has values ${if name == "exponential" { "from 0" } else { "above 0" }}"
-                .NoExtraSpread { .. } => "`$column` varies no more than poisson does"
+                .NoExtraSpread => "`$column` varies no more than poisson does"
                 _ => e.message()
             }
             r.note("left_out", "$name: $why", "")
