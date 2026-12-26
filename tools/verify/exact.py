@@ -77,7 +77,7 @@ def belief(c):
         a,b=c["a"],c["b"]; ln,tails,r=bayes.correlation(a,b,q[0],float); return {**bayes.looked(v,tails,lv,0.0,q[1],max(1-abs(r),1e-9)/math.sqrt(len(a))*1e-3),"factor":ln/math.log(10)}
     if c["kind"] in("slopes","rates"):
         case=dict(a=c["a"],b=c["b"],prior=q,against=c["against"],events=[x[0] for x in c["counts"]],exposure=c["a"]); ln,tails,_,step,_=bayes.known(c["kind"],case); base=c["against"] if c["kind"]=="slopes" and q[0] else 0.0
-        near={k:x-base if k in("median","low","high") else x for k,x in v.items()}; o=bayes.looked(near,tails,lv,c["against"]-base,q[1] if c["kind"]=="slopes" else None,min(step,near["low"] if c["kind"]=="rates" else step)*1e-3)
+        near={k:x-base if k in("median","low","high") else x for k,x in v.items()}; o=bayes.looked(near,tails,lv,c["against"]-base,q[1] if c["kind"]=="slopes" else None,min(step,near["low"] if c["kind"]=="rates" else step)*1e-3,1e-6 if c["kind"]=="rates" else 0)
         return {**{k:x+base if k in("median","low","high") else x for k,x in o.items()},**({"factor":ln/math.log(10)} if ln is not None else {})}
     if c["kind"]=="beliefs":
         a,b,at=c["a"],c["b"] or None,c["against"]; d=bayes.distance(a,b,at); se=float(m.sqrt(d[2]/d[3]/d[1]))
@@ -221,7 +221,11 @@ for i,c in C.items():
     if c["kind"]=="tally" and "nbinom.successes" in B[c["id"]]:
         # Where the slope is 0, next to what bstats says. There is one such size.
         y=collections.Counter(int(v) for v in c["counts"][0]); n=sum(y.values()); u=m.mpf(sum(v*w for v,w in y.items()))/n
-        judge(c["id"],"nbinom.successes",m.findroot(lambda h:sum(w*(m.digamma(h+v)-m.digamma(h)) for v,w in y.items())+n*m.log(h/(h+u)),m.mpf(B[c["id"]]["nbinom.successes"])))
+        size=m.findroot(lambda h:sum(w*(m.digamma(h+v)-m.digamma(h)) for v,w in y.items())+n*m.log(h/(h+u)),m.mpf(B[c["id"]]["nbinom.successes"])); judge(c["id"],"nbinom.successes",size)
+        # R stops its search for the size a little early, which shows in how far the fit is from the values.
+        one,below,seen,gap=(size/(size+u))**size,m.mpf(0),0,m.mpf(0)
+        for v in range(max(y)+1): below+=one; seen+=y[v]; gap=max(gap,abs(m.mpf(seen)/n-below)); one*=(size+v)/(v+1)*u/(size+u)
+        judge(c["id"],"nbinom.gap",gap)
     if i.endswith(" far") and c["kind"] in ("two","pairs"):
         x,y=[F(v) for v in c["a"]],[F(v) for v in c["b"]]; (xm,xs),(ym,ys)=mom(x),mom(y); n,k=len(x),len(y)
         if c["kind"]=="two" and xs and ys:

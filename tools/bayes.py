@@ -263,15 +263,17 @@ def corrected(tails, at, p, step):
     return at - ((low - p) if p <= .5 else (1 - p - high)) * step / (more - low)
 
 
-def looked(mine, tails, level, against, margin, step):
-    """What `summary` gives, for places close to the ones in `mine`."""
+def looked(mine, tails, level, against, margin, step, share=0):
+    """What `summary` gives, for places close to the ones in `mine`. Each is moved by `step`, or by `share` of itself when that is more: a ratio can go
+    from thousandths to billions."""
+    moved = lambda key, p: corrected(tails, mine[key], p, max(step, share * abs(mine[key])))
     out = (1 - level) / 2
     low, high = tails(against)
-    if margin is None: return dict(median=corrected(tails, mine["median"], .5, step), low=corrected(tails, mine["low"], out, step), high=corrected(tails, mine["high"], 1 - out, step), above=high, below=low)
+    if margin is None: return dict(median=moved("median", .5), low=moved("low", out), high=moved("high", 1 - out), above=high, below=low)
     (under, more), (less, over) = tails(against - margin), tails(against + margin)
     # From the side where both are smaller, which has more digits.
     near = less - under if less < more else more - over
-    return dict(median=corrected(tails, mine["median"], .5, step), low=corrected(tails, mine["low"], out, step), high=corrected(tails, mine["high"], 1 - out, step), above=high, below=low, over=over, under=under, within=near)
+    return dict(median=moved("median", .5), low=moved("low", out), high=moved("high", 1 - out), above=high, below=low, over=over, under=under, within=near)
 
 
 # ---- Correlations, slopes and rates
