@@ -18,7 +18,14 @@ priv fn not_there(t: Table, column: u64, yes: str) -> Problem {
 priv fn numbers_or_words(t: Table, column: u64, at: str, to: str) -> Vec<Option<f64>> fails { Problem } {
     try { t.numbers(column, at)? } catch { e => {
         let w = words(t, column)
-        fail if !t.any_number(column) && w.distinct == 2 { Problem { suggest: "--is ${word(w.common[1].value)} to $to", ..e } } else { e }
+        if t.any_number(column) { fail e }
+        if w.distinct == 2 { fail Problem { suggest: "--is ${word(w.common[1].value)} to $to", ..e } }
+        // Only `fit` predicts chances.
+        if to == CHANCE && w.distinct > 2 && w.distinct <= MOST_GROUPS {
+            let all: Vec<str> = [c.value.clone() for c in w.common]
+            fail Problem { suggest: "--ordered LOW,..,HIGH with ${if w.distinct > all.len() { "all its values" } else { listed(all) }} from low to high when they have an order, --several when they don't, or --is ${word(all[0])} for that one against all others", ..e }
+        }
+        fail e
     } }
 }
 

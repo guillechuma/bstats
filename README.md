@@ -13,7 +13,7 @@ note: 11 rows had no `body_mass_g` or no `sex`
 
 `--where "species=Adelie"` uses only some of the rows, with any command. With `--bayes`, `compare`, `paired`, `mean`,
 `proportion`, `relate` and `fit` say how probable a difference or a relation is, and how much of that comes from the prior. `fit --subject patient`
-takes into account that rows of the same patient, class or plate are alike (mixed models), also for yes or no, counts and proportions. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
+takes into account that rows of the same patient, class or plate are alike (mixed models), also for yes or no, counts and proportions. y can also be a grade, such as none, mild or severe, or one of several kinds. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
 and JSON when piped.
 
 | To | Run |

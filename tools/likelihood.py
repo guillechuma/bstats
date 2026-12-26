@@ -205,6 +205,7 @@ class Clumps(Counts):
 def climb(X, y):
     if hasattr(y, "climb"): return y.climb(X)
     beta = np.zeros(X.shape[1], L)
+    if hasattr(y, "begin"): beta = solve(X.T @ X, X.T @ y.begin())
     if isinstance(y, Counts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(y.events.sum() / np.exp(y.logs).sum())))
     if isinstance(y, Amounts): beta = solve(X.T @ X, X.T @ np.full(len(X), np.log(np.exp(y.logs).mean())))
     for _ in range(200):
@@ -219,7 +220,10 @@ def climb(X, y):
 def held(X, y, value, near=None):
     """The highest log of the likelihood when the first coefficient has this value (Levenberg and Marquardt), and where that is. There is one top, so
     `near` only says where to start."""
-    b, calm = np.concatenate([[L(value)], np.zeros(X.shape[1] - 1, L) if near is None else near[1:]]), L(1)
+    rest = np.zeros(X.shape[1] - 1, L) if near is None else near[1:]
+    # Steps between ordered categories have to stay in order.
+    if hasattr(y, "begin"): rest = solve(X[:, 1:].T @ X[:, 1:], X[:, 1:].T @ (y.begin() - L(value) * X[:, 0]))
+    b, calm = np.concatenate([[L(value)], rest]), L(1)
     now, up, bends = parts(X, y, b)
     still = 0
     for _ in range(3000):

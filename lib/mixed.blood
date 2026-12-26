@@ -142,9 +142,12 @@ pub fn MixedRegression.fit(columns: [Vec<f64>], ys: [f64], subjects: [Subjects])
     let b = bends_of(found.len())
     // Bases and slopes that go together are hard to tell apart, and along the axes of what they have in common they don't.
     let (axes, straight, w, variances) = l.finished(found, b)
-    let doubt = match w.doubt(b, l.fixed) { .Ok(d) => d, .Err(v) => fail .Inseparable { at: if v <= l.own { first } else { others[v - l.own - 1] } } }
+    // Where hardly anything is left inside subjects, taking them out one by one keeps more digits.
+    let level = straight[0] > 1.0e-3 * straight.fold(0.0) { most, x => most.max(x) }
+    let doubt = match (if n <= CLOSELY && level { doubt_closely(l, straight, b, shape, axes, slopes, of[first], [of[k].clone() for k in others]) } else { w.doubt(b, l.fixed) }) { .Ok(d) => d, .Err(v) => fail .Inseparable { at: if v <= l.own { first } else { others[v - l.own - 1] } } }
     // What the lines change now that rows count differently.
-    let more = [scale * dot(row, w.with_y) for row in doubt.plain]
+    let (plain_errors, _) = undo(w.table(0, l.fixed))
+    let more = [scale * dot(row, w.with_y) for row in plain_errors]
     let steps = shape.solve(more[1..].to_vec())
     let lift = Sum.new()
     lift.push(plain_intercept)
@@ -607,7 +610,7 @@ priv fn Layout.straightened(l: Layout, v: [f64]) -> (Layout, Vec<f64>, Vec<Vec<f
 priv fn Layout.width(l: Layout) -> u64 { let width: u64 = 1; while width * (width + 1) / 2 < l.own { width += 1 }; width }
 
 /// The last steps to the top along those axes, where they lose fewer digits. Gives what was found there, and the variances as they were asked for.
-priv fn Layout.finished(l: Layout, v: [f64], b: Bent) -> (Layout, Vec<f64>, Weighed, Vec<f64>) {
+priv fn Layout.finished(l: Layout, v: [f64], b: Bent) -> (Vec<Vec<f64>>, Vec<f64>, Weighed, Vec<f64>) {
     let (turned, straight, axes) = l.straightened(v)
     let start: Vec<f64> = [if k == 0 { 0.5 * straight[0].ln() } else { straight[k].sqrt() } for k in 0..straight.len()]
     let (_, top) = turned.climbed(start, b)
@@ -618,7 +621,7 @@ priv fn Layout.finished(l: Layout, v: [f64], b: Bent) -> (Layout, Vec<f64>, Weig
     let out = at.clone()
     for (i, j) in corners(l.own) { out[corner(i, j)] = back[i][j] }
     let w = turned.weighed(at, b, b.layers())
-    (move turned, move at, move w, move out)
+    (move axes, move at, move w, move out)
 }
 
 /// A variance that only rounding keeps from 0 is 0.
@@ -626,6 +629,94 @@ priv fn Layout.tidy(l: Layout, at: [f64]) -> Vec<f64> {
     let least = 1.0e-7 * at[0].exp()
     l.variances([if i > 0 && at[i].abs() < least { 0.0 } else { at[i] } for i in 0..at.len()])
 }
+
+/// With up to this many rows the errors come from all of them at once, which keeps more digits and takes longer.
+priv const CLOSELY: u64 = 60
+
+/// How little is known about the variances together, from what the data tells about each two of them, or the position of one that can't be told from those before it.
+priv fn loose_of(news: [Vec<f64>]) -> Result<Vec<Vec<f64>>, u64> {
+    let sizes: Vec<f64> = [news[a][a].sqrt() for a in 0..news.len()]
+    for i in 0..news.len() { if !(sizes[i] > 0.0) { return .Err(i) } }
+    let even: Vec<Vec<f64>> = [[news[i][j] / sizes[i] / sizes[j] for j in 0..news.len()] for i in 0..news.len()]
+    let d = Bends.from_matrix(even)
+    for i in 0..news.len() { if d.down[i][i] * d.down[i][i] < 1.0e-9 { return .Err(i) } }
+    let (back, _) = undo(even)
+    .Ok([[2.0 * back[i][j] / sizes[i] / sizes[j] for j in 0..news.len()] for i in 0..news.len()])
+}
+
+/// The same as `Weighed.doubt`, in the directions that the lines leave free and those that they don't. Where lines take over nearly all that the rows
+/// tell about a variance, the rest is here from the start, and not a small difference of large numbers.
+priv fn doubt_closely(l: Layout, v: [f64], b: Bent, shape: Orthogonal, axes: [Vec<f64>], slopes: [Vec<f64>], of: [u64], others: [Vec<u64>]) -> Result<Doubt, u64> {
+    let (n, fixed) = (l.tall, l.fixed)
+    let ways: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0 / n.to_f64().sqrt())]
+    for q in shape.across { ways.push(q.clone()) }
+    let left: Vec<Vec<f64>> = [free_of(ways, [if i == k { 1.0 } else { 0.0 } for i in 0..n]) for k in 0..n]
+    while ways.len() < n {
+        // The longest of what is left has the most digits.
+        let (at, most): (u64, f64) = (0, -1.0)
+        for k in 0..n { let s = squares(left[k]); if s > most { at = k; most = s } }
+        let next = free_of(ways, left[at])
+        let long = squares(next).sqrt()
+        let way: Vec<f64> = [x / long for x in next]
+        for k in 0..n { let part = dot(way, left[k]); for i in 0..n { left[k][i] -= part * way[i] } }
+        ways.push(move way)
+    }
+    // What each variance adds to what rows have in common, seen along those directions.
+    let tables: Vec<Vec<Vec<f64>>> = [[Vec.filled<f64>(n, 0.0) for _ in 0..n] for _ in v]
+    for i in 0..n { tables[0][i][i] = 1.0 }
+    let base: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
+    for z in slopes { base.push(z.clone()) }
+    let turned: Vec<Vec<f64>> = [[{ let x: f64 = 0.0; for h in 0..base.len() { x += base[h][i] * axes[h][k] }; x } for i in 0..n] for k in 0..base.len()]
+    for s in 0..l.bunches.len() {
+        let seen: Vec<Vec<f64>> = [along_rows(ways, z, of, s) for z in turned]
+        for (i, j) in corners(l.own) { add_pair(mut tables[corner(i, j)], seen[i], seen[j], i != j) }
+    }
+    let ones = Vec.filled<f64>(n, 1.0)
+    for k in 0..others.len() {
+        let count: u64 = 0
+        for o in others[k] { count = std.num.max(count, o + 1) }
+        for s in 0..count { let seen = along_rows(ways, ones, others[k], s); add_pair(mut tables[1 + l.own + k], seen, seen, false) }
+    }
+    let whole: Vec<Vec<f64>> = [[{ let x: f64 = 0.0; for a in 0..v.len() { x += v[a] * tables[a][i][j] }; x } for j in 0..n] for i in 0..n]
+    let (free, _) = undo([[whole[i][j] for j in fixed..n] for i in fixed..n])
+    // How far each free direction goes into the coefficients.
+    let into: Vec<Vec<f64>> = [[-x for x in line] for line in multiplied([[whole[i][j] for j in fixed..n] for i in 0..fixed], free)]
+    let plain: Vec<Vec<f64>> = [[{ let x = whole[i][j]; for k in 0..n - fixed { x += into[i][k] * whole[fixed + k][j] }; x } for j in 0..fixed] for i in 0..fixed]
+    let through_free: Vec<Vec<Vec<f64>>> = [multiplied(free, [[t[i][j] for j in fixed..n] for i in fixed..n]) for t in tables]
+    let news: Vec<Vec<f64>> = [[trace_of(through_free[p], through_free[q]) for q in 0..b.many] for p in 0..b.many]
+    // One that the lines take over has only rounding left.
+    let (every, _) = undo(whole)
+    for a in 0..b.many { let all = multiplied(every, tables[a]); if !(news[a][a] > 1.0e-12 * trace_of(all, all)) { return .Err(a) } }
+    let loose = match loose_of(news) { .Ok(x) => x, .Err(at) => return .Err(at) }
+    // From the coefficients to the free directions.
+    let across: Vec<Vec<Vec<f64>>> = [{
+        let more = multiplied(into, [[t[i][j] for j in fixed..n] for i in fixed..n])
+        [[t[i][fixed + j] + more[i][j] for j in 0..n - fixed] for i in 0..fixed]
+    } for t in tables]
+    let turns: Vec<Vec<Vec<f64>>> = [{
+        let t = tables[a].clone()
+        let more = multiplied(into, [[t[i][j] for j in 0..fixed] for i in fixed..n])
+        [[-(t[i][j] + more[i][j] + dot(across[a][i], into[j])) for j in 0..fixed] for i in 0..fixed]
+    } for a in 0..b.many]
+    let wider: Vec<Vec<f64>> = [line.clone() for line in plain]
+    for p in 0..b.many {
+        let half = multiplied(across[p], free)
+        for q in 0..b.many { for i in 0..fixed { for j in 0..fixed { wider[i][j] += loose[p][q] * (dot(half[i], across[q][j]) + dot(half[j], across[q][i])) } } }
+    }
+    .Ok(Doubt { turns: move turns, plain: move plain, wider: move wider, loose: move loose })
+}
+
+/// What is left of a line without its parts along these directions.
+priv fn free_of(ways: [Vec<f64>], line: [f64]) -> Vec<f64> {
+    let out = line.to_vec()
+    for _ in 0..2 { for w in ways { let part = dot(w, out); for i in 0..out.len() { out[i] -= part * w[i] } } }
+    out
+}
+
+/// The rows of one subject along these directions.
+priv fn along_rows(ways: [Vec<f64>], z: [f64], of: [u64], who: u64) -> Vec<f64> { [{ let s = Sum.new(); for i in 0..z.len() { if of[i] == who { s.push_product(w[i], z[i]) } }; s.total() } for w in ways] }
+
+priv fn add_pair(mut to: Vec<Vec<f64>>, x: [f64], y: [f64], both: bool) { for i in 0..x.len() { for j in 0..x.len() { to[i][j] += x[i] * y[j] + (if both { y[i] * x[j] } else { 0.0 }) } } }
 
 /// The errors of the coefficients (Kenward and Roger), or the position of a variance that the data can't tell from those before it.
 priv fn Weighed.doubt(w: Weighed, b: Bent, fixed: u64) -> Result<Doubt, u64> {
@@ -641,13 +732,7 @@ priv fn Weighed.doubt(w: Weighed, b: Bent, fixed: u64) -> Result<Doubt, u64> {
         news[q][p] = news[p][q]
         seconds.push(move second)
     }
-    let sizes: Vec<f64> = [news[a][a].sqrt() for a in 0..b.many]
-    for i in 0..b.many { if !(sizes[i] > 0.0) { return .Err(i) } }
-    let even: Vec<Vec<f64>> = [[news[i][j] / sizes[i] / sizes[j] for j in 0..b.many] for i in 0..b.many]
-    let d = Bends.from_matrix(even)
-    for i in 0..b.many { if d.down[i][i] * d.down[i][i] < 1.0e-9 { return .Err(i) } }
-    let (back, _) = undo(even)
-    let loose: Vec<Vec<f64>> = [[2.0 * back[i][j] / sizes[i] / sizes[j] for j in 0..b.many] for i in 0..b.many]
+    let loose = match loose_of(news) { .Ok(x) => x, .Err(at) => return .Err(at) }
     let extra: Vec<Vec<f64>> = [Vec.filled<f64>(fixed, 0.0) for _ in 0..fixed]
     for h in 0..b.pairs.len() {
         let (p, q) = b.pairs[h]

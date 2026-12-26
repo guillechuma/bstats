@@ -3,7 +3,8 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 76] = [
+priv const COMMANDS: [str; 81] = [
+    "fit f.csv --y b --ordered x,y,z --x a --x g --at a=1,g=x", "fit f.csv --y c --ordered 0,1,2,3 --x a --x b --interaction a,b", "fit f.csv --y b --several --x a --x c --reference b=y --at a=1,c=2", "fit f.csv --y g --several --x b"
     "fit f.csv --y a --x c --subject b", "fit f.csv --y a --x c --x g --subject b --varying c --at c=1,g=x", "fit f.csv --y a --x g --subject b --subject d", "fit f.csv --y a --x c --x g --interaction c,g --curve c --subject b"
     "fit f.csv --y b --is x --x a --x c --subject g --at a=1,c=2", "fit f.csv --y c --counts --x a --subject b --at 1", "fit f.csv --y c --counts --per a --x g --subject b --spread poisson", "fit f.csv --y a --of c --x g --subject b --at x",
     "fit f.csv --y a --x c --subject b --curve c --varying c", "fit f.csv --y a --x c --x g --interaction c,g --subject b --subject d --varying c"
@@ -11,7 +12,7 @@ priv const COMMANDS: [str; 76] = [
     "compare f.csv --value a --by g --method mann-whitney", "compare f.csv --value a --by g --by b", "compare f.csv --value a --by g --by b --method pooled", "check f.csv --value a --by g", "check f.csv --value a"
     "paired f.csv --before a --after b", "paired f.csv --before a --after b --method signed-rank", "paired f.csv --before a --after b --is 1", "paired f.csv --before c --after g --is yes"
     "paired f.csv --value a --subject b --time g --before 1 --after 2", "repeated f.csv --column a --column b --column c", "repeated f.csv --column a --column b --column c --method friedman", "repeated f.csv --value a --subject b --time g"
-    "mean f.csv --value a --against 1", "proportion f.csv --value a --is 1", "proportion f.csv --value a --is 1 --by g", "crosstab f.csv --rows a --columns g", "crosstab f.csv --rows a --columns g --method fisher"
+    "mean f.csv --value a --against 1", "proportion f.csv --value a --is 1", "proportion f.csv --value a --is 1 --by g", "crosstab f.csv --rows a --columns g", "crosstab f.csv --rows a --columns g --method fisher", "crosstab f.csv --rows a --columns g --group g=x --group g=y"
     "relate f.csv --x a --y b", "relate f.csv", "relate f.csv --column a --column b --method spearman", "fit f.csv --x a --y b --at 1", "fit f.csv --x a --x g --y b", "fit f.csv --x a --x c --y b --at a=1,c=2"
     "fit f.csv --x a --y g --is yes --at a=1", "fit f.csv --x a --x c --y b --is 1"
     "fit f.csv --x a --y b --counts --at 1", "fit f.csv --x a --x g --y b --counts --per c --spread poisson", "fit f.csv --x a --x g --y b --interaction a,g --at a=1,g=yes"

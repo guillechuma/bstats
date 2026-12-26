@@ -1,0 +1,260 @@
+/// How an outcome with ordered categories depends on several others at once.
+namespace bstats
+
+/// The odds of a higher category from several predictors, for outcomes such as none, mild and severe (proportional odds logistic regression).
+/// Between each category and the next is a step. Each coefficient is the change in the log of the odds of being above a step for 1 more of
+/// its predictor, with the others equal, and is the same for every step. So its `exp` is one odds ratio, for higher rather than lower.
+///
+///     // 0 is none, 1 is mild and 2 is severe.
+///     let r = bstats.OrderedRegression.fit([age, dose], severity)?
+///     r.odds_ratio_test(1)?.estimate.interval
+///     r.steady_test([1])?.p
+///     r.chances_at([40.0, 2.5])?
+///
+/// Only the order of the categories counts, not how far apart they are. Tests and intervals compare likelihoods, as in [[LogisticRegression]].
+@derive(Eq, Show)
+pub struct OrderedRegression {
+    /// Changes in the log of the odds of a higher category, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// The log of the odds of being above each step where all predictors are 0, from the lowest step up.
+    pub starts: Vec<f64>
+    /// The share of the surprise in the outcomes that the predictors take away (McFadden).
+    pub r_squared: f64
+    /// The chance that of two random rows with different categories, the higher one has higher odds. 0.5 is no better than guessing.
+    pub concordance: f64
+    pub n: u64
+    /// How many rows have each category.
+    pub sizes: Vec<u64>
+    /// The log of the chance of all the outcomes, by the model.
+    pub log_likelihood: f64
+    priv model: Likelihood<Steps>
+}
+
+/// Whether odds ratios are the same at every step.
+@derive(Copy, Eq, Show, std.Json)
+pub struct StepSteadiness { pub method: Method, pub p: f64, pub statistic: f64, pub df: f64, pub n: u64 }
+
+/// The category of each row, and how many steps there are from the lowest to the highest. Each row has a log for every step: that of the odds
+/// of being above it. They get lower with every step.
+@derive(Eq, Show)
+priv struct Steps { at: Vec<u64>, steps: u64 }
+
+/// The logs of the steps right below and right above the category of a row, which are the ones that say how likely it is.
+priv fn Steps.around(s: Steps, row: u64, logs: [f64]) -> (Option<f64>, Option<f64>) {
+    let (k, first) = (s.at[row], row * s.steps)
+    (if k > 0 { .Some(logs[first + k - 1]) } else { .None }, if k < s.steps { .Some(logs[first + k]) } else { .None })
+}
+
+/// The chance between two steps is that of being above the first, times that of not being above the second, times 1 minus the `exp` of minus this gap. So
+/// a row is as surprising as two answers of yes and no and this together: its surprise, how strongly it pulls the steps apart, and how fast that changes.
+priv fn gap_row(gap: f64) -> Row {
+    if !(gap > 0.0) { return Row { surprise: std.f64.INFINITY, pull: 0.0, bend: 0.0 } }
+    let pull = 1.0 / std.f64.expm1(gap)
+    Row { surprise: if gap < 0.7 { -(-std.f64.expm1(-gap)).ln() } else { -std.f64.log1p(-(-gap).exp()) }, pull, bend: pull * (1.0 + pull) }
+}
+
+/// The bends, when those of a single step are never below `least`.
+priv fn Steps.bends_from(s: Steps, across: [Vec<f64>], logs: [f64], least: f64) -> Bends {
+    let own = Vec.filled<f64>(logs.len(), 0.0)
+    let (between, gaps): (Vec<u64>, Vec<f64>) = ([], [])
+    for i in 0..s.at.len() {
+        let at = i * s.steps + s.at[i]
+        let (below, above) = s.around(i, logs)
+        if below is .Some(l) { own[at - 1] = true.row(l).bend.max(least) }
+        if above is .Some(l) { own[at] = false.row(l).bend.max(least) }
+        if below is .Some(b) && above is .Some(l) { between.push(at); gaps.push(gap_row(b - l).bend) }
+    }
+    let matrix = products_of(across, own)
+    let apart: Vec<Vec<f64>> = [[c[at - 1] - c[at] for at in between] for c in across]
+    let more = products_of(apart, gaps)
+    Bends.from_matrix([[matrix[i][j] + more[i][j] for j in 0..=i] for i in 0..across.len()])
+}
+
+impl Outcomes for Steps {
+    fn count(s: Steps) -> u64 { s.at.len() * s.steps }
+    fn size(s: Steps) -> u64 { s.at.len() }
+    fn lead(s: Steps) -> u64 { s.steps }
+    fn front(s: Steps) -> Vec<Vec<f64>> { fronts(s.at.len(), s.steps) }
+    fn begin(s: Steps, level: f64) -> Vec<f64> {
+        let (above, sizes) = (s.at.len(), sizes_of(s.at, s.steps + 1))
+        [{ above -= sizes[k]; (above.to_f64() / (s.at.len() - above).to_f64()).ln() } for k in 0..s.steps]
+    }
+    fn widen(s: Steps, column: [f64]) -> Vec<Vec<f64>> { [[column[i / s.steps] for i in 0..column.len() * s.steps]] }
+    fn rows(s: Steps, logs: [f64]) -> Vec<Row> {
+        let out = Vec.filled<Row>(logs.len(), Row { surprise: 0.0, pull: 0.0, bend: 0.0 })
+        for i in 0..s.at.len() {
+            let at = i * s.steps + s.at[i]
+            let (below, above) = s.around(i, logs)
+            if below is .Some(l) { out[at - 1] = true.row(l) }
+            if above is .Some(l) { out[at] = false.row(l) }
+            if below is .Some(b) && above is .Some(l) {
+                let gap = gap_row(b - l)
+                out[at].surprise += gap.surprise
+                out[at].pull -= gap.pull
+                out[at - 1].pull += gap.pull
+            }
+        }
+        out
+    }
+    fn bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { s.bends_from(across, logs, 0.0) }
+    fn safe_bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { s.bends_from(across, logs, 1.0e-6) }
+    /// A row wants to be above the step below it, and not above the next. Then the steps get further apart by themselves.
+    fn turned(s: Steps, turn: [f64]) -> Turned {
+        let out = Turned { best: 0.0, worst: 0.0, up: .None, down: .None }
+        for i in 0..s.at.len() {
+            let at = i * s.steps + s.at[i]
+            let (below, above) = s.around(i, turn)
+            if below is .Some(t) { out.best = out.best.max(t); if t < out.worst { out.worst = t; out.up = .Some(at - 1); out.down = .None } }
+            if above is .Some(t) { out.best = out.best.max(-t); if -t < out.worst { out.worst = -t; out.up = .None; out.down = .Some(at) } }
+        }
+        out
+    }
+    fn wishes(s: Steps) -> Vec<f64> { [{ let (k, step) = (s.at[i / s.steps], i % s.steps); if k == step + 1 { 1.0 } else if k == step { -1.0 } else { 0.0 } } for i in 0..s.count()] }
+}
+
+/// For each of `many` logs that every row has, a column with 1 in its place.
+priv fn fronts(n: u64, many: u64) -> Vec<Vec<f64>> { [[if i % many == k { 1.0 } else { 0.0 } for i in 0..n * many] for k in 0..many] }
+
+priv fn sizes_of(at: [u64], many: u64) -> Vec<u64> {
+    let out = Vec.filled<u64>(many, 0)
+    for k in at { out[k] += 1 }
+    out
+}
+
+/// How many rows have each category, when those are numbered from 0 without gaps and there are at least 3.
+priv fn categories_in(ys: [u64]) -> Vec<u64> fails { Error } {
+    let most: u64 = 0
+    for y in ys { most = std.num.max(most, y) }
+    let high = ys.len().to_f64() - 1.0
+    if most >= ys.len() && most > 0 { fail .OutOfRange { name: "category", value: most.to_f64(), low: 0.0, high } }
+    let sizes = sizes_of(ys, most + 1)
+    let used: u64 = 0
+    for s in sizes { if s > 0 { used += 1 } }
+    if used < 3 { fail .TooFew { need: 3, got: used } }
+    if used < sizes.len() { fail .OutOfRange { name: "category", value: most.to_f64(), low: 0.0, high: used.to_f64() - 1.0 } }
+    sizes
+}
+
+/// The surprise when every row has the same chances.
+priv fn surprise_of_sizes(sizes: [u64], n: u64) -> f64 { sum([-s.to_f64() * (s.to_f64() / n.to_f64()).ln() for s in sizes]) }
+
+/// `columns` has a list for each predictor, and `ys` the category of each row, numbered from 0 for the lowest without gaps. Needs at least 3 of
+/// those, as [[LogisticRegression]] is for 2, and more rows than coefficients and steps together. Fails like that one does.
+pub fn OrderedRegression.fit(columns: [Vec<f64>], ys: [u64]) -> OrderedRegression fails { Error } {
+    let n = ys.len()
+    if columns.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } } }
+    let sizes = categories_in(ys)?
+    if n < columns.len() + sizes.len() { fail .TooFew { need: columns.len() + sizes.len(), got: n } }
+    let model = Likelihood.fit(columns, Steps { at: ys.to_vec(), steps: sizes.len() - 1 }, 0.0, surprise_of_sizes(sizes, n))?
+    let starts: Vec<f64> = [start_of(level, model.coefficients, model.means) for level in model.levels]
+    let steps = sizes.len() - 1
+    // The log of the lowest step puts rows in the same order as that of any other.
+    let concordance = in_order(with_ties([model.best.logs[i * steps] for i in 0..n]), ys, sizes)?
+    OrderedRegression { coefficients: model.coefficients.clone(), starts, r_squared: model.eased(), concordance, n, sizes, log_likelihood: -model.best.surprise(), model }
+}
+
+/// The log at 0 of all predictors, from the one at their means.
+priv fn start_of(level: f64, coefficients: [f64], means: [f64]) -> f64 {
+    let s = Sum.new()
+    s.push(level)
+    for j in 0..means.len() { s.push_product(-coefficients[j], means[j]) }
+    s.total()
+}
+
+/// In how many pairs of rows with different categories the higher one has the higher log. Ties count half.
+priv fn in_order(logs: [f64], ys: [u64], sizes: [u64]) -> f64 fails { Error } {
+    let (right, pairs, lower): (f64, f64, f64) = (0.0, 0.0, sizes[0].to_f64())
+    for k in 1..sizes.len() {
+        let rows: Vec<u64> = [i for i in 0..ys.len() if ys[i] <= k]
+        let ranks = Ranks.from_slice([logs[i] for i in rows])?
+        let own = sizes[k].to_f64()
+        right += sum([ranks.values[j] for j in 0..rows.len() if ys[rows[j]] == k]) - own * (own + 1.0) / 2.0
+        pairs += own * lower
+        lower += own
+    }
+    right / pairs
+}
+
+/// How many times higher the odds of a higher category are for 1 more of the predictor at this position, when the others stay equal. The
+/// statistic is the signed root of the likelihood ratio.
+pub fn OrderedRegression.odds_ratio_test(r: OrderedRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once: the odds ratio for this much more of each predictor, as in [[LogisticRegression.weighted_test]].
+pub fn OrderedRegression.weighted_test(r: OrderedRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .OrderedLogistic, .OddsRatio, o)? }
+
+/// Whether the category depends on any of the predictors at all.
+pub fn OrderedRegression.overall_test(r: OrderedRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .OrderedLogistic) { x, _ => Effect.McFaddenRSquared(x) } }
+
+/// Whether the category depends on any of the predictors at these positions, when the others stay equal.
+pub fn OrderedRegression.together_test(r: OrderedRegression, at: [u64]) -> Overall fails { Error } {
+    let (surprise, df) = r.model.without(at, 0.0)?
+    r.model.compared(surprise, df, .OrderedLogistic) { x, _ => Effect.McFaddenRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].
+pub fn OrderedRegression.widening(r: OrderedRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The chance of each category where the predictors have these values, from the lowest up. Together they are 1. The intervals take
+/// the log of the odds of each to be normal, and are each for one category by itself.
+pub fn OrderedRegression.chances_at(r: OrderedRegression, xs: [f64], level: f64 = 0.95) -> Vec<Estimate> fails { Error } {
+    let steps = r.starts.len()
+    let places = r.model.places_at(xs)?
+    let logs: Vec<f64> = [dot(p, r.model.best.along) for p in places]
+    // As logs all the way, so that a chance of nearly 0 or 1 has its interval too.
+    [{
+        // How far apart two steps are is the same everywhere. Far out, the logs have no digits left for it.
+        let gap = if k > 0 && k < steps { gap_row(r.model.levels[k - 1] - r.model.levels[k]) } else { Row { surprise: 0.0, pull: 0.0, bend: 0.0 } }
+        let (below, above) = (if k > 0 { true.row(logs[k - 1]) } else { gap }, if k < steps { false.row(logs[k]) } else { gap })
+        // How likely a lower category is, and a higher one, and which share each has in what is left.
+        let (lower, higher) = (if k > 0 { -surprise_of_yes(-logs[k - 1]) } else { std.f64.NEG_INFINITY }, if k < steps { -surprise_of_yes(logs[k]) } else { std.f64.NEG_INFINITY })
+        let top = lower.max(higher)
+        let (low, high) = ((lower - top).exp(), (higher - top).exp())
+        let turn = Vec.filled<f64>(places[0].len(), 0.0)
+        for j in 0..turn.len() {
+            if k > 0 { turn[j] += (below.pull + gap.pull + chance(logs[k - 1]) * low / (low + high)) * places[k - 1][j] }
+            if k < steps { turn[j] += (above.pull - gap.pull - chance(-logs[k]) * high / (low + high)) * places[k][j] }
+        }
+        r.model.chance_near(-(if k > 0 { below.surprise } else { 0.0 }) - (if k < steps { above.surprise } else { 0.0 }) - gap.surprise - top - (low + high).ln(), turn, level)?
+    } for k in 0..=steps]
+}
+
+/// Minus the log of the chance of yes, from the log of its odds.
+priv fn surprise_of_yes(log: f64) -> f64 { true.row(log).surprise }
+
+/// Whether the odds ratios of the predictors at these positions are the same at every step, when the others are. A low p-value says that at least one
+/// isn't, and then a single ratio is an average over the steps (score test of Peterson and Harrell).
+pub fn OrderedRegression.steady_test(r: OrderedRegression, at: [u64]) -> StepSteadiness fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for i in at { check_predictor(i, r.coefficients.len())? }
+    let (steps, logs) = (r.starts.len(), r.model.best.logs.view_of())
+    let all = r.model.columns.clone()
+    let before = all.len() + steps
+    // A ratio of its own for every step after the first.
+    for i in at { for k in 1..steps { all.push([if row % steps == k { r.model.columns[i][row] } else { 0.0 } for row in 0..logs.len()]) } }
+    let across = shape_of(all, r.model.outcomes, 0.0)?.across.clone()
+    // What the bends come to on average over the outcomes that the model expects. Those of the outcomes that were seen give far too many low p-values.
+    let categories = steps + 1
+    let (above, bend): (Vec<f64>, Vec<f64>) = ([chance(l) for l in logs], [false.row(l).bend for l in logs])
+    let one_by: Vec<f64> = [{
+        let (first, k) = (cell / categories * steps, cell % categories)
+        let own = if k == 0 { chance(-logs[first]) } else if k == steps { above[first + k - 1] } else { above[first + k - 1] * chance(-logs[first + k]) * -std.f64.expm1(logs[first + k] - logs[first + k - 1]) }
+        if own > 0.0 { 1.0 / own } else { 0.0 }
+    } for cell in 0..r.n * categories]
+    let pulls: Vec<f64> = [x.pull for x in r.model.outcomes.rows(logs)]
+    let up: Vec<f64> = []
+    // Directions that say almost the same lose digits in products. The second time they say nothing of each other.
+    for again in [false, true] {
+        let products = products_of([[{
+            let (first, k) = (cell / categories * steps, cell % categories)
+            (if k > 0 { bend[first + k - 1] * c[first + k - 1] } else { 0.0 }) - (if k < steps { bend[first + k] * c[first + k] } else { 0.0 })
+        } for cell in 0..r.n * categories] for c in across], one_by)
+        let bends = Bends.from_matrix(products)
+        // Where only rows that are all but certain differ from the others, there is nothing to tell one step from the next by.
+        if !again { for j in before..across.len() { if !(bends.down[j][j] * bends.down[j][j] > 1.0e-10 * products[j][j]) { fail .TooFlat { at: at[(j - before) / (steps - 1)] } } } }
+        up = bends.solve_down(along_each(across, pulls))
+        if !again { across = mixes_of(across, { each => bends.solve_down(each) }) }
+    }
+    let (statistic, df) = (squares(up.view_of()[before..]), (at.len() * (steps - 1)).to_f64())
+    StepSteadiness { method: .PetersonHarrell, p: dist.ChiSquared { df }.sf(statistic), statistic, df, n: r.n }
+}

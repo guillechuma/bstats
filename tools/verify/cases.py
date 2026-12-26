@@ -211,6 +211,19 @@ for i in range(15):
     logs=[.3*(kind=="counts")+base[s]+sum(a*x[j] for a,x in zip(e,X))+w.gauss(0,.4*(kind in("counts","trials"))) for j,s in enumerate(who)]; odds=lambda v:1/(1+math.exp(-v)); per=[w.choice([.5,1.,2.5]) for _ in who] if kind in("counts","poisson") and i>7 else []
     of=[w.randint(2,20) for _ in who]; y=[int(w.random()<odds(v)) for v in logs] if kind=="yes" else [happen(math.exp(v)*(per[j] if per else 1)) for j,v in enumerate(logs)] if kind in("counts","poisson") else [sum(w.random()<odds(v) for _ in range(o)) for v,o in zip(logs,of)]
     add(f"rand alike {i} {kind}","alike",name=kind,a=per,groups=X,counts=[who,y]+([of] if kind in("trials","binomial") else []),level=L[i%4])
+# One of several categories, with an order and without, on the same rows.
+w=random.Random(34+SEED); state=r.getstate(); r.seed(35+SEED)
+for i in range(60):
+    sh=SH[i%5]; m=w.choice([2,2,3,4]); k=w.choice([1,2,3]); n=w.choice([15,30,60,200,500]) if m<4 else w.choice([60,200]); X=[draw(n,sh) for _ in range(k)]
+    if k>2: X[1]=[a+w.choice([.1,.5])*w.gauss(0,1) for a in X[0]]; X[2]=[float(w.random()<.3) for _ in range(n)]
+    mid=[sum(x)/n for x in X]; score=[sum((v-u)*(-1)**j*.7 for j,(v,u) in enumerate(zip(row,mid))) for row in zip(*X)]; cut=sorted(w.uniform(-2,2) for _ in range(m))
+    if i%2: y=[sum(max(-30,min(30,s))+math.log(1/w.uniform(1e-9,1)-1+1e-12)>c for c in cut) for s in score]
+    else: tilt=[w.uniform(-1,1.5) for _ in range(m)]; y=[w.choices(range(m+1),[1]+[math.exp(c/2+t*max(-20,min(20,s))) for c,t in zip(cut,tilt)])[0] for s in score]
+    y=[sorted(set(y)).index(v) for v in y]
+    if max(y)<2 or any(len(set(x))<2 for x in X): continue
+    pair=w.sample(range(max(y)+1),2)
+    for name in ("ordered","kinds"): add(f"rand {name} {i} {sh}","picks",name=name,groups=X,counts=[y,pair],b=[1.0]+[w.choice([-1,.5,3]) for _ in X[1:]],tail=T[i%3],level=L[i%4],q=[u+.5*(sum((v-u)**2 for v in x)/n)**.5 for x,u in zip(X,mid)])
+r.setstate(state)
 q=random.Random(77+SEED)
 for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]

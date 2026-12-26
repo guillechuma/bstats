@@ -177,7 +177,7 @@ priv fn pairs_of_waits(mut r: Report, a: SurvivalArgs, what: str, groups: [Waite
             if (try m.steady_test([0])) is .Ok(s) && s.p < 0.05 / pairs.to_f64() { note_changing(mut r, "`$x` against `$y`", s.p, "--at with a few times, or --until with one, to see how they differ") }
             try { m.hazard_ratio_test(0, level: a.level)? } catch { e => fail explained(e, "--wait") }
         }
-        r.answers.push(Answer { says: "", a: x, b: y, finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says: "", a: x, b: y, finding: tested(f), p_adjusted: .None })
     } }
     if r.answers.len() == 0 { return }
     if a.until is .Some(until) { finish_pairs(mut r, "Difference in average ${a.wait} up to ${given(until)}", a.by ?? "", a.adjust)? } else { finish_pairs(mut r, "Hazard ratio of $what${if a.within is .Some(w) { " inside each $w" } else { "" }}", a.by ?? "", a.adjust, "against")? }

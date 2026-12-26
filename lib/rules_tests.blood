@@ -277,7 +277,7 @@ test "several groups without an answer fail with a reason" {
     assert code_of(try fisher_test(TwoByTwo { a: 0, b: 0, c: 1, d: 2 })) == "no_spread"
 }
 
-priv fn code_of(f: Result<Finding, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
+priv fn code_of<T>(f: Result<T, Error>) -> str { match f { .Ok(_) => "ok", .Err(e) => e.code() } }
 
 test "a crossing is found to the last digit, and stays inside the ends" {
     assert (crossing(0.0, 2.0) { x => x * x - 2.0 } - 2.0f64.sqrt()).abs() < 4.0e-16
@@ -544,6 +544,33 @@ test "steady ratios keep their digits when one subject has nearly all the weight
     assert (r.hazard_ratio_test(0)?.estimate.interval.low / 1.5342605657333e-306 - 1.0).abs() < 1.0e-8
 }
 
+test "amounts that hardly vary keep the digits of a small ratio" {
+    // The amounts are within 0.4% of each other. The answer has 50 digits behind it.
+    let r = GammaRegression.fit([[-3.6543875447045204, 1.4346309187991344, 1.7012455392207024, -1.9471454200110103, -1.5713699261847955, 0.6469608228942305, -0.11587495256454511, -3.8944830452195145, -0.1207768463984872, -0.3507866492573716, 0.033180556134955845, -1.9611478956417743, 0.5678941017390955, -0.8060069635124721, -1.4261402216443892, -1.4106207458770958, -1.7075778519456888, -0.5090295483906003, -5.949229883270997, -4.792008002752662], [-3.9627185732064643, 1.5052356280341275, 1.6561303773901799, -1.6839039321126559, -2.118237987327138, 0.6777716060097285, -0.13618017045704695, -4.041075517305538, -0.4473383660067158, -0.2418308832581708, 0.06268796356683863, -1.9387490676221135, 0.9004079340646025, -0.8736198955964696, -1.3993610315755038, -2.2861089750827226, -1.6405938947040442, -0.506662310339919, -5.8370370935663205, -4.890082408807465], [0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]], [39.968674974660395, 39.93840240515157, 40.051980722268674, 39.9444341746341, 39.950785634555416, 40.04483039817905, 39.99709891570078, 40.010448376474535, 40.05797347362668, 40.04256023927018, 40.02577448618886, 39.952028646027074, 40.05467673603174, 40.02630531022935, 40.034478049145136, 39.98404195221137, 39.90670252257189, 40.00528497831132, 39.969048512085635, 39.989672611466176])?
+    assert (r.coefficients[1] / 1.3984832966582562e-05 - 1.0).abs() < 1.0e-10
+}
+
+test "small statistics of amounts that hardly vary keep their digits" {
+    // This one says next to nothing, about amounts within 0.5% of each other. The answer has 50 digits behind it.
+    let r = GammaRegression.fit([[3.712551299519022, 0.5061879362133546, 0.3115634266931954, 1.1330381286859827, 0.47878785920933564, 0.07106144412867439, 2.267412512729972, 0.9150123893913057, 0.3413457938004894, 3.1911967842786146, 0.3977495631699399, 1.0578189041546036], [3.4379258969730224, 0.31539392010264167, 1.052596586815719, 1.1815970931376722, 1.0851818760270349, -0.7205084699046965, 2.122259173505489, 0.8338062763248004, 0.42657361460643267, 3.217357010958016, 0.9248358988035097, 0.9869292866425268], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]], [10014170.318635546, 10001466.630448634, 10000531.110836748, 10019709.434547346, 9998406.495826134, 10009048.95633358, 10003007.183226554, 10007979.505169453, 10007974.237373354, 9993839.885108193, 9990832.904007832, 10007177.063216306])?
+    assert (r.mean_ratio_test(2)?.statistic / 0.007049504434501955 - 1.0).abs() < 1.0e-8
+}
+
+test "mixed regression keeps its digits when lines take over most of a variance" {
+    // Six rows, where bases and slopes go together completely. The answers come from all rows at once, with more digits.
+    let r = MixedRegression.fit([[0.223, -0.48, -0.674, 0.074, -1.779, 0.024], [1.0, 0.0, 1.0, 0.0, 0.0, 0.0]], [4.56797414424614, -5.865623404806344, -6.195034165782056, -8.626888667635487, -1.7474159242236835, 4.251152006337533], [Subjects { of: [0, 1, 1, 1, 1, 2], varying: [0] }])?
+    assert (r.coefficient_test(1)?.statistic / -0.8725756338011585 - 1.0).abs() < 1.0e-9
+    assert (r.mean_at([0.06466666666666665, 0.8333333333333333], 0.99)?.interval.high / 119.88829163180878 - 1.0).abs() < 1.0e-8
+}
+
+test "hazard ratios keep their digits where the likelihood is flat" {
+    // Hazards of one row are up to e^500 times those of another, so the last digit of a log moves the top. The answers have 50 digits behind them.
+    let columns: Vec<Vec<f64>> = [[0.5200586230665225, -0.8269447688870988, 1.8910390801012928, 0.5573452336131822, 0.20190740949707262, -1.6314676154551169, -15.917959256638872, 3.607908123558856, -0.841517098458453, 0.3933527626350011, -1.1489562548274508, -0.3118307640002143, 0.09766753435209342, 11.890951588852733, -0.6332713134428443], [0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0], [8.817144717832086, -0.6871494453817665, 3.282813804078977, -0.17176654125059687, -1.3960492844255588, -2.188376100341453, 0.5318999284942244, 23.16462464192612, -0.350599865145946, 2.786308002430525, -24.327906779721335, 0.2367815178480661, -0.011340234241726624, -0.32193057714799317, 0.490931388934372]]
+    let r = CoxRegression.fit_within(columns, [262.38847237551704, 4.941373160967566, 228.55047961978386, 6.025592758912625, 13.758513929520964, 0.0013692240053995261, 0.6321908370043514, 68.85533162621253, 4.275284457514975, 1102.8115582561452, 2.672413517223687, 4.880955250681674, 43.410209160469314, 569.1474744438906, 14.60821677086849], yes_where([0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1]), [1, 1, 2, 1, 2, 0, 0, 0, 0, 2, 2, 0, 2, 1, 1])?
+    assert (r.coefficients[1] / -23.286107458953115 - 1.0).abs() < 1.0e-9
+    assert (r.waiting_at(4.880955250681674, [0.3565522189311136, 0.9, 1.1570256782591997], 0.9, .Some(0))?.value / 0.26152304699076884 - 1.0).abs() < 2.0e-9
+}
+
 test "mixed regression says when subjects say too little" {
     let (x, y): (Vec<f64>, Vec<f64>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 7.0], [2.0, 1.0, 5.0, 4.0, 4.5, 9.0])
     let who: Vec<u64> = [0, 0, 1, 1, 2, 2]
@@ -728,6 +755,68 @@ test "logistic regression says the same as counts, and stops at a perfect split"
     assert (try LogisticRegression.fit([up.clone()], [false, true, false, true, false, true])) is .Ok(_)
     assert (try LogisticRegression.fit([up.clone()], [true, true, true, true, true, true])) is .Err(.NoSpread) && (try LogisticRegression.fit([up.clone(), up.clone()], [false, true, false, true, false, true])) is .Err(.Redundant { at: 1 })
     assert (try LogisticRegression.fit([], [true])) is .Err(.TooFew) && (try LogisticRegression.fit([up.clone()], [true, false])) is .Err(.UnequalLengths)
+}
+
+/// Two predictors, and a category from 0 up to 3 that depends on the first.
+priv fn some_grades(seed: u64) -> (Vec<Vec<f64>>, Vec<u64>) {
+    let rand = std.rand.seeded(seed)
+    let columns: Vec<Vec<f64>> = [[rand.normal() for _ in 0..80], [50.0 + 9.0 * rand.normal() for _ in 0..80]]
+    let ys: Vec<u64> = [{ let v = 0.8 * columns[0][i] + 1.5 * rand.normal(); if v < -1.0 { 0 } else if v < 0.2 { 1 } else if v < 1.5 { 2 } else { 3 } } for i in 0..80]
+    (columns, ys)
+}
+
+test "ordered categories say the same from high to low" (seed: u64) {
+    let (columns, ys) = some_grades(seed)
+    let (r, s) = (OrderedRegression.fit(columns, ys)?, OrderedRegression.fit([[-v for v in columns[1]], columns[0].clone()], [3 - y for y in ys])?)
+    let (u, v) = (r.odds_ratio_test(0)?, s.odds_ratio_test(1)?)
+    assert close(u.estimate.value * v.estimate.value, 1.0) && close(u.p, v.p) && close(u.estimate.interval.low * v.estimate.interval.high, 1.0) && close(r.odds_ratio_test(1)?.p, s.odds_ratio_test(0)?.p)
+    assert close(r.concordance, s.concordance) && close(r.starts[0], -s.starts[2]) && close(r.steady_test([0])?.p, s.steady_test([1])?.p) && close(r.steady_test([0, 1])?.p, s.steady_test([0, 1])?.p)
+    let (a, b) = (r.chances_at([0.5, 40.0])?, s.chances_at([-40.0, 0.5])?)
+    for k in 0..4 { assert close(a[k].value, b[3 - k].value) && close(a[k].interval.low, b[3 - k].interval.low) && a[k].interval.low < a[k].value && a[k].value < a[k].interval.high }
+    assert close(sum([e.value for e in a]), 1.0) && close(r.together_test([0])?.p, u.p) && r.sizes.view_of() == [s.sizes[3], s.sizes[2], s.sizes[1], s.sizes[0]]
+    // The interval leaves out 1 exactly when p is below what is left.
+    let i = r.odds_ratio_test(0, level: 1.0 - u.p)?.estimate.interval
+    assert (i.low - 1.0).abs() < 1.0e-9 || (i.high - 1.0).abs() < 1.0e-9
+}
+
+test "categories without an order say the same whichever is first" (seed: u64) {
+    let (columns, ys) = some_grades(seed)
+    // The third one is first now, and the others move up.
+    let new_place: [u64; 4] = [1, 2, 0, 3]
+    let (r, s) = (CategoryRegression.fit(columns, ys)?, CategoryRegression.fit(columns, [new_place[y] for y in ys])?)
+    let (u, v, back) = (r.odds_ratio_test(3, 1, 0)?, s.odds_ratio_test(3, 2, 0)?, r.odds_ratio_test(1, 3, 0)?)
+    assert close(u.estimate.value, v.estimate.value) && close(u.p, v.p) && close(u.estimate.interval.high, v.estimate.interval.high)
+    assert close(u.estimate.value * back.estimate.value, 1.0) && close(u.p, back.p) && close(u.estimate.interval.low * back.estimate.interval.high, 1.0)
+    assert close(r.overall_test().p, s.overall_test().p) && close(r.together_test([1])?.statistic, s.together_test([1])?.statistic) && r.together_test([1])?.df == 3.0
+    let (a, b) = (r.chances_at([0.5, 40.0])?, s.chances_at([0.5, 40.0])?)
+    for k in 0..4 { assert close(a[k].value, b[new_place[k]].value) && close(a[k].interval.low, b[new_place[k]].interval.low) }
+    // The chances of all rows add up to how many have each category.
+    for k in 0..4 { assert close(sum([r.chances_at([columns[0][i], columns[1][i]])?[k].value for i in 0..80]), r.sizes[k].to_f64()) }
+    // One predictor of yes or no is a table.
+    let (x, y): (Vec<f64>, Vec<u64>) = ([], [])
+    for (group, kind, rows) in [(1.0f64, 0u64, 12u64), (1.0, 1, 5), (1.0, 2, 7), (0.0, 0, 9), (0.0, 1, 20), (0.0, 2, 4)] { for _ in 0..rows { x.push(group); y.push(kind) } }
+    let t = CategoryRegression.fit([x], y)?
+    assert close(t.odds_ratio_test(2, 1, 0)?.estimate.value, 7.0 * 20.0 / (4.0 * 5.0)) && close(t.chances_at([1.0])?[2].value, 7.0 / 24.0)
+}
+
+priv fn refusal(ordered: bool, columns: Vec<Vec<f64>>, ys: Vec<u64>) -> str { if ordered { code_of(try OrderedRegression.fit(columns, ys)) } else { code_of(try CategoryRegression.fit(columns, ys)) } }
+
+test "several categories without an answer fail with a reason" {
+    let (up, ys): (Vec<f64>, Vec<u64>) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], [0, 0, 1, 1, 2, 2, 2])
+    let mixed: Vec<u64> = [0, 1, 2, 1, 0, 2, 1]
+    assert (try OrderedRegression.fit([up.clone()], ys)) is .Err(.Separated { at: 0 }) && (try CategoryRegression.fit([up.clone()], ys)) is .Err(.Separated { at: 0 })
+    assert (try OrderedRegression.fit([up.clone()], mixed)) is .Ok(_) && (try CategoryRegression.fit([up.clone()], mixed)) is .Ok(_)
+    // The second predictor is only told apart in one category.
+    let one: Vec<f64> = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+    assert (try CategoryRegression.fit([up.clone(), [if y == 2 { 1.0 } else { 0.0 } for y in mixed]], mixed)) is .Err(.Separated { at: 1 }) && (try CategoryRegression.fit([up.clone(), up.clone()], mixed)) is .Err(.Redundant { at: 1 })
+    assert (try OrderedRegression.fit([up.clone(), up.clone()], mixed)) is .Err(.Redundant { at: 1 }) && (try OrderedRegression.fit([up.clone(), one], mixed)) is .Err(.Separated { at: 1 })
+    for ordered in [true, false] {
+        assert refusal(ordered, [up.clone()], [0, 1, 0, 1, 0, 1, 0]) == "too_few" && refusal(ordered, [up.clone()], [0, 1, 3, 1, 0, 3, 1]) == "out_of_range" && refusal(ordered, [up.clone()], [0, 1, 2]) == "unequal_lengths"
+        assert refusal(ordered, [], mixed) == "too_few" && refusal(ordered, [Vec.filled<f64>(7, 2.0)], mixed) == "redundant" && refusal(ordered, [up.clone()], [0, 1, 99, 1, 0, 99, 1]) == "out_of_range" && refusal(ordered, [[1.0, 2.0]], [0, 1]) == "too_few"
+    }
+    let (r, s) = (OrderedRegression.fit([up.clone()], mixed)?, CategoryRegression.fit([up.clone()], mixed)?)
+    assert code_of(try r.steady_test([])) == "too_few" && code_of(try r.steady_test([1])) == "out_of_range" && code_of(try r.odds_ratio_test(1)) == "out_of_range" && code_of(try r.chances_at([1.0, 2.0])) == "unequal_lengths"
+    assert code_of(try s.odds_ratio_test(3, 0, 0)) == "out_of_range" && code_of(try s.odds_ratio_test(1, 1, 0)) == "no_spread" && code_of(try s.weighted_test(1, 0, [0.0])) == "no_spread" && code_of(try s.together_test([])) == "too_few"
 }
 
 /// Waits with some open ones, and no ties.

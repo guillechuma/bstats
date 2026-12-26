@@ -136,6 +136,22 @@ impl Outcomes for RiskSets {
     fn bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_matrix(r.spreads(across, logs, r.evenly())) }
     /// These leave out that the hazard over time follows from the coefficients, which only makes them larger.
     fn safe_bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_rows(across, [x.bend.max(1.0e-6) for x in rows]) }
+    /// Newton's method on the predictors as they were given. Hazards can be so far apart that the last digit of a log moves a top that is flat, so logs have twice as many here.
+    fn sharpen(r: RiskSets, columns: [Vec<f64>], coefficients: [f64]) -> Option<Vec<f64>> {
+        let (out, last): (Vec<f64>, f64) = (coefficients.to_vec(), 1.0e-6)
+        for _ in 0..6u64 {
+            let logs = logs_of(columns, out, r.happened.len(), 1)
+            let rest: Vec<f64> = [{ let s = Sum.new(); s.push(-logs[i]); for j in 0..out.len() { s.push_product(out[j], columns[j][i]) }; s.total() } for i in 0..logs.len()]
+            let (spreads, steep) = r.along_time(columns, logs, rest, [r.evenly()])[0].clone()
+            let step = Bends.from_matrix(spreads).solve(steep)
+            let gain = dot(steep, step)
+            // From here on it is only rounding.
+            if !(gain > 0.0 && gain < 0.1 * last) { break }
+            last = gain
+            for j in 0..step.len() { out[j] += step[j] }
+        }
+        .Some(out)
+    }
     /// At every event, whoever has it goes up as much as anyone who is waiting.
     fn turned(r: RiskSets, turn: [f64]) -> Turned {
         let out = Turned { best: 0.0, worst: 0.0, up: .None, down: .None }
@@ -331,7 +347,7 @@ pub fn CoxRegression.waiting_at(r: CoxRegression, time: f64, xs: [f64], level: f
     let (longest, open) = r.ends[at]
     if !(time >= sets.times[start].at) || (time > longest && open) { fail .OutOfRange { name: "time", value: time, low: sets.times[start].at, high: longest } }
     let logs = r.model.best.logs.view_of()
-    let place = r.model.place_of(0.0, [xs[j] - r.model.means[j] for j in 0..xs.len()])
+    let place = r.model.place_of([], [xs[j] - r.model.means[j] for j in 0..xs.len()])
     let log = dot(place, r.model.best.along)
     let sums = sets.sums(logs) { _ => 1.0 }
     let steps: Vec<f64> = []
@@ -423,7 +439,7 @@ priv struct Crowd { top: f64, weight: f64, near: Vec<f64>, off: Vec<f64>, spread
 
 priv fn Crowd.empty(many: u64) -> Crowd { Crowd { top: std.f64.NEG_INFINITY, weight: 0.0, near: Vec.filled<f64>(many, 0.0), off: Vec.filled<f64>(many, 0.0), spread: [Vec.filled<f64>(i + 1, 0.0) for i in 0..many] } }
 
-priv fn Crowd.one(columns: [Vec<f64>], logs: [f64], row: u64) -> Crowd { Crowd { weight: 1.0, top: logs[row], near: [c[row] for c in columns], ..Crowd.empty(columns.len()) } }
+priv fn Crowd.one(columns: [Vec<f64>], logs: [f64], rest: [f64], row: u64) -> Crowd { Crowd { weight: if rest.len() == 0 { 1.0 } else { rest[row].exp() }, top: logs[row], near: [c[row] for c in columns], ..Crowd.empty(columns.len()) } }
 
 /// Both together, when those of `b` count `share` times.
 priv fn Crowd.with(a: Crowd, b: Crowd, share: f64) -> Crowd {
@@ -441,8 +457,8 @@ priv fn Crowd.with(a: Crowd, b: Crowd, share: f64) -> Crowd {
 }
 
 /// How much every pair of columns varies together among those waiting, and how steep the likelihood is along each, added up over the events. Once for each of `weights`,
-/// which has a number for every time.
-priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], weights: [Vec<f64>]) -> Vec<(Vec<Vec<f64>>, Vec<f64>)> {
+/// which has a number for every time. `rest` is what rounding left out of each log, when that is known.
+priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], rest: [f64], weights: [Vec<f64>]) -> Vec<(Vec<Vec<f64>>, Vec<f64>)> {
     let many = columns.len()
     let spreads: Vec<Vec<Vec<Sum>>> = [[[Sum.new() for _ in 0..=i] for i in 0..many] for _ in weights]
     let steep: Vec<Vec<Sum>> = [[Sum.new() for _ in columns] for _ in weights]
@@ -451,9 +467,9 @@ priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], weigh
         let k = r.times.len() - 1 - back
         let t = r.times[k]
         if r.starts_group(k) { crowd = Crowd.empty(many); i = t.end }
-        while i > t.first + t.events { i -= 1; crowd = crowd.with(Crowd.one(columns, logs, i), 1.0) }
+        while i > t.first + t.events { i -= 1; crowd = crowd.with(Crowd.one(columns, logs, rest, i), 1.0) }
         let tied = Crowd.empty(many)
-        while i > t.first { i -= 1; tied = tied.with(Crowd.one(columns, logs, i), 1.0) }
+        while i > t.first { i -= 1; tied = tied.with(Crowd.one(columns, logs, rest, i), 1.0) }
         for l in 0..t.events {
             let left = crowd.with(tied, 1.0 - l.to_f64() / t.events.to_f64())
             for w in 0..weights.len() {
@@ -475,10 +491,10 @@ priv fn CoxRegression.over_time(r: CoxRegression, base: [Vec<f64>], added: [Vec<
     let columns: Vec<Vec<f64>> = [c.clone() for c in base]
     for a in added { columns.push(a.clone()) }
     // Time counts from its middle, where the predictors say most. From elsewhere the answer is the same, but is what is left of larger numbers.
-    let at = sets.along_time(base, logs, [sets.evenly(), [t.late for t in sets.times]])
+    let at = sets.along_time(base, logs, [], [sets.evenly(), [t.late for t in sets.times]])
     let middle = sum([at[1].0[j][j] for j in 0..many]) / sum([at[0].0[j][j] for j in 0..many])
     let late: Vec<f64> = [t.late - middle for t in sets.times]
-    let told = sets.along_time(columns, logs, [sets.evenly(), late.clone(), [x * x for x in late]])
+    let told = sets.along_time(columns, logs, [], [sets.evenly(), late.clone(), [x * x for x in late]])
     let (plain, mixed, squared) = (told[0].0.clone(), told[1].0.clone(), told[2].0.clone())
     // What the ratios themselves already account for is taken off, with what rounding left them short of their best.
     let bends = Bends.from_matrix([[plain[i][j] for j in 0..=i] for i in 0..many])

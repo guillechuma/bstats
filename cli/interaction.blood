@@ -125,12 +125,12 @@ priv fn depends<M: Fitted>(mut r: Report, m: M, a: FitArgs, says: Wording, predi
         } }
         if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
         let (this, that) = if q.category { (q.groups[to].clone(), q.groups[from].clone()) } else { (q.name.clone(), "") }
-        out.push(Answer { says: more_there(says, p, q, k, from, to), a: this, b: that, by: if q.category { q.name.clone() } else { "" }, within: if p.category { "${p.name}=${p.groups[k + 1]}" } else { "" }, finding: move f, p_adjusted: .None })
+        out.push(Answer { says: more_there(says, p, q, k, from, to), a: this, b: that, by: if q.category { q.name.clone() } else { "" }, within: if p.category { "${p.name}=${p.groups[k + 1]}" } else { "" }, finding: tested(f), p_adjusted: .None })
     } }
-    let fixed = try { bstats.adjust([d.finding.p for d in out], .Holm)? } catch { e => fail explained(e, "--interaction") }
+    let fixed = try { bstats.adjust([d.finding.p ?? 1.0 for d in out], .Holm)? } catch { e => fail explained(e, "--interaction") }
     for j in 0..out.len() {
         out[j].p_adjusted = .Some(fixed[j])
-        out[j].says = sentence(out[j].says, out[j].finding, .Some(fixed[j]), true, out.len())
+        out[j].says = told_as(out[j].says, out[j].finding, .Some(fixed[j]), out.len())
     }
     InteractionAnswer { says: text, found: move found, difference: .None, differences: move out }
 }

@@ -19,11 +19,13 @@ from likelihood import binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
 from alike import solved
+from categories import categories
 from mixed import mixed
 from scipy.optimize import brentq
-from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
+from statsmodels.api import GLM, OLS, Logit, MNLogit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
+from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.regression.mixed_linear_model import MixedLM
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table, mcnemar
@@ -934,11 +936,56 @@ ratios = [
     (("seeds on plates in trays", "trials", [[float(i % 2) for i in range(36)]], [-0.3, 0.6], blocks(9, 4), 0.8), {"of": [dice.randint(5, 30) for _ in range(36)], "clumps": 0.4}),
     (("independent trials", "trials", [[float(s % 2) for s in blocks(10, 3)], [round(dice.gauss(0, 1), 1) for _ in range(30)]], [0.0, 1.0, 0.3], blocks(10, 3), 1.0), {"of": [dice.randint(1, 12) for _ in range(30)], "measured": False}),
 ]
+
+
+def picked(name, columns, ys, ordered, weights, tail="two_sided", level=0.95, pair=(2, 1)):
+    """An outcome that is one of several categories, with or without an order."""
+    X = np.array(columns).T
+    p, middle = len(columns), X.mean(0)
+    q = [float(m + 0.5 * s) for m, s in zip(middle, X.std(0))]
+    some = [j for j in (p - 2, p - 1) if j >= 0]
+    w = categories(columns, ys, ordered, level, tail, q, some, weights, pair)
+    Z = (X - middle) / X.std(0)
+    fit = OrderedModel(ys, Z, distr="logit").fit(disp=0, method="bfgs", gtol=1e-9, maxiter=2000) if ordered else MNLogit(ys, add_constant(Z)).fit(disp=0, method="newton", tol=1e-14)
+    found = fit.params[:p] / X.std(0) if ordered else (np.array(fit.params)[1:] / X.std(0)[:, None]).ravel()
+    names = [f"x{j}" for j in range(p)] if ordered else [f"x{j}.{k}" for j in range(p) for k in range(1, max(ys) + 1)]
+    assert np.allclose(found, [w[f"{n}.log"] for n in names], rtol=1e-5, atol=1e-7) and abs(fit.llf - w["log"]) < 1e-7, name
+    return {"name": name, "ordered": ordered, "columns": columns, "ys": ys, "tail": tail, "level": level, "q": q, "weights": weights, "pair": list(pair), "some": some,
+            "each": [of(w, n) for n in names], "sum": of(w, "sum"), "starts": [w[f"start{k}"] for k in range(max(ys))], "whole": [w["r2"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]],
+            "at": [[w[f"at{k}.{e}"] for e in ("value", "low", "high")] for k in range(max(ys) + 1)], "concordance": w.get("concordance"), "steady": [[w[f"steady{j}.stat"], w[f"steady{j}.p"]] for j in [*range(p), "all"]] if ordered else []}
+
+
+pick = random.Random(7)
+def graded(columns, effects, cuts):
+    """How many of the cuts a value with logistic noise is above."""
+    out = []
+    for row in zip(*columns):
+        u = pick.random()
+        out.append(sum(sum(e * v for e, v in zip(effects, row)) + math.log(u / (1 - u)) > c for c in cuts))
+    return out
+def chosen(columns, effects):
+    """One of several, where `effects` has a start and a change for each predictor, for every one but the first."""
+    return [pick.choices(range(len(effects) + 1), [1.0, *(math.exp(e[0] + sum(b * v for b, v in zip(e[1:], row))) for e in effects)])[0] for row in zip(*columns)]
+def some_of(n, mean, sd, digits=2): return [round(pick.gauss(mean, sd), digits) for _ in range(n)]
+def yes(n): return [float(pick.randrange(2)) for _ in range(n)]
+dose, sex, age = some_of(70, 0, 1), yes(70), some_of(70, 50, 12, 0)
+picks = [
+    (("three grades", [dose, sex], graded([dose, sex], [0.8, 0.6], [-0.5, 1.2]), True, [1.0, -1.0]), {}),
+    (("six grades", [dose, sex, age], graded([dose, sex, age], [0.5, -0.7, 0.03], [0.2, 0.9, 1.6, 2.4, 3.5]), True, [0.0, 1.0, 10.0]), {"tail": "greater", "level": 0.9}),
+    (("grades far from 0", [[1e5 + v for v in dose], sex], graded([dose, sex], [1.0, 0.0], [-1.0, 0.5, 2.5]), True, [0.5, 0.5]), {"tail": "less", "level": 0.99}),
+    # Every row but one has the same grade or the one next to it.
+    (("few of most grades", [[1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0, 7.0, 9.0]], [0, 0, 1, 0, 0, 2, 0, 1, 0, 3], True, [2.0]), {"level": 0.8}),
+    (("three kinds", [dose, sex], chosen([dose, sex], [[0.2, 0.8, 0.0], [-0.5, -0.6, 1.0]]), False, [1.0, -1.0]), {}),
+    (("five kinds", [dose, sex, age], chosen([dose, sex, age], [[0.5, 1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0.02], [0, -1, 0.5, 0]]), False, [1.0, 1.0, 0.0]), {"tail": "greater", "level": 0.9, "pair": (4, 2)}),
+    (("kinds far from 0", [[1e5 + v for v in dose]], chosen([dose], [[0, 1.0], [0, 2.0]]), False, [0.5]), {"tail": "less", "level": 0.99, "pair": (0, 2)}),
+]
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
     later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]
     data["beliefs"], data["parts"] = [[j.result() for j in [pool.submit(f, *a, **k) for a, k in cases]] for f, cases in ((bayes.mean_case, beliefs), (bayes.share_case, parts))]
     data["known"] = [j.result() for j in later]
+    later = [pool.submit(picked, *a, **k) for a, k in picks]
     data["ratios"] = [j.result() for j in [pool.submit(ratios_case, *a, **k) for a, k in ratios]]
+    data["picks"] = [j.result() for j in later]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

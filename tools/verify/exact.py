@@ -11,6 +11,7 @@ import survival, bayes
 from mixture import mixture
 import mixed as levels
 from alike import solved
+from categories import categories, separated
 from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
@@ -72,6 +73,9 @@ def together(c):
     o=solved(c["groups"],rows,who,events,c["name"] in("counts","trials"),c["level"],c["name"]=="yes"); out={"alk.sd":o["sd"],"alk.intercept":o["intercept"],"alk.dispersion":o["dispersion"],"alk.all.p":o["overall"][0],"alk.all.stat":o["overall"][1],**({"alk.ln":o["log_likelihood"]} if "log_likelihood" in o else {})}
     for j,t in enumerate(o["tests"]): out.update({f"alk.x{j}.log":o["coefficients"][j],f"alk.x{j}.df":o["df"][levels_inside(c["groups"][j],who)],**{f"alk.x{j}.{k}":v for k,v in zip(("value","low","high","p","stat"),t)}})
     out["alk.average"]=o["average"]; out.update({f"alk.differ{j}":v for j,v in enumerate(o["differ"])}); out.update({f"alk.at.{k}":v for k,v in zip(("value","low","high"),o["middle"])}); return out
+def picked(c):
+    y,pair=c["counts"]; k=len(c["groups"]); ordered=c["name"]=="ordered"; split=separated(c["groups"],y,ordered)
+    return split,{} if split else categories(c["groups"],y,ordered,c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"],pair)
 def levels_inside(x,who): return int(len(set(zip(who,x)))>len(set(who)))
 def apart_already(c):
     # The bases make no difference to whether some direction leaves every row with one outcome only.
@@ -136,6 +140,7 @@ def smooth(c):
     f=lambda u,h:sum(m.exp(-((u-v)/h)**2/2) for v in x)/(n*h*m.sqrt(2*m.pi)); return {"density.width":float(w),**{f"density.at{j}":float(f(m.mpf(u),w)) for j,u in enumerate(c["q"][:3])},**{f"density.own{j}":float(f(m.mpf(u),m.mpf(c["q"][3]))) for j,u in enumerate(c["q"][:3])}}
 # The slowest first, so that the others fill the gaps.
 errors={r["id"]:r["errors"] for r in answers}; pool=ProcessPoolExecutor(8); same_ones=[c for c in C.values() if c["kind"]=="alike" and B[c["id"]]]; bases=pool.map(together,same_ones); set_apart=[c for c in C.values() if c["kind"]=="alike" and "alike separated" in errors[c["id"]]]; set_apart_why=pool.map(apart_already,set_apart)
+sorted_out=[c for c in C.values() if c["kind"]=="picks"]; sorts=pool.map(picked,sorted_out)
 several=[c for c in C.values() if c["kind"]=="logit"]; found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
@@ -288,7 +293,7 @@ for i,c in C.items():
         g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep); judge(i,"rm.df2",(k-1)*(n-1)*ep)
         if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
-for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]+[(c,v,"tri.") for c,v in zip(drawn,parted)]:
+for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]+[(c,v,"tri.") for c,v in zip(drawn,parted)]+[(c,v,"ord." if c["name"]=="ordered" else "cat.") for c,v in zip(sorted_out,sorts)]:
     i=c["id"]
     # Refused because rounding hides the answer, which is no claim about a split.
     if i in flat: assert not split,f"{i}: bstats says too_flat, and it is split"; continue

@@ -24,6 +24,9 @@ fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
         }
     }
 }
+fn Out.chances(mut o: Out, k: str, all: Vec<bstats.Estimate>) {
+    for i in 0..all.len() { o.put("$k.at$i.value", all[i].value); o.put("$k.at$i.low", all[i].interval.low); o.put("$k.at$i.high", all[i].interval.high) }
+}
 fn Out.posterior(mut o: Out, p: bstats.Posterior) {
     o.put("belief.median", p.median)
     o.put("belief.low", p.credible.low)
@@ -254,6 +257,39 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             if k > 1 { o.overall("lme.all", try r.overall_test()); o.overall("lme.some", try r.together_test([k - 2, k - 1])) }
         }
         // `counts` has the subject of each row, then the outcomes, then the trials. `a` has the exposure, and `name` says which model.
+        // `counts` has the category of each row, and the two that the sum with the weights `b` is about.
+        "picks" => {
+            let some: Vec<u64> = if c.groups.len() > 1 { [c.groups.len() - 2, c.groups.len() - 1] } else { [] }
+            if c.name == "ordered" {
+                let r = match (try bstats.OrderedRegression.fit(c.groups, c.counts[0])) { .Ok(r) => r, .Err(e) => { o.errors.push("ordered ${e.code()}"); return } }
+                o.put("ord.r2", r.r_squared)
+                o.put("ord.log", r.log_likelihood)
+                o.put("ord.concordance", r.concordance)
+                for k in 0..r.starts.len() { o.put("ord.start$k", r.starts[k]) }
+                for i in 0..=c.groups.len() {
+                    let all: Vec<u64> = if i < c.groups.len() { [i] } else { [j for j in 0..i] }
+                    if i < c.groups.len() { o.put("ord.x$i.log", r.coefficients[i]); o.finding("ord.x$i", try r.odds_ratio_test(i, t)) }
+                    let name = if i < c.groups.len() { "ord.steady$i" } else { "ord.steadyall" }
+                    match (try r.steady_test(all)) { .Ok(s) => { o.put("$name.stat", s.statistic); o.put("$name.p", s.p) }, .Err(e) => o.errors.push("$name ${e.code()}") }
+                }
+                o.finding("ord.sum", try r.weighted_test(c.b, t))
+                o.overall("ord.all", .Ok(r.overall_test()))
+                if some.len() > 0 { o.overall("ord.some", try r.together_test(some)) }
+                o.chances("ord", r.chances_at(c.q, c.level)?)
+            } else {
+                let r = match (try bstats.CategoryRegression.fit(c.groups, c.counts[0])) { .Ok(r) => r, .Err(e) => { o.errors.push("kinds ${e.code()}"); return } }
+                o.put("cat.r2", r.r_squared)
+                o.put("cat.log", r.log_likelihood)
+                for k in 1..=r.starts.len() {
+                    o.put("cat.start${k - 1}", r.starts[k - 1])
+                    for i in 0..c.groups.len() { o.put("cat.x$i.$k.log", r.coefficients[k - 1][i]); o.finding("cat.x$i.$k", try r.odds_ratio_test(k, 0, i, t)) }
+                }
+                o.finding("cat.sum", try r.weighted_test(c.counts[1][0], c.counts[1][1], c.b, t))
+                o.overall("cat.all", .Ok(r.overall_test()))
+                if some.len() > 0 { o.overall("cat.some", try r.together_test(some)) }
+                o.chances("cat", r.chances_at(c.q, c.level)?)
+            }
+        }
         "alike" => {
             let made = match c.name {
                 "yes" => try bstats.MixedRatioRegression.of_answers(c.groups, [y == 1 for y in c.counts[1]], c.counts[0])

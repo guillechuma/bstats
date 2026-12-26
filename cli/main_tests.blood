@@ -56,6 +56,16 @@ test "answers use the words of the glossary" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         assert bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f"])?.1.contains("Proportion of f, 4 of 8: 50% (95% interval ")
+        // Nothing was tested without --against, so there is no p-value to misread.
+        for args in [["proportion", "d.csv", "--value", "sex", "--is", "f"], ["mean", "d.csv", "--value", "mass", "--level", "0.95"]] {
+            let all: Vec<str> = [w.clone() for w in args]
+            let alone = bstats_with(all)?.1
+            assert alone.contains(r#""estimate":{"#) && !alone.contains(r#""p":"#) && !alone.contains(r#""against":"#) && !alone.contains(r#""statistic":"#)
+            for w in ["--against", "0.4"] { all.push(w.clone()) }
+            assert bstats_with(all)?.1.contains(r#""against":0.4,"#)
+        }
+        let each = bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f", "--by", "sex"])?.1
+        assert std.text.splitn(each, r#""p":"#, 9).len() == 2 && each.contains(r#""against":0.0"#)
         assert bstats_with(["mean", "d.csv", "--value", "mass", "--against", "3", "--tail", "greater"])?.1.contains("(95% interval: at least ")
         assert bstats_with(["fit", "d.csv", "--x", "mass", "--y", "later"])?.1.contains("sum_of_squares_x")
     }
@@ -617,6 +627,52 @@ test "rows that look like the same subjects are noticed under any name" {
     }
 }
 
+test "fit takes outcomes with several categories" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let text: str = "dose,group,pain,size,score,travel\n"
+        for i in 0..60u64 {
+            let grade = (i * 7 + i / 20) % 5 + i / 15
+            text = "$text${i % 12},${if i % 3 == 0 { "a" } else { "b" }},${["none", "none", "mild", "\"mild, now and then\"", "severe"][std.num.min(grade, 4)]},${["S", "M", "L"][(i * 5 + i / 9) % 3]},${1 + (i * 11 + i / 7) % 5},${["bus", "car", "bike"][(i * 11 + i / 13) % 3]}\n"
+        }
+        std.sys.Fs.write("s.csv", std.bytes.of_str(text))?
+        // A category can have a comma in its name.
+        let (code, out) = bstats_with(["fit", "s.csv", "--y", "pain", "--ordered", "none,mild,mild, now and then,severe", "--x", "dose", "--x", "group", "--at", "dose=3,group=b"])?
+        assert code == 0 && out.contains(r#""order":["none","mild","mild, now and then","severe"]"#) && out.contains(r#""method":"ordered_logistic""#) && out.contains(r#""chances":[{"category":"none","value":0."#) && out.contains(r#""ordered":{"#)
+        assert bstats_with(["fit", "s.csv", "--y", "score", "--ordered", "1,2,3.0,4,5", "--x", "dose", "--interaction", "dose,group", "--x", "group"])?.1.contains(r#""order":["1","2","3","4","5"]"#)
+        let (_, kinds) = bstats_with(["fit", "s.csv", "--y", "travel", "--several", "--reference", "travel=car", "--x", "dose", "--x", "group", "--at", "dose=3,group=b"])?
+        assert kinds.contains(r#""outcome":"travel=bus rather than car""#) && kinds.contains(r#""several":{"against":"car","of":["bus","bike"]"#) && kinds.contains(r#""method":"multinomial""#) && kinds.contains(r#""category":"dose""#)
+        // What goes wrong, and what to do then.
+        let wrong: Vec<(Vec<str>, str, str)> = [
+            (["--y", "size"], "not_numbers", "--ordered LOW,..,HIGH with")
+            (["--y", "size", "--ordered", "S,L"], "incomplete_order", "`M` (")
+            (["--y", "size", "--ordered", "S,MM,L"], "value_not_found", "--ordered S,M,L")
+            (["--y", "size", "--ordered", "S,M,L,XXXXXL"], "value_not_found", "leave it out")
+            (["--y", "size", "--ordered", "S,M,L,S"], "repeated_option", "")
+            (["--y", "size", "--ordered", "S,M,L", "--several"], "conflicting_options", "")
+            (["--y", "size", "--several", "--counts"], "conflicting_options", "--counts")
+            (["--y", "size", "--several", "--subject", "score"], "conflicting_options", "yet")
+            (["--y", "size", "--several", "--curve", "dose"], "conflicting_options", "--curve")
+            (["--y", "size", "--several", "--reference", "size=X"], "unknown_group", "")
+            (["--y", "group", "--several"], "too_few_groups", "--is ")
+        ]
+        for (args, code, more) in wrong {
+            let all: Vec<str> = ["fit", "s.csv", "--x", "dose"]
+            for w in args { all.push(w.clone()) }
+            let (exit, said) = bstats_with(all)?
+            assert exit != 0 && said.contains("\"code\":\"$code\"") && said.contains(more)
+        }
+        assert bstats_with(["fit", "s.csv", "--y", "dose", "--several", "--x", "score", "--where", "dose>=0"])?.0 == 0
+        // A drug that gives more of the mild ones, and no more of the severe ones.
+        let effects: str = "arm,effect\n"
+        for i in 0..200u64 { effects = "$effects${if i < 100 { "placebo" } else { "drug" }},${if i % 100 < 10 { "severe" } else if i % 100 < (if i < 100 { 30 } else { 70 }) { "mild" } else { "none" }}\n" }
+        std.sys.Fs.write("e.csv", std.bytes.of_str(effects))?
+        let steps = bstats_with(["fit", "e.csv", "--y", "effect", "--ordered", "none,mild,severe", "--x", "arm", "--at", "drug"])?.1
+        assert steps.contains("not_steady") && steps.contains("the chances of each category are off too") && steps.contains("--is severe instead of --ordered")
+        // Numbers that may only be grades.
+        assert bstats_with(["fit", "s.csv", "--y", "score", "--x", "dose"])?.1.contains("--ordered 1,2,3,4,5") && bstats_with(["fit", "s.csv", "--y", "size", "--is", "S", "--x", "dose"])?.1.contains("--ordered or --several instead of --is")
+    }
+}
+
 test "fit takes yes or no, counts and proportions of the same subject together" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         // Ten subjects of four weeks, half of them with a drug. Subject 9 has one count that is far too high for it.
@@ -1109,6 +1165,11 @@ test "cross tables count, test and warn" {
         let out = bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h"])?.1
         assert out.contains(r#""rows":["a","b","c"],"columns":["x","y","z"],"counts":[[2,1,0],[1,2,0],[0,0,1]]"#)
         assert out.contains("few_expected") && out.contains("rows_left_out") && out.contains("chi_squared")
+        // Only some groups, in another order.
+        let turned = bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--group", "h=y", "--group", "h=x"])?.1
+        assert turned.contains(r#""rows":["a","b"],"columns":["y","x"],"counts":[[1,2],[2,1]]"#) && turned.contains("or are of other groups")
+        assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--group", "g=b", "--group", "g=a", "--group", "h=y", "--group", "h=x", "--method", "fisher"])?.1.contains("Odds ratio of y rather than x, b against a")
+        for (group, code) in [("h=q", "unknown_group"), ("h", "unreadable_option"), ("z=1", "unknown_column"), ("h=x", "too_few_groups")] { assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--group", group.clone()])?.1.contains("\"code\":\"$code\"") }
         assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--method", "fisher"])?.1.contains("not_two_by_two")
         assert bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h", "--tail", "less"])?.1.contains("conflicting_options")
     }
@@ -1163,7 +1224,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 48
+        assert ran == 50
     }
 }
 

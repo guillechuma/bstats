@@ -47,6 +47,8 @@ impl Outcome for Amount {
     fn safe_bend(y: Amount, log: f64) -> f64 { (y.log - log).exp().max(1.0) }
     /// No value gets less surprising for ever.
     fn eased_by(y: Amount, turn: f64) -> f64 { -turn.abs() }
+    /// When amounts hardly vary, all surprises are tiny and this is a tiny part of them.
+    fn rise(y: Amount, log: f64, by: f64) -> Option<f64> { .Some((y.log - log).exp() * Amount { log: 0.0 }.row(by).surprise) }
 }
 
 /// `columns` has a list for each predictor. Needs at least 2 more rows than predictors, and values above 0 that are not all the

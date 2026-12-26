@@ -32,6 +32,7 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--curve", message: "`$name` is not one of the --x columns", suggest: "add --x ${word(name)}" } }
         if a.category.contains(name) || !t.any_number(t.find(name, "--curve")?) { fail Problem { code: "conflicting_options", at: "--curve", message: "`$name` has names of groups, and a curve needs numbers", suggest: "leave out --curve ${word(name)}" } }
     }
+    check_several(a)?
     if a.r#is is .Some(_) && a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "--is is about a yes or no, and --counts about how often something happened", suggest: "leave out one of them" } }
     if a.of is .Some(of) {
         let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
@@ -58,7 +59,7 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
     if a.bayes && a.counts { return believed_rates(t, a)? }
     let places = t.find_each(a.x, "--x")?
     if a.bayes && (a.category.len() > 0 || a.reference.len() > 0 || !t.any_number(places[0])) { fail Problem { code: "conflicting_options", at: "--bayes", message: "`${a.x[0]}` has groups, and this is for a straight line", suggest: "bstats compare FILE --value ${word(a.y)} --by ${word(a.x[0])} --bayes" } }
-    if a.event is .None && a.r#is is .None && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && kinds.names.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.event is .None && a.r#is is .None && a.categories_option() == "" && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && kinds.names.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places, kinds)?
 }
 
@@ -89,7 +90,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
     let f = try { l.slope_test(level: if a.bayes { 0.95 } else { a.level })? } catch { e => fail explained(e, "--y") }
     r.line = .Some(LineModel { slope: l.slope, intercept: l.intercept, residual_sd: l.residual_sd, r_squared: l.r_squared, n: l.n, mean_x: l.mean_x, mean_y: l.mean_y, sum_of_squares_x: l.sum_of_squares_x })
-    if a.bayes { believed_slope(mut r, a, l, x)? } else { r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: move f, p_adjusted: .None }) }
+    if a.bayes { believed_slope(mut r, a, l, x)? } else { r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: tested(f), p_adjusted: .None }) }
     note_curved(mut r, [Predictor { name: x.clone(), place: 0, category: false, groups: [], first: 0 }], .None, [b.x.clone()]) { columns => (try bstats.Regression.fit(columns, b.y)).ok() }
     // --bayes has no curves.
     if a.bayes { for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--curve ${word(x)} instead of --bayes" } } }
@@ -108,7 +109,10 @@ priv const CHANCE: str = "predict the chance of that"
 /// Outcomes that a straight line may not suit.
 priv fn note_kind(mut r: Report, y: str, ys: [f64]) {
     if only_yes_or_no(ys) { r.note("yes_or_no", "`$y` is only 0 and 1. A straight line can go below and above those", "--is 1 to predict the chance of 1"); return }
-    if !ys.all({ v => v > 0.0 }) && ys.all({ v => is_count(v) }) { r.note("maybe_counts", "`$y` only has whole numbers from 0. A straight line can go below that, and takes large counts to vary as little as small ones", "--counts if `$y` says how often something happened"); return }
+    let grades = ys.len() >= 10 && ys.all({ v => is_count(v) }) && different(ys).len() >= 3 && different(ys).len() <= 7
+    let order = std.text.join([given(v) for v in if grades { different(ys) } else { [] }], ",")
+    if !ys.all({ v => v > 0.0 }) && ys.all({ v => is_count(v) }) { r.note("maybe_counts", "`$y` only has whole numbers from 0. A straight line can go below that, and takes large counts to vary as little as small ones", "--counts if `$y` says how often something happened${if grades { ", or --ordered $order if they are grades" } else { "" }}"); return }
+    if grades { r.note("maybe_grades", "`$y` only has the values ${order.replace(",", ", ")}. If they are grades, a straight line takes every step to be as large as the next", "--ordered $order if only their order counts"); return }
     if ys.all({ v => v >= 0.0 && v <= 1.0 }) { r.note("maybe_proportions", "`$y` is always between 0 and 1. A straight line can go outside, and takes 1 of 2 to say as much as 50 of 100", "--y with how many and --of with out of how many, if `$y` was worked out from those"); return }
     if ys.all({ v => v > 0.0 }) && long_tail(ys) { r.note("maybe_amounts", "`$y` is above 0 with a long tail. A straight line can go below 0, and takes high values to vary as little as low ones", "--amounts if it makes sense to say how many times higher `$y` is") }
 }
@@ -130,7 +134,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
     let chosen: Option<str> = if a.event is .Some(_) { .None } else { a.r#is.clone() }
     let r = Report.new()
     let ends: Option<Endings> = if a.event is .Some(event) { .Some(endings(mut r, t, event, a.r#is)?) } else { .None }
-    let y = if chosen is .Some(yes) { hits(t, place, yes) } else if ends is .Some(_) { t.numbers(place, "--y")? } else { numbers_or_words(t, place, "--y", CHANCE)? }
+    let y = if chosen is .Some(yes) { hits(t, place, yes) } else if ends is .Some(_) { t.numbers(place, "--y")? } else if a.categories_option() != "" { present(t, place) } else { numbers_or_words(t, place, "--y", CHANCE)? }
     // What each count is for, or the trials that the hits are from.
     let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else if a.of is .Some(name) { t.numbers(t.find(name, "--of")?, "--of")? } else { [] }
     if chosen is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
@@ -173,7 +177,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
             if a.curve.contains(a.x[i]) { add_curve(mut predictors[i], values, mut columns)? } else { columns.push(move values) }
         }
     }
-    for w in a.reference { let (name, _) = reference_of(w, a.x)?; if !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x ${word(name)}, and --category ${word(name)} if it has numbers" } } }
+    for w in a.reference { let (name, _) = reference_of(w, a.x)?; if !(a.several && name == a.y) && !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x ${word(name)}, and --category ${word(name)} if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
     check_size(a.y, ys)?
     let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
@@ -182,7 +186,8 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
         alike_ratios(mut r, a, kinds, subjects_in(t, used, kinds.places[0]), predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, ["${t.cell(row, kinds.places[0])}" for row in used], [t.file_row(row) for row in used])?
         return r
     }
-    if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
+    if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes); suggest_several(mut r); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
+    if a.categories_option() != "" { several_sorts(mut r, t, a, place, used, predictors, i, columns)?; return r }
     if ends is .Some(e) { hazards(mut r, a, e, predictors, i, columns, ys, [e.happened[row] ?? false for row in used], a.strata(t, used, inside))?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
     if a.counts { rates(mut r, a, predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, [t.file_row(row) for row in used])?; return r }
@@ -684,7 +689,7 @@ priv fn along<M: Fitted>(mut r: Report, a: FitArgs, m: M, says: Wording, p: Pred
         let f = change_in(m, weights, a.level, says, [p.clone()])?
         let (this, that) = (given(to), given(from))
         let text = sentence("${says.groups} ${p.name}, $this ${says.to} $that$equal", f, .None, true)
-        r.answers.push(Answer { says: text, a: this, b: that, by: p.name.clone(), finding: if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }, p_adjusted: .None })
+        r.answers.push(Answer { says: text, a: this, b: that, by: p.name.clone(), finding: tested(if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }), p_adjusted: .None })
     }
     if equal != "" {
         let found = told(try m.part(columns))?
@@ -740,10 +745,10 @@ priv fn change_in<M: Fitted>(m: M, weights: [f64], level: f64, says: Wording, ab
 /// The answer about column `k` of a predictor, at `place` of another one unless that is empty.
 priv fn one(says: Wording, p: Predictor, k: u64, move f: bstats.Finding, place: str, equal: str) -> Answer {
     let there = if place != "" { ", for $place" } else { "" }
-    if !p.category { return Answer { says: sentence("${says.number} ${p.name}$there$equal", f, .None, true), a: p.name.clone(), b: says.of.clone(), within: place.clone(), finding: move f, p_adjusted: .None } }
+    if !p.category { return Answer { says: sentence("${says.number} ${p.name}$there$equal", f, .None, true), a: p.name.clone(), b: says.of.clone(), within: place.clone(), finding: tested(f), p_adjusted: .None } }
     let (this, that) = (p.groups[k + 1].clone(), p.groups[0].clone())
     let text = sentence("${says.groups} ${p.name}, $this ${says.to} $that$there$equal", f, .None, true)
-    Answer { says: text, a: this, b: that, by: p.name.clone(), within: place.clone(), finding: if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }, p_adjusted: .None }
+    Answer { says: text, a: this, b: that, by: p.name.clone(), within: place.clone(), finding: tested(if says.ratio == "" { bstats.Finding { measure: .MeanDifference, ..f } } else { f }), p_adjusted: .None }
 }
 
 /// `sex=f,age=40` in parts. Names and groups can have commas too: a part starts at the name of a column, or else

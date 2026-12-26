@@ -70,7 +70,7 @@ priv const CHOOSE: str = """
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
 | Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
-| Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome` |
+| Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome`. Repeat `--group outcome=low` for each group to choose their order |
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | Which of my numbers go together? | `relate FILE`, or with `--column` for each one |
@@ -79,6 +79,9 @@ priv const CHOOSE: str = """
 | Does y go up and then down with x, or level off? | add `--curve x`, to any `fit` |
 | What goes with a yes or no, such as recovering? | `fit FILE --y recovered --is yes --x age --x treatment` |
 | What is the chance of a yes at 40? | the same with `--at age=40,treatment=a` |
+| What goes with a grade, such as none, mild or severe, or an answer from 1 to 5? | `fit FILE --y pain --ordered none,mild,severe --x age --x treatment` |
+| What goes with which of several kinds something is, such as a species or how people travel? | `fit FILE --y travel --several --x distance --x age`, with `--reference travel=car` to compare the others with that one |
+| How probable is each grade or kind at 40? | the same with `--at age=40,treatment=a` |
 | What goes with how many of how many, when each row has both, such as 7 of 20 seeds that germinated? | `fit FILE --y germinated --of seeds --x extract --x species` |
 | How often does something happen, such as falls, and what goes with it? | `fit FILE --y falls --counts --x age --x treatment` |
 | The same, when some were watched for longer? | add `--per days`, the column with how long or how much |
@@ -189,7 +192,7 @@ priv const REPORTS: str = """
 | `answers[].says` | The answer as a sentence |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
-| `answers[].p` | How often chance alone gives a result at least this extreme, if the true value is `against` |
+| `answers[].p` | Only there when something was tested. How often chance alone gives a result at least this extreme, if the true value is `against` |
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
 | `answers[].effect` | The size without units, as its name and value, such as `{"hedges_g":0.93}`. See below |
 | `answers[].equivalence` | With `--margin`: a low `p` means that the difference is smaller than the `margin` either way. Use its `p_adjusted` when it is there. `interval` is the one that has to lie within the margin |
@@ -205,6 +208,8 @@ priv const REPORTS: str = """
 | `curves` | From `fit --curve`: whether a curve fits better than a straight line, and its `knots`. Whether there is any relation is in `categories`, or in `overall` when it is the only column. `answers` has the differences between the quartiles |
 | `model`, `categories` | From `fit` with several columns or a category. `model` is how well they give y together, and `categories` whether each one with three or more groups matters at all. `compare` with two categories has `categories` too |
 | `logistic` | From `fit --is`. How many are `yes`, and `concordance`: how often a yes gets a higher chance than a no, with 0.5 for guessing |
+| `ordered` | From `fit --ordered`. The categories from low to high (`order`), `starts`: the log of the odds of being above each but the last where all columns are 0, and `concordance`: how often the higher of two rows gets higher odds, with 0.5 for guessing. The answers have one odds ratio for all steps from one category to the next, and the note `not_steady` says when that is only an average |
+| `several` | From `fit --several`. Every category in `of` is compared with `against`. An answer is about the `outcome` it names, and `categories` says whether a column matters for any of them |
 | `poisson` | From `fit --counts`. How many `events`, what each count is `per`, and `dispersion`: how many times as much counts vary as independent events would |
 | `negative_binomial` | The same from `--spread negative-binomial`, with `clumping`: the variance of a count is its average + `clumping` × average², and the root of it is how much rates differ between rows that are alike. `dispersion` is compared with that, so around 1 it describes the counts |
 | `gamma` | From `fit --amounts`. `variation` is the standard deviation of rows that are alike in the columns, with their mean as the unit |
@@ -213,7 +218,7 @@ priv const REPORTS: str = """
 | `binomial` | From `fit --of`. All `hits` and `trials`, and `dispersion`: how many times as much rows vary as they would with independent trials |
 | `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
 | `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
-| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. `--amounts` only has the `mean`, because single values depend on their distribution, which it doesn't assume. With `--is` there is `chance`, with `--of` the `proportion`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
+| `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. `--amounts` only has the `mean`, because single values depend on their distribution, which it doesn't assume. With `--is` there is `chance`, with `--ordered` and `--several` the `chances` of every category, with `--of` the `proportion`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power. `events` is how many events `survival` expects |
 | `notes` | What was left out, and what could mislead |
 
@@ -226,7 +231,7 @@ ratios, rate ratios, mean ratios and hazard ratios 1 is no difference.
 - `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
 - `r_squared`: the share of the variation in y that x, or all columns together, account for. It goes up with
   every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
-- `mc_fadden_r_squared`: how much less surprising the columns make yes and no. 0.2 to 0.4 is already strong.
+- `mc_fadden_r_squared`: how much less surprising the columns make yes and no, or the category. 0.2 to 0.4 is already strong.
 - `deviance_r_squared`: how much closer the columns bring the counts, amounts or proportions, out of all there is to come closer: `(L - L0) / (Lmax - L0)`, with the log-likelihoods
   with and without the columns, and of independent events with every average equal to its count. With `--spread negative-binomial`, clumps take a part of it as
   well, so it is lower than the default one for the same data, and than R's `1 - deviance / null.deviance`, which takes the clumps as known.
@@ -241,7 +246,7 @@ ratios, rate ratios, mean ratios and hazard ratios 1 is no difference.
 - `kendalls_w`: how much subjects agree on the order of the times, from 0 to 1.
 - `cramers_v`: how strongly categories go together, from 0 to 1.
 
-Without `--against`, `mean` and `proportion` still have a `p`, against 0 and 0.5. Ignore it.
+Without `--against`, `mean` and `proportion` test nothing, so their answers have no `p`.
 """
 
 priv const METHODS: str = """
@@ -323,6 +328,12 @@ priv const METHODS: str = """
   they are further from 1 than ratios of averages over all subjects (as from GEE). `--at` is for a subject in the middle.
 - **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
   programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
+- **fit --ordered** is proportional odds logistic regression, as in R's `polr`. It only uses the order of the categories, and takes the odds ratio to be the same at
+  every step from one to the next. A score test with the bends that the model expects (Peterson and Harrell) checks that: in simulations it gave p below 0.05 in 4% to 6%
+  when the ratios were the same, and comparing likelihoods in up to 23%. A low p-value there doesn't change the method. With 30 rows, p of a ratio was below 0.05 without a difference in 6% to 7%.
+- **fit --several** is multinomial logistic regression, as in R's `multinom`. Each odds ratio is about two categories, as if the others weren't there. Which one is the
+  reference changes which pairs are shown, and nothing else. With fewer than about 10 rows of a category for each column, ratios come out too strong.
+- The intervals of `chances` from both take the log of the odds of a category to be normal, because no single ratio of likelihoods is about them. In simulations with 30 to 300 rows, 93% to 99% of those of 95% had the true chance.
 - **fit --counts** is Poisson regression that measures how much counts vary (quasi-Poisson), with Student's t and F. It
   compares likelihoods as well. `--spread poisson` takes events to be independent, which they seldom are, and then
   p-values are too low. Groups without any event have no rate ratio, and are an error.
@@ -403,6 +414,8 @@ The parts the tests are made of are there to build with:
 | `MixedRatioRegression` | The same for yes or no, counts, or hits out of trials, for one kind of subject, with odds or rate ratios for a subject. `slopes_differ` says when a ratio seems to differ between them |
 | `Curve` | Columns that let any of the regressions follow a curve, with the weights for the difference between two places |
 | `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
+| `OrderedRegression` | An ordered category from several columns, such as none, mild and severe, with odds ratios for a higher one and the same tests, `chances_at` for every category, and `steady_test` for whether ratios are the same at every step |
+| `CategoryRegression` | One of several categories without an order from several columns, with odds ratios of any one rather than any other, the same tests, and `chances_at` |
 | `PoissonRegression` | How often something happens from several columns, with rate ratios, an exposure and the same tests. `expected` has the average of each row |
 | `NegativeBinomialRegression` | The same for events in clumps, with how large those are as `clumping` |
 | `GammaRegression` | The mean of amounts, such as costs, from several columns, with mean ratios and the same tests |

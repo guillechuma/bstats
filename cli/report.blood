@@ -98,12 +98,38 @@ pub struct Answer {
     @std.Json(omit_empty) b: str
     /// The category that `a` and `b` are groups of, when there are several.
     @std.Json(omit_empty) by: str = ""
+    /// Which category of y this is about, rather than which other one, from `fit --several`.
+    @std.Json(omit_empty) outcome: str = ""
     /// The only group of the other category that this is about, such as `dose=1`.
     @std.Json(omit_empty) within: str = ""
-    @std.Json(flatten) finding: bstats.Finding
+    @std.Json(flatten) finding: Told
     @std.Json(omit_empty) p_adjusted: Option<f64>
     /// Whether the difference is too small to matter, when a margin was given.
     @std.Json(omit_empty) equivalence: Option<Same> = .None
+}
+
+/// What a test found. Without a question that it answers there is only the estimate: a p-value against a number that nobody asked about would be read as one.
+@derive(std.Json)
+pub struct Told {
+    method: bstats.Method
+    measure: bstats.Measure
+    estimate: bstats.Estimate
+    @std.Json(omit_empty) p: Option<f64>
+    @std.Json(omit_empty) against: Option<f64>
+    /// Without a p-value it is only there when it makes the interval go one way.
+    @std.Json(omit_empty) tail: Option<bstats.dist.Tail>
+    @std.Json(omit_empty) statistic: Option<f64>
+    @std.Json(omit_empty) df: Option<f64>
+    @std.Json(omit_empty) effect: Option<bstats.Effect>
+    n: u64
+}
+
+priv fn tested(f: bstats.Finding) -> Told {
+    Told { method: f.method, measure: f.measure, estimate: f.estimate, p: .Some(f.p), against: .Some(f.against), tail: .Some(f.tail), statistic: .Some(f.statistic), df: f.df, effect: f.effect, n: f.n }
+}
+
+priv fn only_estimated(f: bstats.Finding) -> Told {
+    Told { p: .None, against: .None, tail: if f.tail is .TwoSided { .None } else { .Some(f.tail) }, statistic: .None, df: .None, effect: .None, ..tested(f) }
 }
 
 /// Whether the true value is within `margin` of what is tested against.
@@ -249,7 +275,7 @@ pub struct Counts {
 }
 
 @derive(std.Json)
-pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) proportion: Option<bstats.Estimate> = .None, @std.Json(omit_empty) waiting: Option<bstats.Estimate> = .None, @std.Json(omit_empty) after: Option<f64> = .None, @std.Json(omit_empty) of: str = "" }
+pub struct Predicted { @std.Json(omit_empty) x: Option<f64>, @std.Json(omit_empty) at: str, @std.Json(omit_empty) mean: Option<bstats.Estimate> = .None, @std.Json(omit_empty) next: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chance: Option<bstats.Estimate> = .None, @std.Json(omit_empty) chances: Vec<CategoryChance> = [], @std.Json(omit_empty) rate: Option<bstats.Estimate> = .None, @std.Json(omit_empty) proportion: Option<bstats.Estimate> = .None, @std.Json(omit_empty) waiting: Option<bstats.Estimate> = .None, @std.Json(omit_empty) after: Option<f64> = .None, @std.Json(omit_empty) of: str = "" }
 
 /// Whether the values of a group, or all of them, look normally distributed.
 @derive(std.Json)
@@ -286,6 +312,8 @@ pub struct Report {
     @std.Json(omit_empty) line: Option<LineModel>
     @std.Json(omit_empty) model: Option<Model>
     @std.Json(omit_empty) logistic: Option<LogisticModel> = .None
+    @std.Json(omit_empty) ordered: Option<OrderedModel> = .None
+    @std.Json(omit_empty) several: Option<SeveralModel> = .None
     @std.Json(omit_empty) poisson: Option<PoissonModel> = .None
     @std.Json(omit_empty) negative_binomial: Option<NegativeBinomialModel> = .None
     @std.Json(omit_empty) gamma: Option<GammaModel> = .None
@@ -370,14 +398,17 @@ priv fn interval_text(i: bstats.Interval, show: f64 -> str) -> str {
 }
 
 /// The sentence for an answer. `what` says what the estimate is, such as `Mean mass, a minus b`.
-priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bool, comparisons: u64 = 1) -> str {
+priv fn sentence(what: str, f: bstats.Finding, adjusted: Option<f64>, with_p: bool, comparisons: u64 = 1) -> str { told_as(what, if with_p { tested(f) } else { Told { p: .None, ..tested(f) } }, adjusted, comparisons) }
+
+/// The same for what is already in an answer. It has a p-value when there is one.
+priv fn told_as(what: str, f: Told, adjusted: Option<f64>, comparisons: u64) -> str {
     let proportion = f.measure is .Proportion | .ProportionDifference
     let e = f.estimate
     let wide = width_of(e)
     let main = if proportion { "$what: ${percent_within(e.value, wide)} ${interval_text(e.interval) { x => percent_within(x, wide) }}" } else { "$what: ${within(e.value, wide)} ${interval_text(e.interval) { x => within(x, wide) }}" }
-    let p = if !with_p { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p)}" }
+    let p = if f.p is .None { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p ?? 1.0)}" }
     // Without a value to test against, a distance from it means nothing.
-    let size = if f.effect is .Some(e) && (with_p || !(e is .HedgesG(_))) && !(e is .PartialRSquared(_)) { ". ${effect_text(e)}" } else { "" }
+    let size = if f.effect is .Some(e) && (f.p is .Some(_) || !(e is .HedgesG(_))) && !(e is .PartialRSquared(_)) { ". ${effect_text(e)}" } else { "" }
     "$main$p$size"
 }
 
@@ -538,6 +569,7 @@ fn Report.to_text(r: Report) -> str {
         if p.proportion is .Some(e) { let wide = width_of(e); parts.push("At $place: ${p.of} is ${percent_within(e.value, wide)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }
         if p.mean is .Some(m) && p.next is .None { let wide = width_of(m); parts.push("At $place: a mean ${p.of} of ${within(m.value, wide)} ${interval_text(m.interval) { x => within(x, wide) }}") }
         if p.chance is .Some(c) { let wide = width_of(c); parts.push("At $place: a chance of ${percent_within(c.value, wide)} ${interval_text(c.interval) { x => percent_within(x, wide) }}") }
+        for c in p.chances { let wide = width_of(c.chance); parts.push("At $place: ${c.category} with a chance of ${percent_within(c.chance.value, wide)} ${interval_text(c.chance.interval) { x => percent_within(x, wide) }}") }
         let (m, n) = (p.mean ?? continue, p.next ?? continue)
         let (narrow, wide) = (width_of(m), width_of(n))
         parts.push("At $place: ${within(m.value, narrow)}, on average ${within(m.interval.low, narrow)} to ${within(m.interval.high, narrow)}, a single value ${within(n.interval.low, wide)} to ${within(n.interval.high, wide)}")

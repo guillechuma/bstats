@@ -83,8 +83,12 @@ A column that y is worked out from, together with the others.
 _Avoid_: Independent variable, covariate, feature
 
 **Category**:
-A predictor that says which group a row is in, as opposed to a number.
+A column that says which group a row is in, as opposed to a number. As y, it is what the odds are about.
 _Avoid_: Factor, dummy variable
+
+**Ordered category**:
+One of several that go from low to high, without a distance between them, such as none, mild and severe. From each to the next is a **step**.
+_Avoid_: Ordinal, level, grade, which only some of them are
 
 **Curve**:
 A smooth relation between a number and y that can bend, unlike a straight line. The places where it can bend are its **knots**.
@@ -125,7 +129,7 @@ The outcomes are about as likely over a very wide range of coefficients, so roun
 _Avoid_: Not converged, singular
 
 **Concordance**:
-How often a random yes gets a higher chance than a random no, or the one of two subjects who has the event first a higher hazard. 0.5 is guessing and 1 is always.
+How often a random yes gets a higher chance than a random no, the higher of two ordered categories higher odds, or the one of two subjects who has the event first a higher hazard. 0.5 is guessing and 1 is always.
 _Avoid_: AUC, c-statistic
 
 **Overall test**:
@@ -249,7 +253,7 @@ The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage
 
 **Odds**:
-How often something happens, divided by how often it doesn't. A chance of 80% is odds of 4.
+How often something happens, divided by how often it doesn't. A chance of 80% is odds of 4. With several categories, how often it is one of them, divided by how often it is a named other one.
 _Avoid_: Using it for a chance
 
 **Odds ratio**:
@@ -293,8 +297,8 @@ The hazard in one case divided by that in another, such as between groups or for
 _Avoid_: Relative risk, times as fast
 
 **Steady**:
-Of a hazard ratio: the same at every time. One that isn't is an average over the time that subjects were seen.
-_Avoid_: Proportional hazards
+Of a hazard ratio: the same at every time. Of the odds ratio of a higher category: the same at every step. One that isn't is an average.
+_Avoid_: Proportional hazards, proportional odds, parallel lines
 
 **Trial**:
 One of the tries that a row is about, which was a **hit** or a miss, such as one of 20 seeds that germinated or not.

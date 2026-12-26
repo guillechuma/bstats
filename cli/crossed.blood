@@ -59,7 +59,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     if pairs > MOST_PAIRS { r.note("too_many_pairs", "there are $pairs pairs of combinations, so they were not compared one by one", "choose fewer groups with --group") } else {
         for j in 0..wide { for i in 0..first.groups.len() { for k in i + 1..first.groups.len() {
             let f = try { if a.how() is .Pooled { bstats.pooled_test(groups[i][j], groups[k][j], o)? } else { bstats.welch_test(groups[i][j], groups[k][j], o)? } } catch { e => fail explained(e, "--value") }
-            r.answers.push(Answer { says: "", a: first.groups[i].clone(), b: first.groups[k].clone(), by: first.name.clone(), within: second.says(j), finding: move f, p_adjusted: .None })
+            r.answers.push(Answer { says: "", a: first.groups[i].clone(), b: first.groups[k].clone(), by: first.name.clone(), within: second.says(j), finding: tested(f), p_adjusted: .None })
         } } }
         finish_pairs(mut r, "Mean difference in ${a.value}", first.name, a.adjust)?
     }

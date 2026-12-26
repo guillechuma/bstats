@@ -200,7 +200,7 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
         if !paired_up { break }
         let (x, y) = (groups[i].values.view_of(), groups[j].values.view_of())
         let (f, same) = try { (a.how().ask(x, y, o)?, same_within(a.margin, a.level, 0.0) { o => a.how().ask(x, y, o)? }?) } catch { e => fail explained(e, "--value") }
-        r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None, equivalence: same })
+        r.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: tested(f), p_adjusted: .None, equivalence: same })
     } }
     finish_pairs(mut r, if a.how() is .MannWhitney { "Median difference in ${a.value}" } else { "Mean difference in ${a.value}" }, a.by[0], a.adjust)?
     note_low_level(mut r, a.level)
@@ -293,11 +293,11 @@ priv fn spoken(by: str, group: str) -> str {
 /// Corrects the p-values of several comparisons, and writes the sentences. The groups are those of column `by`.
 priv fn finish_pairs(mut r: Report, what: str, by: str, method: bstats.Adjustment, to: str = "minus") fails { Problem } {
     let several = r.answers.len() > 1 && !(method is .None)
-    let ps: Vec<f64> = [a.finding.p for a in r.answers]
+    let ps: Vec<f64> = [a.finding.p ?? 1.0 for a in r.answers]
     let fixed = try { bstats.adjust(ps, method)? } catch { e => fail explained(e, "--adjust") }
     for i in 0..r.answers.len() {
         if several { r.answers[i].p_adjusted = .Some(fixed[i]) }
-        let says = sentence("$what, ${spoken(by, r.answers[i].a)} $to ${spoken(by, r.answers[i].b)}${if r.answers[i].within != "" { ", for ${r.answers[i].within}" } else { "" }}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
+        let says = told_as("$what, ${spoken(by, r.answers[i].a)} $to ${spoken(by, r.answers[i].b)}${if r.answers[i].within != "" { ", for ${r.answers[i].within}" } else { "" }}", r.answers[i].finding, r.answers[i].p_adjusted, r.answers.len())
         r.answers[i].says = says
     }
     note_corrected(mut r, several)
@@ -400,7 +400,7 @@ priv fn paired(t: Table, a: PairedArgs) -> Report fails { Problem } {
     }
     let (f, same) = try { (a.method.ask(before, after, o)?, same_within(a.margin, a.level, 0.0) { o => a.method.ask(before, after, o)? }?) } catch { e => fail explained(e, m.at) }
     if f.n < m.subjects() { r.note("no_change", "${counted(m.subjects() - f.n, m.each)} without any change say nothing about its direction and were not ranked", "") }
-    r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None, equivalence: same })
+    r.answers.push(Answer { says: sentence("${m.change(ranked)}, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: tested(f), p_adjusted: .None, equivalence: same })
     note_low_level(mut r, a.level)
     finish_margins(mut r, .None, a.level)?
     if ranked { note_only_yes(mut r, before, after) } else { note_changes(mut r, before, after, "--method signed-rank") }
@@ -435,11 +435,11 @@ priv fn paired_outcomes(t: Table, a: PairedArgs, m: Times, yes: str) -> Report f
     for x in m.notes { r.notes.push(x.clone()) }
     for c in looked { note_other_outcomes(mut r, t, c, yes) }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    // Each time on its own first. Its p-value would be against 50%, which nobody asked about, so the sentence leaves it out.
+    // Each time on its own first. That tests nothing.
     for i in 0..2u64 {
         let k = bstats.sum(m.values[i]).to_u64()
         let f = try { bstats.proportion_test(k, n, 0.5, level: a.level)? } catch { e => fail explained(e, m.at) }
-        r.answers.push(Answer { says: sentence("Proportion of $yes in ${m.names[i]}, $k of $n", f, .None, false), a: m.names[i].clone(), b: "", finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says: sentence("Proportion of $yes in ${m.names[i]}, $k of $n", f, .None, false), a: m.names[i].clone(), b: "", finding: only_estimated(f), p_adjusted: .None })
     }
     let (gained, lost): (u64, u64) = (0, 0)
     for s in 0..n { if m.values[1][s] > m.values[0][s] { gained += 1 } else if m.values[1][s] < m.values[0][s] { lost += 1 } }
@@ -447,7 +447,7 @@ priv fn paired_outcomes(t: Table, a: PairedArgs, m: Times, yes: str) -> Report f
     r.changed = .Some(Changed { gained, lost, n })
     // The interval is rough where the p-value is exact, so for few changes they can say different things.
     if f.estimate.interval.contains(0.0) != (f.p > 1.0 - a.level) { r.note("p_and_interval_differ", "only ${gained + lost} changed. The p-value is exact and careful, and the interval is rough for so few, so they disagree on whether 0 is possible", "go by the p-value") }
-    r.answers.push(Answer { says: sentence("Change in proportion of $yes, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}, $gained to $yes and $lost away from it", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: move f, p_adjusted: .None })
+    r.answers.push(Answer { says: sentence("Change in proportion of $yes, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}, $gained to $yes and $lost away from it", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: tested(f), p_adjusted: .None })
     r
 }
 
@@ -488,7 +488,7 @@ priv fn repeated(t: Table, a: RepeatedArgs) -> Report fails { Problem } {
         } }
         if f.n < n { r.note("no_change", "$pair: ${counted(n - f.n, m.each)} without any change say nothing about its direction and were not ranked", "") }
         if !ranked && n < 50 && skewed([after[s] - before[s] for s in 0..n]) { tailed.push(move pair) }
-        r.answers.push(Answer { says: "", a: m.names[j].clone(), b: m.names[i].clone(), finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says: "", a: m.names[j].clone(), b: m.names[i].clone(), finding: tested(f), p_adjusted: .None })
     } }
     finish_pairs(mut r, m.change(ranked), a.time ?? "", a.adjust)?
     note_low_level(mut r, a.level)
@@ -511,11 +511,15 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
         fail Problem { code: "conflicting_options", at: if a.tail is .Some(_) { "--tail" } else { "--level" }, message: "the chi-squared test has no direction and no interval", suggest: "--method fisher, or leave it out" }
     }
     let (down, across): (Vec<str>, Vec<str>) = ([], [])
+    // The groups that were asked for come first, and then no others.
+    let (some_down, some_across) = (wanted_groups(t, a.group, a.rows, a.columns, rows)?, wanted_groups(t, a.group, a.columns, a.rows, columns)?)
     let (down_at, across_at): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    for g in some_down { let _ = place_of(mut down, mut down_at, g) }
+    for g in some_across { let _ = place_of(mut across, mut across_at, g) }
     let cells: Vec<(u64, u64)> = []
     for row in 0..t.rows {
         let (p, q) = (t.cell(row, rows), t.cell(row, columns))
-        if is_missing(p) || is_missing(q) { continue }
+        if is_missing(p) || is_missing(q) || (some_down.len() > 0 && down_at.lookup(p) is .None) || (some_across.len() > 0 && across_at.lookup(q) is .None) { continue }
         cells.push((place_of(mut down, mut down_at, p), place_of(mut across, mut across_at, q)))
         if down.len() > MOST_CATEGORIES || across.len() > MOST_CATEGORIES {
             fail Problem { code: "too_many_categories", at: if down.len() > MOST_CATEGORIES { "--rows" } else { "--columns" }, message: "there are more than $MOST_CATEGORIES different values", suggest: "for numbers use `bstats relate`, or `bstats compare` for numbers in groups" }
@@ -537,7 +541,7 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
         let o = bstats.TestOptions { tail: a.tail ?? .TwoSided, level: a.level ?? 0.95 }
         let f = try { bstats.fisher_test(bstats.TwoByTwo { a: counts[0][0], b: counts[0][1], c: counts[1][0], d: counts[1][1] }, o)? } catch { e => fail explained(e, "--method") }
         let says = sentence("Odds ratio of ${across[0]} rather than ${across[1]}, ${down[0]} against ${down[1]}", f, .None, true)
-        r.answers.push(Answer { says, a: down[0].clone(), b: down[1].clone(), finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says, a: down[0].clone(), b: down[1].clone(), finding: tested(f), p_adjusted: .None })
     } else {
         let found = bstats.chi_squared_test(tab)
         r.overall = .Some(OverallAnswer { says: overall_sentence("Any relation between $what", found), found: move found })
@@ -552,8 +556,19 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
         residuals: [[tab.residual(i, j) for j in 0..tab.columns()] for i in 0..tab.rows()]
         rows: move down, columns: move across, counts: move counts
     })
-    note_missing(mut r, t.rows - cells.len(), "had no `${a.rows}` or no `${a.columns}`")
+    note_missing(mut r, t.rows - cells.len(), "had no `${a.rows}` or no `${a.columns}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     r
+}
+
+/// The groups of `name` in `--group`, in that order. None when it only chooses from the other column.
+priv fn wanted_groups(t: Table, all: Vec<str>, name: str, other: str, column: u64) -> Vec<str> fails { Problem } {
+    let wanted: Vec<str> = []
+    for g in all {
+        let (which, group) = in_category(g, [name.clone(), other.clone()])?
+        if which == name { wanted.push(group) } else if which != other { fail Problem { code: "unknown_column", at: "--group", message: "`$which` is not one of the two columns", suggest: "--group ${word("$name=GROUP")}" } }
+    }
+    if wanted.len() == 0 { return [] }
+    [g.name.clone() for g in chosen_groups(groups_of(t, present(t, column), column), wanted, name, "$name=")?]
 }
 
 /// More than this is probably a column of numbers or names.
@@ -588,7 +603,7 @@ priv fn relate(t: Table, a: RelateArgs) -> Report fails { Problem } {
     // Only for the note below. The ranks have an answer whenever the numbers do.
     let s = if (try bstats.spearman_test(b.x, b.y)) is .Ok(ranked) { ranked.estimate.value } else { p }
     let what = "${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of $x and $y"
-    if a.bayes { believed_correlation(mut r, a, b, x, y)? } else { r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: move f, p_adjusted: .None }) }
+    if a.bayes { believed_correlation(mut r, a, b, x, y)? } else { r.answers.push(Answer { says: sentence(what, f, .None, true), a: x.clone(), b: y.clone(), finding: tested(f), p_adjusted: .None }) }
     if a.method is .Pearson && (p - s).abs() > 0.15 { r.note("not_straight", "the rank correlation is ${short(s)}, quite different from ${short(p)}, so the relation is bent or a few points decide it", "--method spearman, and plot the points") }
     if a.method is .Pearson && p.abs() > EXACT_LINE { r.note("exact_line", "every point is on one line, so one column is probably worked out from the other. The p-value and interval mean nothing then", "") }
     r
@@ -652,7 +667,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
         if a.method is .Pearson && f.estimate.value.abs() > EXACT_LINE { lines.push("${names[i]} and ${names[j]}") }
         table[i][j] = .Some(f.estimate.value)
         table[j][i] = .Some(f.estimate.value)
-        r.answers.push(Answer { says: "", a: names[i].clone(), b: names[j].clone(), finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says: "", a: names[i].clone(), b: names[j].clone(), finding: tested(f), p_adjusted: .None })
     } }
     if r.answers.len() == 0 { fail Problem { code: "too_few", at: "--column", message: "no pair of these columns has enough rows with both" } }
     let used: u64 = 0
@@ -661,10 +676,10 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     note_missing(mut r, t.rows - used, "had fewer than two of these numbers")
     if fewest < most { r.note("different_rows", "each pair uses the rows that have both numbers, from $fewest to $most of them", "") }
     let several = r.answers.len() > 1 && !(a.adjust is .None)
-    let fixed = try { bstats.adjust([p.finding.p for p in r.answers], a.adjust)? } catch { e => fail explained(e, "--adjust") }
+    let fixed = try { bstats.adjust([p.finding.p ?? 1.0 for p in r.answers], a.adjust)? } catch { e => fail explained(e, "--adjust") }
     for i in 0..r.answers.len() {
         if several { r.answers[i].p_adjusted = .Some(fixed[i]) }
-        let says = sentence("${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of ${r.answers[i].a} and ${r.answers[i].b}", r.answers[i].finding, r.answers[i].p_adjusted, true, r.answers.len())
+        let says = told_as("${if a.method is .Pearson { "Correlation" } else { "Rank correlation" }} of ${r.answers[i].a} and ${r.answers[i].b}", r.answers[i].finding, r.answers[i].p_adjusted, r.answers.len())
         r.answers[i].says = says
     }
     note_corrected(mut r, several)
@@ -699,7 +714,7 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
     } catch { e => fail explained(e, "--value") }
     let asked = if a.against is .Some(x) { ", tested against ${given(x)}" } else { "" }
     r.numbers.push(try { summary(a.value, Group { name: "", missing: t.rows - values.len(), values: move values })? } catch { e => fail explained(e, "--value") })
-    r.answers.push(Answer { says: sentence("Mean ${a.value}$asked", f, .None, a.against is .Some(_)), a: a.value.clone(), b: "", finding: move f, p_adjusted: .None, equivalence: same })
+    r.answers.push(Answer { says: sentence("Mean ${a.value}$asked", f, .None, a.against is .Some(_)), a: a.value.clone(), b: "", finding: if a.against is .Some(_) { tested(f) } else { only_estimated(f) }, p_adjusted: .None, equivalence: same })
     if same is .Some(s) { r.answers[0].says.push(s.text(a.level, "off by less")) }
     note_shape(mut r, "describe the median and quartiles instead")
     r
@@ -727,18 +742,18 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     note_missing(mut r, t.rows - usable, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
     if a.bayes { return believed(move r, a, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    // Each group's own proportion first. Without --against its p-value means nothing, and the sentence leaves it out.
+    // Each group's own proportion first. Without --against there is nothing to test.
     for i in 0..groups.len() {
         let f = try { bstats.proportion_test(counts[i].0, counts[i].1, a.against ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if a.against is .Some(_) { "--against" } else { "--value" }) }
         let asked = if a.against is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }
         let what = "Proportion of ${a.r#is}${if groups[i].name != "" { " in ${spoken(a.by ?? "", groups[i].name)}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
-        r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: move f, p_adjusted: .None })
+        r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: if a.against is .Some(_) { tested(f) } else { only_estimated(f) }, p_adjusted: .None })
     }
     if by is .None { return r }
     let pairs = Report.new()
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         let f = try { bstats.proportion_difference_test(counts[i].0, counts[i].1, counts[j].0, counts[j].1, o)? } catch { e => fail explained(e, "--is") }
-        pairs.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: move f, p_adjusted: .None })
+        pairs.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: tested(f), p_adjusted: .None })
         for (h, n) in [counts[i], counts[j]] { if (h < 5 || n - h < 5) && !pairs.notes.contains(FEW_HITS) { pairs.notes.push(FEW_HITS.clone()) } }
     } }
     finish_pairs(mut pairs, "Difference in proportion of ${a.r#is}", a.by ?? "", a.adjust)?

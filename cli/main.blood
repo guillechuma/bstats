@@ -50,6 +50,8 @@ Examples (from the repository root):
   bstats fit examples/penguins.csv --y body_mass_g --x flipper_length_mm --x sex --curve flipper_length_mm --at flipper_length_mm=200,sex=male
   bstats fit examples/penguins.csv --y sex --is male --x bill_depth_mm --x species --at bill_depth_mm=18,species=Adelie
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x flipper_length_mm --interaction sex,flipper_length_mm
+  bstats fit examples/relief.csv --y relief --ordered none,some,full --x treatment --x age --reference treatment=placebo --at treatment=tablet,age=50
+  bstats fit examples/penguins.csv --y species --several --x flipper_length_mm --x bill_length_mm --reference species=Chinstrap --at flipper_length_mm=200,bill_length_mm=45
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no --spread negative-binomial
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes
@@ -234,6 +236,7 @@ pub struct CrosstabArgs {
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for rows") pub rows: str
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: str
+    @cli.Command(value_name: "COLUMN=GROUP", help: "Only these groups of a column, in this order, such as size=S. Repeat it for each group") pub group: Vec<str>
     @cli.Command(help: "fisher is exact and gives an odds ratio, for two rows and two columns", default: "chi-squared") pub method: CrosstabMethod
     @cli.Command(help: "With fisher, ask whether the odds ratio is above or below 1") pub tail: Option<bstats.dist.Tail>
     @cli.Command(value_name: "LEVEL", help: "Confidence level for fisher, such as 0.99") pub level: Option<f64>
@@ -264,6 +267,8 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, with --amounts one with amounts, or with --of how many of the trials were hits") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
+    @cli.Command(value_name: "LOW,..,HIGH", help: "y is one of these categories, given from low to high, such as none,mild,severe or 1,2,3,4,5: compare the odds of a higher one (ordered logistic regression)") pub ordered: Option<str>
+    @cli.Command(help: "y is one of three or more categories without an order, such as a species: compare the odds of each rather than the first, which --reference y=CATEGORY chooses (multinomial logistic regression)") pub several: bool
     @cli.Command(help: "y counts how often something happened, such as falls or cells: compare rates (Poisson regression)") pub counts: bool
     @cli.Command(value_name: "COLUMN", help: "With --counts: how long or how much each count is for, such as hours or km") pub per: Option<str>
     @cli.Command(value_name: "COLUMN", help: "y says how many of this many, in every row, such as 7 of 20 seeds that germinated: compare proportions by odds ratios (binomial regression)") pub of: Option<str>
@@ -277,7 +282,7 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Let y follow this --x along a smooth curve instead of a straight line, and test whether that is needed. Can be repeated") pub curve: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
-    @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one. The first in the data unless given") pub reference: Vec<str>
+    @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one, also of y with --several. The first in the data unless given") pub reference: Vec<str>
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(value_name: "NUMBER", help: "With --bayes, for a line: give the probability of a change no larger than this for 1 more of x, either way, which is the largest that doesn't matter") pub margin: Option<f64>
@@ -392,7 +397,7 @@ bstats answers statistical questions about a CSV or TSV file.
   bstats crosstab FILE --rows COLUMN --columns COLUMN do categories go together?
   bstats relate FILE --x NUMBER --y NUMBER            do numbers go together? Without --x and --y, every pair
   bstats fit FILE --x COLUMN --y NUMBER               how much does y change with x? Repeat --x for several at once
-  bstats fit FILE --y COLUMN --is yes --x COLUMN      what goes with a yes or a no?
+  bstats fit FILE --y COLUMN --is yes --x COLUMN      what goes with a yes or a no? --ordered or --several for more categories
   bstats survival FILE --wait COLUMN --event COLUMN   how long until it happens, also when for some it hasn't yet?
   bstats power compare --difference D --sd SD         how many observations does it take?
   bstats adjust P P P                                 correct for looking many times

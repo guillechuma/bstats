@@ -1,0 +1,250 @@
+/// `fit` for a y that is one of three or more categories: `--ordered` when they have an order, and `--several` when they don't.
+namespace bstats_cli
+
+/// How well several predictors together say which ordered category a row has. `starts` are the logs of the odds of being above each category but
+/// the last, where the predictors are 0.
+@derive(std.Json)
+pub struct OrderedModel { order: Vec<str>, n: u64, starts: Vec<f64>, r_squared: f64, concordance: f64 }
+
+/// How well several predictors together say which category a row has. The odds are of each of `of` rather than `against`.
+@derive(std.Json)
+pub struct SeveralModel { against: str, of: Vec<str>, n: u64, r_squared: f64 }
+
+/// How probable one category is.
+@derive(std.Json)
+pub struct CategoryChance { category: str, @std.Json(flatten) chance: bstats.Estimate }
+
+/// The option for several categories, if one is there.
+fn FitArgs.categories_option(a: FitArgs) -> str { if a.ordered is .Some(_) { "--ordered" } else if a.several { "--several" } else { "" } }
+
+/// Nothing but whether each cell has a value.
+priv fn present(t: Table, column: u64) -> Vec<Option<f64>> { [if is_missing(t.cell(row, column)) { .None } else { .Some(0.0) } for row in 0..t.rows] }
+
+priv fn check_several(a: FitArgs) fails { Problem } {
+    let this = a.categories_option()
+    if this == "" { return }
+    if a.several && a.ordered is .Some(_) { fail Problem { code: "conflicting_options", at: "--several", message: "--ordered is for categories with an order, and --several for those without one", suggest: "leave out one of them" } }
+    let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.of is .Some(_) { "--of" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
+    if other != "" { fail Problem { code: "conflicting_options", at: this, message: "$other and $this are different ways to look at `${a.y}`", suggest: "leave out one of them" } }
+    if a.subject.len() > 0 { fail Problem { code: "conflicting_options", at: "--subject", message: "--subject doesn't work with $this yet", suggest: "--is with one of the categories instead of $this, or use one row for each `${a.subject[0]}`" } }
+    if a.several && (a.interaction is .Some(_) || a.curve.len() > 0) {
+        let with = if a.interaction is .Some(_) { "--interaction" } else { "--curve" }
+        fail Problem { code: "conflicting_options", at: with, message: "$with doesn't work with --several yet", suggest: "--is with one of the categories instead of --several" }
+    }
+}
+
+/// `--is` puts all other categories together, which is not the only way to look at them.
+priv fn suggest_several(mut r: Report) {
+    for i in 0..r.notes.len() { if r.notes[i].code == "several_outcomes" { r.notes[i].suggest = "${r.notes[i].suggest}. --ordered or --several instead of --is takes every category by itself" } }
+}
+
+/// The categories that y has in these rows, how many rows each has, and which one every row has.
+priv struct Sorts { names: Vec<str>, of: Vec<u64> }
+
+priv fn Sorts.read(t: Table, column: u64, used: [u64]) -> Sorts {
+    let (names, places): (Vec<str>, Map<str, u64>) = ([], Map.new())
+    let of = [place_of(mut names, mut places, t.cell(row, column)) for row in used]
+    Sorts { names, of }
+}
+
+priv fn Sorts.sizes(s: Sorts) -> Vec<u64> {
+    let out = Vec.filled<u64>(s.names.len(), 0)
+    for k in s.of { out[k] += 1 }
+    out
+}
+
+/// The same with the categories in this order, which has each of them.
+priv fn Sorts.put(s: Sorts, order: [u64]) -> Sorts {
+    let place = Vec.filled<u64>(order.len(), 0)
+    for i in 0..order.len() { place[order[i]] = i }
+    Sorts { names: [s.names[k].clone() for k in order], of: [place[k] for k in s.of] }
+}
+
+/// Whether two texts are the same category, such as 1 and 1.0.
+priv fn alike_names(a: str, b: str) -> bool { a == b || (number_in(a) is .Some(x) && number_in(b) is .Some(y) && x == y) }
+
+/// The categories in `none,mild,severe`. Those can have commas too: a part that is not a category goes together with the next ones when that makes one.
+priv fn ordered_names(text: str, known: [str]) -> Vec<str> {
+    let cut: Vec<str> = [p.trim() for p in text.split(",")]
+    let out: Vec<str> = []
+    let k: u64 = 0
+    while k < cut.len() {
+        let taken: u64 = 1
+        for many in 2..=cut.len() - k {
+            let joined = std.text.join(cut.view_of()[k..k + many].to_vec(), ",")
+            for name in known { if squash_commas(name) == squash_commas(joined) { taken = many } }
+        }
+        let whole = std.text.join(cut.view_of()[k..k + taken].to_vec(), ",")
+        let found = known.find_index({ name => alike_names(name, whole) || (taken > 1 && squash_commas(name) == squash_commas(whole)) })
+        out.push(if found is .Some(at) { known[at].clone() } else { whole })
+        k += taken
+    }
+    out
+}
+
+priv fn squash_commas(text: str) -> str { text.replace(", ", ",") }
+
+/// Puts the categories of y in the order that --ordered gives.
+priv fn in_given_order(mut r: Report, t: Table, a: FitArgs, column: u64, s: Sorts, text: str) -> Sorts fails { Problem } {
+    let everywhere: Vec<str> = Sorts.read(t, column, [row for row in 0..t.rows if !is_missing(t.cell(row, column))]).names
+    let given_names = ordered_names(text, everywhere)
+    let order: Vec<u64> = []
+    let gone: Vec<str> = []
+    for i in 0..given_names.len() {
+        let name = given_names[i].clone()
+        for j in 0..i { if given_names[j] == name { fail Problem { code: "repeated_option", at: "--ordered", message: "`$name` is there twice", suggest: "leave one out" } } }
+        if s.names.find_index({ n => n == name }) is .Some(k) { order.push(k); continue }
+        if everywhere.contains(name) { gone.push(name); continue }
+        let (left, unknown): (Vec<str>, u64) = ([n.clone() for n in everywhere if !given_names.contains(n)], given_names.count({ n => !everywhere.contains(n) }))
+        // One name that isn't there and one that isn't given have to be the same.
+        let near = if left.len() == 1 && unknown == 1 { left[0].clone() } else { closest(name, left) }
+        fail Problem { code: "value_not_found", at: "--ordered", message: "no row has `$name` in `${a.y}`, which has ${listed(everywhere)}", suggest: if near != "" { "--ordered ${word(std.text.join([if n == name { near.clone() } else { n.clone() } for n in given_names], ","))}" } else { "leave it out" } }
+    }
+    let sizes = s.sizes()
+    let left: Vec<str> = ["`${s.names[k]}` (${counted(sizes[k], "row")})" for k in 0..s.names.len() if !order.contains(k)]
+    if left.len() > 0 { fail Problem { code: "incomplete_order", at: "--ordered", message: "`${a.y}` also has ${std.text.join(left, ", ")}, so the order isn't complete", suggest: "add ${if left.len() == 1 { "it in its place" } else { "them in their places" }}, or empty those cells to leave the rows out" } }
+    if gone.len() > 0 { r.note("unused_category", "no row that is used has ${listed(gone)} in `${a.y}`, so the order goes on without", "") }
+    s.put(order)
+}
+
+/// The rest of `fit` for either option.
+priv fn several_sorts(mut r: Report, t: Table, a: FitArgs, column: u64, used: [u64], predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) fails { Problem } {
+    let s = Sorts.read(t, column, used)
+    if s.names.len() > MOST_GROUPS { fail Problem { code: "too_many_categories", at: a.categories_option(), message: "`${a.y}` has ${s.names.len()} different values, and at most $MOST_GROUPS are taken as categories", suggest: if a.ordered is .Some(_) { "leave out --ordered to take it as a number, or join categories" } else { "join categories" } } }
+    if a.ordered is .Some(text) {
+        let sorted = in_given_order(mut r, t, a, column, s, text)?
+        check_sorts(a, sorted)?
+        graded(mut r, a, sorted, predictors, i, columns)?
+        return
+    }
+    check_sorts(a, s)?
+    let first: Option<u64> = .None
+    for w in a.reference {
+        let (name, wanted) = reference_of(w, [a.y.clone()])?
+        if name != a.y { continue }
+        if first is .Some(_) { fail Problem { code: "repeated_option", at: "--reference", message: "`${a.y}` has two references, and one is what the others are compared with", suggest: "leave one out" } }
+        first = .Some(s.names.find_index({ n => alike_names(n, wanted) }) ?? fail Problem {
+            code: "unknown_group", at: "--reference", message: "`${a.y}` has no category `$wanted`. It has ${listed(s.names)}"
+            suggest: { let near = closest(wanted, s.names); if near != "" { "--reference ${word("${a.y}=$near")}" } else { "" } }
+        })
+    }
+    let head = first ?? 0
+    let order: Vec<u64> = [head]
+    for k in 0..s.names.len() { if k != head { order.push(k) } }
+    sorted_out(mut r, a, s.put(order), predictors, columns)?
+}
+
+/// Three or more categories, or the reason why this needs another command.
+priv fn check_sorts(a: FitArgs, s: Sorts) fails { Problem } {
+    let this = a.categories_option()
+    if s.names.len() == 1 { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is `${s.names[0]}` in every row that is used, so there is nothing to tell apart", suggest: "leave out the --x with most missing" } }
+    if s.names.len() == 2 { fail Problem { code: "too_few_groups", at: this, message: "`${a.y}` only has ${listed(s.names)} in the rows that are used, and $this is for three or more", suggest: "--is ${word(s.names[1])}" } }
+}
+
+/// What goes wrong with either model.
+priv fn no_sorts(e: bstats.Error, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
+    if e is .Separated { at } {
+        let (who, p) = blamed(predictors, i, at)
+        let what = "tell${if predictors.len() > 1 { "" } else { "s" }} ${if a.several { "some categories of `${a.y}` apart" } else { "low from high `${a.y}`" }} without a mistake, at least in some rows"
+        return Problem {
+            code: "separated", at: "--x", message: if predictors.len() > 1 { "these columns together $what. $who does most of it, so its odds ratio would be infinite" } else { "$who $what, so its odds ratio would be infinite" }
+            suggest: if p.category { "join groups, or `bstats crosstab --rows ${word(p.name)} --columns ${word(a.y)}` to see and test the counts" } else { "leave it out, or `bstats compare --value ${word(p.name)} --by ${word(a.y)}`" }
+        }
+    }
+    not_fitted(e, predictors, i, coefficients)
+}
+
+priv fn Sorts.told(s: Sorts, mut r: Report, name: str) {
+    let sizes = s.sizes()
+    r.words.push(Words { column: name.clone(), n: s.of.len(), missing: 0, distinct: s.names.len(), common: [Count { value: s.names[k].clone(), rows: sizes[k] } for k in 0..sizes.len()] })
+}
+
+/// How probable every category is at each `--at`.
+priv fn sorts_at(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, coefficients: u64, chances: [f64] -> Result<Vec<bstats.Estimate>, bstats.Error>) fails { Problem } {
+    for (text, xs) in asked(mut r, a, predictors, i, coefficients)? {
+        let all = match chances(xs) { .Ok(all) => all, .Err(e) => fail explained(e, "--at") }
+        r.predicted.push(Predicted { x: .None, at: text.clone(), chances: [CategoryChance { category: s.names[k].clone(), chance: all[k] } for k in 0..all.len()] })
+    }
+}
+
+/// The odds of a higher category, by proportional odds logistic regression.
+priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) fails { Problem } {
+    s.told(mut r, a.y)
+    let m = try { bstats.OrderedRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, i, columns.len()) }
+    let says = Wording { number: "Odds ratio of a higher ${a.y} for each 1 more of", groups: "Odds ratio of a higher ${a.y} by", to: "against", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "odds ratio" }
+    answer(mut r, a, m, says, predictors, i)?
+    let found = m.overall_test()
+    r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. Of two rows with a different ${a.y}, the higher one gets higher odds in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
+    r.ordered = .Some(OrderedModel { order: s.names.clone(), n: m.n, starts: [at_zero(x, m.coefficients, predictors, i) for x in m.starts], r_squared: m.r_squared, concordance: m.concordance })
+    // What a scale says is worth fewer rows the more of them have the same category (Whitehead).
+    let n = m.n.to_f64()
+    let worth = n - bstats.sum([x.to_f64() * x.to_f64() * x.to_f64() for x in m.sizes]) / (n * n)
+    if worth < (ROWS_EACH * m.coefficients.len()).to_f64() { r.note("few_rows", "${m.n} rows${if worth < 0.6 * n { ", of which many have the same `${a.y}`," } else { "" }} are few for ${counted(m.coefficients.len(), "coefficient")}. More would be better, because odds ratios come out too strong with fewer", "use fewer --x columns") }
+    note_not_corrected(mut r)
+    let unknown: Vec<str> = []
+    for p in predictors {
+        // A combination goes with the first of the two.
+        match (try m.steady_test([c for c in p.first..p.first + p.columns()])) {
+            .Ok(f) => if f.p < 0.05 / predictors.len().to_f64() { r.note("not_steady", "the odds ratio of `${p.name}` is not the same at every step of `${a.y}` (${p_text(f.p)}), so the one here is an average${if a.at.len() > 0 { ", and the chances of each category are off too" } else { "" }}", if a.interaction is .None && a.curve.len() == 0 { "--is ${word(s.names[s.names.len() - 1])} instead of --ordered for that one against all others, or --several for the odds of each category rather than another" } else { "" }) }
+            .Err(_) => unknown.push(p.name.clone())
+        }
+    }
+    if unknown.len() > 0 { r.note("steady_unknown", "there is too little data to tell if the odds ratio of ${listed(unknown)} is the same at every step of `${a.y}`, which --ordered takes for granted", "") }
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.OrderedRegression.fit(all, s.of)).ok() }
+    sorts_at(mut r, a, s, predictors, i, m.coefficients.len()) { xs => try m.chances_at(xs, a.level) }?
+}
+
+/// The odds of one category rather than the first, as a model by itself.
+priv struct Rather { m: bstats.CategoryRegression, of: u64 }
+
+/// The odds of each category rather than the first, by multinomial logistic regression.
+priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], columns: Vec<Vec<f64>>) fails { Problem } {
+    s.told(mut r, a.y)
+    let m = try { bstats.CategoryRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, .None, columns.len()) }
+    let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
+    let one_of = Rather { m: m.clone(), of: 1 }
+    for p in predictors {
+        let own: Vec<u64> = [c for c in p.first..p.first + p.columns()]
+        if predictors.len() > 1 {
+            let found = told(try m.together_test(own))?
+            r.categories.push(CategoryAnswer { says: "Any difference in ${a.y} with ${p.name}$equal: ${p_text(found.p)}", category: p.name.clone(), found: move found })
+        }
+        for k in 1..s.names.len() {
+            one_of.of = k
+            let what = "${a.y}=${s.names[k]} rather than ${s.names[0]}"
+            let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "", of: what.clone(), ratio: "odds ratio" }
+            for c in 0..own.len() {
+                let answer = one(says, p, c, change_in(one_of, [if j == own[c] { 1.0 } else { 0.0 } for j in 0..columns.len()], a.level, says, [p.clone()])?, "", equal)
+                answer.outcome = what.clone()
+                r.answers.push(answer)
+            }
+        }
+        note_overlap(mut r, p, told(try m.widening(own))?)
+    }
+    let found = m.overall_test()
+    r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. Each category is compared with ${s.names[0]}, and --reference ${word("${a.y}=${s.names[1]}")} would compare them with ${s.names[1]}", found: move found })
+    r.several = .Some(SeveralModel { against: s.names[0].clone(), of: [s.names[k].clone() for k in 1..s.names.len()], n: m.n, r_squared: m.r_squared })
+    let least: u64 = 0
+    for k in 0..m.sizes.len() { if m.sizes[k] < m.sizes[least] { least = k } }
+    if m.sizes[least] < ROWS_EACH * columns.len() { r.note("few_rows", "there ${if m.sizes[least] == 1 { "is" } else { "are" }} only ${counted(m.sizes[least], "row")} with ${a.y}=${s.names[least]} for ${counted(columns.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns, or join categories") }
+    note_not_corrected(mut r)
+    note_curved(mut r, predictors, .None, columns) { all => match (try bstats.CategoryRegression.fit(all, s.of)) { .Ok(whole) => .Some(Rather { m: whole, of: 1 }), .Err(_) => .None } }
+    // Curves don't work here yet.
+    for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--is with one of the categories instead of --several takes --curve" } }
+    sorts_at(mut r, a, s, predictors, .None, columns.len()) { xs => try m.chances_at(xs, a.level) }?
+}
+
+impl Fitted for bstats.OrderedRegression {
+    fn change(m: bstats.OrderedRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.OrderedRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.OrderedRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.OrderedRegression) -> u64 { m.coefficients.len() }
+}
+
+impl Fitted for Rather {
+    fn change(m: Rather, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.m.weighted_test(m.of, 0, weights, level: level)? }
+    /// For all categories at once.
+    fn part(m: Rather, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.m.together_test(at)? }
+    fn wider(m: Rather, at: [u64]) -> f64 fails { bstats.Error } { m.m.widening(at)? }
+    fn many(m: Rather) -> u64 { m.m.coefficients[0].len() }
+}

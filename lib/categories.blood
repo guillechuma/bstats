@@ -1,0 +1,176 @@
+/// How an outcome that is one of several categories depends on several others at once.
+namespace bstats
+
+/// The odds of each category rather than another from several predictors, for outcomes without an order, such as a species or a way to travel (multinomial
+/// logistic regression). For every category but the first, each coefficient is the change in the log of the odds of that one rather than
+/// the first for 1 more of its predictor, with the others equal.
+///
+///     // 0 is walking, 1 is by bus and 2 is by car.
+///     let r = bstats.CategoryRegression.fit([distance, age], travel)?
+///     r.odds_ratio_test(2, 1, 0)?.estimate.interval   // car rather than bus, for 1 more of distance
+///     r.together_test([0])?.p                         // whether distance matters at all
+///     r.chances_at([3.5, 40.0])?
+///
+/// Which one is first changes nothing but how the coefficients are told. [[OrderedRegression]] says more with fewer numbers when the categories have an order.
+/// Tests and intervals compare likelihoods, as in [[LogisticRegression]].
+@derive(Eq, Show)
+pub struct CategoryRegression {
+    /// For each category but the first, the changes in the log of its odds, one for each predictor.
+    pub coefficients: Vec<Vec<f64>>
+    /// For each category but the first, the log of its odds where all predictors are 0.
+    pub starts: Vec<f64>
+    /// The share of the surprise in the outcomes that the predictors take away (McFadden).
+    pub r_squared: f64
+    pub n: u64
+    /// How many rows have each category.
+    pub sizes: Vec<u64>
+    /// The log of the chance of all the outcomes, by the model.
+    pub log_likelihood: f64
+    priv model: Likelihood<Picks>
+}
+
+/// The category of each row, and how many there are besides the first. Each row has a log for every one of those: that of its odds rather than the first.
+@derive(Eq, Show)
+priv struct Picks { at: Vec<u64>, others: u64 }
+
+/// The chance of the first category and those of the others, and for each how much is left for the rest, which keeps its digits. Then the surprise when
+/// `picked` is the one.
+priv fn shares_of(logs: [f64], picked: u64) -> (Vec<f64>, Vec<f64>, f64) {
+    let top: f64 = 0.0
+    for l in logs { top = top.max(l) }
+    let weights: Vec<f64> = [(if k == 0 { 0.0 } else { logs[k - 1] } - top).exp() for k in 0..=logs.len()]
+    let others: Vec<f64> = [{ let s: f64 = 0.0; for l in 0..weights.len() { if l != k { s += weights[l] } }; s } for k in 0..weights.len()]
+    let all = weights[0] + others[0]
+    let own = if picked == 0 { 0.0 } else { logs[picked - 1] }
+    ([w / all for w in weights], [o / all for o in others], if own == top { std.f64.log1p(others[picked]) } else { all.ln() + (top - own) })
+}
+
+/// The products of every pair of columns, where each only has numbers for one of the logs of a row. `weigh` says how much a row counts for two of those logs.
+priv fn Picks.products(p: Picks, across: [Vec<f64>], weigh: (u64, u64) -> Vec<f64>) -> Vec<Vec<f64>> {
+    let m = p.others
+    let of = parts_in(across, m)
+    let own: Vec<Vec<f64>> = [[across[j][i * m + of[j]] for i in 0..p.at.len()] for j in 0..across.len()]
+    let weights: Vec<Vec<Vec<f64>>> = [[weigh(k, l) for l in 0..=k] for k in 0..m]
+    [[{
+        let (k, l) = (std.num.max(of[a], of[b]), std.num.min(of[a], of[b]))
+        let s: f64 = 0.0
+        for i in 0..weights[k][l].len() { s += own[a][i] * weights[k][l][i] * own[b][i] }
+        s
+    } for b in 0..=a] for a in 0..across.len()]
+}
+
+/// Where the log of a category is, for the row whose logs start here. The first category has none, since it stays where it is.
+priv fn log_at(first: u64, k: u64) -> Option<u64> { if k == 0 { .None } else { .Some(first + k - 1) } }
+
+impl Outcomes for Picks {
+    fn count(p: Picks) -> u64 { p.at.len() * p.others }
+    fn size(p: Picks) -> u64 { p.at.len() }
+    fn lead(p: Picks) -> u64 { p.others }
+    fn apart(p: Picks) -> u64 { p.others }
+    fn front(p: Picks) -> Vec<Vec<f64>> { fronts(p.at.len(), p.others) }
+    fn begin(p: Picks, level: f64) -> Vec<f64> { let sizes = sizes_of(p.at, p.others + 1); [(sizes[k].to_f64() / sizes[0].to_f64()).ln() for k in 1..sizes.len()] }
+    /// A coefficient for each category but the first.
+    fn widen(p: Picks, column: [f64]) -> Vec<Vec<f64>> { [[if i % p.others == k { column[i / p.others] } else { 0.0 } for i in 0..p.count()] for k in 0..p.others] }
+    fn rows(p: Picks, logs: [f64]) -> Vec<Row> {
+        let out: Vec<Row> = Vec.with_capacity(logs.len())
+        for i in 0..p.at.len() {
+            let (own, rest, surprise) = shares_of(logs[i * p.others..(i + 1) * p.others], p.at[i])
+            for k in 1..own.len() { out.push(Row { surprise: if k == 1 { surprise } else { 0.0 }, pull: if k == p.at[i] { rest[k] } else { -own[k] }, bend: own[k] }) }
+        }
+        out
+    }
+    fn bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
+        let m = p.others
+        let rest: Vec<f64> = []
+        for i in 0..p.at.len() { for x in shares_of(logs[i * m..(i + 1) * m], p.at[i]).1.view_of()[1..] { rest.push(x) } }
+        Bends.from_matrix(p.products(across) { k, l => [rows[i * m + k].bend * (if k == l { rest[i * m + k] } else { -rows[i * m + l].bend }) for i in 0..p.at.len()] })
+    }
+    /// These leave out that more of one category is less of the others, which only makes them larger.
+    fn safe_bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
+        Bends.from_matrix(p.products(across) { k, l => if k == l { [rows[i * p.others + k].bend.max(1.0e-6) for i in 0..p.at.len()] } else { [] } })
+    }
+    /// In every row, the category that it has goes up as much as any other.
+    fn turned(p: Picks, turn: [f64]) -> Turned {
+        let out = Turned { best: 0.0, worst: 0.0, up: .None, down: .None }
+        for i in 0..p.at.len() {
+            let first = i * p.others
+            let (own, low, high): (f64, f64, f64) = (if p.at[i] == 0 { 0.0 } else { turn[first + p.at[i] - 1] }, 0.0, 0.0)
+            let highest: u64 = 0
+            for k in 1..=p.others { let t = turn[first + k - 1]; low = low.min(t); if t > high { high = t; highest = k } }
+            out.best = out.best.max(own - low)
+            if own - high < out.worst { out.worst = own - high; out.up = log_at(first, p.at[i]); out.down = log_at(first, highest) }
+        }
+        out
+    }
+    /// Each row compares its own category with all others.
+    fn wishes(p: Picks) -> Vec<f64> { [if p.at[i / p.others] == i % p.others + 1 { p.others.to_f64() } else { -1.0 } for i in 0..p.count()] }
+}
+
+/// `columns` has a list for each predictor, and `ys` the category of each row, numbered from 0 without gaps. Needs at least 3 of
+/// those, as [[LogisticRegression]] is for 2, and more rows than there are coefficients for each. Fails like that one does.
+pub fn CategoryRegression.fit(columns: [Vec<f64>], ys: [u64]) -> CategoryRegression fails { Error } {
+    let n = ys.len()
+    if columns.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } } }
+    let sizes = categories_in(ys)?
+    if n < columns.len() + sizes.len() { fail .TooFew { need: columns.len() + sizes.len(), got: n } }
+    let m = sizes.len() - 1
+    let model = Likelihood.fit(columns, Picks { at: ys.to_vec(), others: m }, 0.0, surprise_of_sizes(sizes, n)) catch { e => fail of_predictor(e, m) }
+    let coefficients: Vec<Vec<f64>> = [[model.coefficients[j * m + k] for j in 0..columns.len()] for k in 0..m]
+    CategoryRegression { starts: [start_of(model.levels[k], coefficients[k], model.means) for k in 0..m], coefficients, r_squared: model.eased(), n, sizes, log_likelihood: -model.best.surprise(), model }
+}
+
+/// An error about one of the coefficients of a predictor, as one about the predictor.
+priv fn of_predictor(move e: Error, m: u64) -> Error {
+    match e { .Separated { at } => .Separated { at: at / m }, .TooFlat { at } => .TooFlat { at: at / m }, .Redundant { at } => .Redundant { at: at / m }, other => other }
+}
+
+/// How many times higher the odds of category `of` rather than `than` are for 1 more of the predictor at this position, when the others stay
+/// equal. The statistic is the signed root of the likelihood ratio.
+pub fn CategoryRegression.odds_ratio_test(r: CategoryRegression, of: u64, than: u64, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(of, than, only_at(at, r.model.means.len())?, o)? }
+
+/// The same for several changes at once: the odds ratio for this much more of each predictor, as in [[LogisticRegression.weighted_test]].
+pub fn CategoryRegression.weighted_test(r: CategoryRegression, of: u64, than: u64, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let (m, many) = (r.starts.len(), r.model.means.len())
+    for k in [of, than] { if k > m { fail .OutOfRange { name: "category", value: k.to_f64(), low: 0.0, high: m.to_f64() } } }
+    if weights.len() != many { fail .UnequalLengths { left: weights.len(), right: many } }
+    if of == than { fail .NoSpread }
+    let all = Vec.filled<f64>(many * m, 0.0)
+    for j in 0..many { if of > 0 { all[j * m + of - 1] = weights[j] }; if than > 0 { all[j * m + than - 1] = -weights[j] } }
+    r.model.ratio_test(all, .Multinomial, .OddsRatio, o) catch { e => fail of_predictor(e, m) }
+}
+
+/// Whether the category depends on any of the predictors at all.
+pub fn CategoryRegression.overall_test(r: CategoryRegression) -> Overall { r.model.compared(r.model.alone, r.model.coefficients.len(), .Multinomial) { x, _ => Effect.McFaddenRSquared(x) } }
+
+/// Whether the odds of any category depend on any of the predictors at these positions, when the others stay equal.
+pub fn CategoryRegression.together_test(r: CategoryRegression, at: [u64]) -> Overall fails { Error } {
+    let m = r.starts.len()
+    for i in at { check_predictor(i, r.model.means.len())? }
+    let (surprise, df) = r.model.without([at[i / m] * m + i % m for i in 0..at.len() * m], 0.0) catch { e => fail of_predictor(e, m) }
+    r.model.compared(surprise, df, .Multinomial) { x, _ => Effect.McFaddenRSquared(x) }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].
+pub fn CategoryRegression.widening(r: CategoryRegression, at: [u64]) -> f64 fails { Error } {
+    for i in at { check_predictor(i, r.model.means.len())? }
+    r.model.widening([i * r.starts.len() for i in at])?
+}
+
+/// The chance of each category where the predictors have these values. Together they are 1. The intervals take the log of the odds of
+/// each to be normal, and are each for one category by itself.
+pub fn CategoryRegression.chances_at(r: CategoryRegression, xs: [f64], level: f64 = 0.95) -> Vec<Estimate> fails { Error } {
+    let places = r.model.places_at(xs)?
+    let logs: Vec<f64> = [0.0]
+    for p in places { logs.push(dot(p, r.model.best.along)) }
+    // As logs all the way, so that a chance of nearly 0 or 1 has its interval too.
+    [{
+        let top = std.f64.NEG_INFINITY
+        for l in 0..logs.len() { if l != k { top = top.max(logs[l]) } }
+        // More of any category leaves less for the others, as much as it has a share in what those have together.
+        let rest: Vec<f64> = [if l == k { 0.0 } else { (logs[l] - top).exp() } for l in 0..logs.len()]
+        let all = sum(rest)
+        let turn: Vec<f64> = [sum([(if l + 1 == k { 1.0 } else { -rest[l + 1] / all }) * places[l][j] for l in 0..places.len()]) for j in 0..places[0].len()]
+        r.model.chance_near((logs[k] - top) - all.ln(), turn, level)?
+    } for k in 0..logs.len()]
+}

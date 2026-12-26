@@ -129,6 +129,44 @@ test "logistic regression" {
     }
 }
 
+test "regression of ordered categories" {
+    verify.property(seed: 61, trials: 700) { mut t =>
+        let n = 4 + t.pick(10)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let ys = grades(mut t, n)
+        t.show("columns", columns)
+        t.show("ys", ys)
+        t.show("options", o)
+        let r = (try bstats.OrderedRegression.fit(columns, ys)).ok() ?? return true
+        let at = numbers(mut t, columns.len())
+        t.show("at", at)
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(0, o)) && all_chances(try r.chances_at(at, o.level))
+            && match (try r.steady_test([0])) { .Ok(s) => s.p >= 0.0 && s.p <= 1.0 && s.statistic >= 0.0 && s.statistic.is_finite(), .Err(_) => true }
+    }
+}
+
+test "regression of categories without an order" {
+    verify.property(seed: 62, trials: 700) { mut t =>
+        let n = 4 + t.pick(10)
+        let (columns, o) = (table(mut t, 2, n), options(mut t))
+        let ys = grades(mut t, n)
+        t.show("columns", columns)
+        t.show("ys", ys)
+        t.show("options", o)
+        let r = (try bstats.CategoryRegression.fit(columns, ys)).ok() ?? return true
+        let at = numbers(mut t, columns.len())
+        t.show("at", at)
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(1, 0, 0, o)) && agreeing(try r.odds_ratio_test(2, 1, 0, o)) && all_chances(try r.chances_at(at, o.level))
+    }
+}
+
+/// Categories from 0 up to 2 or 3, mostly each of them.
+fn grades(mut t: std.Tape, n: u64) -> Vec<u64> { let most = 2 + t.pick(2); [if i <= most { i } else { t.uint_span(0, most) } for i in 0..n] }
+
+fn all_chances(r: Result<Vec<bstats.Estimate>, bstats.Error>) -> bool {
+    match r { .Ok(all) => all.all({ e => sane(e) && e.value >= 0.0 && e.value <= 1.0 }) && (bstats.sum([e.value for e in all]) - 1.0).abs() < 1.0e-9, .Err(_) => true }
+}
+
 test "regression of counts" {
     verify.property(seed: 21, trials: 2500) { mut t =>
         let n = t.pick(12)

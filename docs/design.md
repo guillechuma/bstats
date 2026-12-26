@@ -64,6 +64,10 @@ writes that sentence, because it is what people copy into reports.
 | Slopes that the data can't tell apart are an error | When two columns say the same inside every subject, their slopes have many equally likely answers. R's `lmer` gives one of them, which depends on where it starts |
 | Variation between subjects of 0 is an answer, and variation inside them of 0 is an error | The first means that they differ no more than chance would make them. The second leaves nothing to judge by, and R refuses it too. It is only possible when bases, slopes and lines together go through every row, so that is looked at first: far from the answer, rounding can make it look the most likely. In 12,913 random models a separate search with 18 digits agrees with all 918 refusals. Of 20 that were refused by mistake before and get an answer now, it refuses 4, with 9 rows each |
 | Fewer than half a degree of freedom is an error | An interval was up to 1e100 times as wide as the estimate, which says nothing |
+| Whether an odds ratio is the same at every step is a score test with expected bends | When it was, comparing likelihoods gave p below 0.05 in 5% to 23% of simulations and the bends that were seen in 7% to 15%. This had 4% to 6% |
+| `--ordered` needs every category, in order | An order can't be told from words, and a wrong guess gives a wrong answer that looks right |
+| Chances of one of several categories have intervals from the bend at the top | They depend on several logs at once, so there is no single sum whose likelihoods could be compared. As logs of odds they stay between 0 and 1 |
+| The errors of a mixed model of up to 60 rows come from all rows at once | The lines can take over nearly all that few rows say about a variance. Taking subjects out one by one then left a small difference of large numbers, and an interval was off in the 5th digit |
 | Mixed ratios work out the whole likelihood | The usual shortcut (Laplace, one place for the base of each subject) is off with few rows for each. Many evenly spaced places have it to 11 digits or more, against a separate calculation with 18 digits |
 | Their tests use Student's t and F with what is left of subjects or rows | In simulations without a difference a z-test had p < 0.05 in up to 14.5%, with 6 to 40 subjects. This had 1% to 6.7% for yes or no, counts and trials, for what differs between subjects and what changes inside them |
 | Counts of the same subject vary as much as measured there | The dispersion compares sums over all rows and not a mean of ratios (Pearson), which had 7% to 10% false alarms when events come in clumps, and this 5% to 7% |
@@ -157,7 +161,7 @@ fail with `extreme` outside of that instead of giving an answer that lost its di
 
 ## Not here yet
 
-Mixed ratios with several kinds of subject or slopes that vary, two categories by ranks, posteriors for regressions with several predictors, fitting beta and uniform distributions,
+Several categories with curves, interactions (when they have no order) or rows of the same subject, mixed ratios with several kinds of subject or slopes that vary, two categories by ranks, posteriors for regressions with several predictors, fitting beta and uniform distributions,
 uncertainty for the parameters of a fitted one, equivalence of proportions, and interactions with a curve. For waits: subjects that are seen from
 later on, predictors that change over time, and several kinds of event.
 Another regression that compares likelihoods needs an `Outcome` for `lib/likelihood.blood`, which says how surprising a
