@@ -77,7 +77,11 @@ struct PartsCase { hits: Vec<u64>, prior: Vec<f64>, level: f64, against: Option<
 @derive(std.Json)
 struct KnownCase { kind: str, a: Vec<f64>, b: Vec<f64>, events: Vec<u64>, exposure: Vec<f64>, prior: Vec<f64>, level: f64, against: f64, margin: Option<f64>, factor: Option<f64>, want: Vec<f64> }
 @derive(std.Json)
-struct Answers { mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct KindCase { of: Vec<u64>, varying: Vec<u64> }
+@derive(std.Json)
+struct MixedCase { name: str, columns: Vec<Vec<f64>>, values: Vec<f64>, subjects: Vec<KindCase>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, errors: Vec<f64>, whole: Vec<f64>, differ: Vec<Vec<f64>> }
+@derive(std.Json)
+struct Answers { mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -322,6 +326,28 @@ test "regressions of amounts match a solver with more digits" {
         let (all, some, at) = (r.overall_test()?, r.together_test(c.together)?, r.mean_at(c.q, c.level)?)
         let got = [r.intercept, r.r_squared, r.variation, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
+    }
+}
+
+test "mixed regressions match a solver with more digits" {
+    for c in answers()?.mixed {
+        let r = MixedRegression.fit(c.columns, c.values, [Subjects { of: s.of.clone(), varying: s.varying.clone() } for s in c.subjects])?
+        let o = TestOptions { tail: c.tail, level: c.level }
+        for i in 0..c.columns.len() {
+            let f = r.coefficient_test(i, o)?
+            assert near("${c.name} error $i", f.estimate.error ?? 0.0, c.errors[2 * i]) && near("${c.name} df $i", f.df ?? 0.0, c.errors[2 * i + 1])
+            assert matches("${c.name} predictor $i", f, c.each[i])
+        }
+        assert matches("${c.name} sum", r.weighted_test(c.weights, o)?, c.sum)
+        let (all, some, at) = (r.overall_test()?, r.together_test(c.together)?, r.mean_at(c.q, c.level)?)
+        let got = [r.intercept, r.residual_sd, r.log_likelihood, r.r_squared, r.r_squared_with_subjects, all.statistic, all.df2 ?? 0.0, all.p, some.statistic, some.df2 ?? 0.0, some.p, at.value, at.interval.low, at.interval.high]
+        for i in 0..got.len() { assert near("${c.name} number $i${if i == 7 || i == 10 { " p" } else { "" }}", got[i], c.whole[i]) }
+        for k in 0..c.subjects.len() {
+            let d = r.subjects[k]
+            let sizes: Vec<f64> = [d.sd, d.share]
+            for s in d.slopes { sizes.push(s.sd); sizes.push(s.with_base ?? 9.0) }
+            for i in 0..sizes.len() { assert near("${c.name} subjects $k number $i", sizes[i], c.differ[k][i]) }
+        }
     }
 }
 

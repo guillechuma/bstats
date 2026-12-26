@@ -173,6 +173,8 @@ pub struct InteractionAnswer {
     /// How much larger the difference is in the first group of the other category than in the second, when both
     /// categories have two groups.
     @std.Json(omit_empty) difference: Option<bstats.Finding>
+    /// With more groups than that, the same for each pair of them.
+    @std.Json(omit_empty) differences: Vec<Answer> = []
 }
 
 /// How well several predictors together give the chance of a yes. `intercept` is a log of odds.
@@ -288,6 +290,8 @@ pub struct Report {
     @std.Json(omit_empty) negative_binomial: Option<NegativeBinomialModel> = .None
     @std.Json(omit_empty) gamma: Option<GammaModel> = .None
     @std.Json(omit_empty) binomial: Option<BinomialModel> = .None
+    /// From `fit --subject`.
+    @std.Json(omit_empty) mixed: Option<MixedModel> = .None
     @std.Json(omit_empty) cox: Option<CoxModel> = .None
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
@@ -511,7 +515,7 @@ fn Report.to_text(r: Report) -> str {
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for x in r.normality { parts.push(x.says.clone()) }
     if r.spread is .Some(s) { parts.push(s.says.clone()) }
-    if r.interaction is .Some(i) { parts.push(i.says.clone()) }
+    if r.interaction is .Some(i) { parts.push(i.says.clone()); for d in i.differences { parts.push(d.says.clone()) } }
     for c in r.categories { parts.push(c.says.clone()) }
     for c in r.curves { parts.push(c.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }
@@ -523,6 +527,7 @@ fn Report.to_text(r: Report) -> str {
     if r.plan is .Some(p) { parts.push(p.says.clone()) }
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
     if r.mixture is .Some(m) { parts.push(m.to_text()) }
+    if r.mixed is .Some(m) { parts.push(m.says.clone()) }
     for p in r.predicted {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
         if p.waiting is .Some(e) { let wide = width_of(e); parts.push("At ${p.at}: ${percent_within(e.value, wide)} still without ${p.of} after ${given(p.after ?? 0.0)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }

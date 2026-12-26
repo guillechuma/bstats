@@ -28,8 +28,8 @@ priv const QUICK: str = """
 Say how large the difference is and how sure that is, not only whether p is low. For example:
 "Males are 683 g heavier on average (95% interval 526 to 841)".
 
-Data needs one row per observation and a header. Only `paired` and `repeated` take several rows for one subject, so choose one of them when
-there are more, for example with `--where event=death`. Every command takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
+Data needs one row per observation and a header. Only `paired`, `repeated` and `fit --subject` take several rows for one subject, so choose one of
+them when there are more, or keep one row for each, for example with `--where event=death`. Every command takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
 needed value are left out and counted. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
 
@@ -61,6 +61,10 @@ priv const CHOOSE: str = """
 | Do more of the same subjects pass, or say yes, than before? | `paired FILE --before first --after second --is yes` |
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
 | The same, when each measurement has its own row? | `repeated FILE --value score --subject id --time week`, or `paired` with those and `--before 0 --after 8` |
+| The same with gaps, uneven times, or other columns taken into account? | `fit FILE --y score --x week --x treatment --subject patient` |
+| Does the treatment change how fast it goes? | add `--interaction week,treatment --varying week`. `interaction` compares how fast, for each pair of treatments |
+| Rows belong together: pupils in a class, seeds on a plate, answers to the same question. What does a column do? | `fit FILE --y score --x method --subject class`, with `--subject` once for each such column |
+| How much of the variation is between patients, and how much inside them? | the same: `share` in `mixed` |
 | Do values look normally distributed? Do groups have the same spread? | `check FILE --value mass --by sex`, but not to choose a test |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
@@ -101,7 +105,11 @@ Watch out for:
 
 - **The same subject in several rows.** Tests take rows to be independent. Average each subject first, or
   use `paired` or `repeated`. Those take one column for each time, or one row for each measurement with
-  `--value`, `--subject` and `--time`.
+  `--value`, `--subject` and `--time`. `fit --subject` takes any number of rows for each, and other columns into account.
+- **`--subject` needs `--varying` when what x does can differ between subjects.** Without it, p for something that changes inside them, such as
+  `week`, was below 0.05 without a real effect in 23% of simulations where it did differ, and with it in 4% to 6%. A note says when the data shows it. What stays the
+  same for all rows of a subject, such as a treatment for each patient, needs no `--varying`, and only as many subjects count, not rows.
+- **`--subject` is for a sample of many.** For three hospitals that are all there is, use `--x hospital`.
 - **A difference in one group and none in another is not an interaction.** Low p for men and high p for women
   can happen by chance. `interaction` tests whether the two differences differ. A high p there doesn't show that
   they are the same either: finding an interaction as large as the difference itself takes about four times as
@@ -169,7 +177,7 @@ priv const REPORTS: str = """
 | `numbers` | A summary of each group or column that was used |
 | `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram`, `density` | From `describe`. `density` has the `height` of the smooth curve at each place in `at`, the same places for every group. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
-| `interaction` | From `compare` with two categories, or `fit --interaction`: whether what one does depends on the other. `difference` says by how much when that is one number. Read it first |
+| `interaction` | From `compare` with two categories, or `fit --interaction`: whether what one does depends on the other. `difference` says by how much when that is one number. With more groups, `differences` has it for each pair of them, from all rows together. Read it first |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
 | `normality` | From `check`, for each group. `statistic` is W, from 0 to 1 for a perfect fit. A low `p` means the values stray from a normal distribution, not by how much |
 | `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
@@ -199,6 +207,7 @@ priv const REPORTS: str = """
 | `poisson` | From `fit --counts`. How many `events`, what each count is `per`, and `dispersion`: how many times as much counts vary as independent events would |
 | `negative_binomial` | The same from `--spread negative-binomial`, with `clumping`: the variance of a count is its average + `clumping` × average², and the root of it is how much rates differ between rows that are alike. `dispersion` is compared with that, so around 1 it describes the counts |
 | `gamma` | From `fit --amounts`. `variation` is the standard deviation of rows that are alike in the columns, with their mean as the unit |
+| `mixed` | From `fit --subject`. `subjects` has, for each of those columns, how many there are (`count`), the standard deviation between them (`sd`), and which `share` of what the columns leave that is (intraclass correlation). `slopes` has how much what x does differs, and `with_base`, its correlation with how high they are at the mean of x. `residual_sd` is what still differs inside them. `r_squared` is for the columns alone, `r_squared_with_subjects` for both |
 | `binomial` | From `fit --of`. All `hits` and `trials`, and `dispersion`: how many times as much rows vary as they would with independent trials |
 | `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
 | `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
@@ -220,7 +229,8 @@ ratios, rate ratios, mean ratios and hazard ratios 1 is no difference.
   with and without the columns, and of independent events with every average equal to its count. With `--spread negative-binomial`, clumps take a part of it as
   well, so it is lower than the default one for the same data, and than R's `1 - deviance / null.deviance`, which takes the clumps as known.
 - `event_r_squared`: about the share of the variation in hazards that the groups, or the columns, account for.
-- `partial_r_squared`: the share of the variation left by the other columns that this one accounts for.
+- `partial_r_squared`: the share of the variation left by the other columns that this one accounts for. With `--subject`, variation between subjects counts as
+  left, so what only changes inside them has a low one, however sure it is.
 - `omega_squared`, `epsilon_squared`: the share of the variation, or of the variation in ranks, that the
   groups account for.
 - `partial_omega_squared`: the same with two categories, out of the variation that the rest leaves.
@@ -293,8 +303,16 @@ priv const METHODS: str = """
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
 - **fit --interaction** adds the products of two columns. The answers are about the first one, inside each group of the
   second, or at its quartiles when it has numbers. All rows count for each of them, so they are not the same as fitting parts of the file.
+  To compare two groups of three, read `differences` in `interaction`, and don't leave the third out with `--where`: how much subjects differ is known less well then.
 - **fit --curve** is a natural cubic spline with 4 knots at the places Harrell advises, so it is straight at both ends. Without it, a note
   says when a curve would fit clearly better.
+- **fit --subject** is a linear mixed model, by restricted likelihood (REML), with the degrees of freedom and errors of Kenward and Roger, as in R's
+  `lmer` with `pbkrtest`. In simulations without a difference, p for a treatment of whole subjects was below 0.05 4% to 5% of the time with 6 to 40 subjects,
+  and 25% to 31% when it was left out that rows belong together. Several `--subject` can lie inside each other, such as pupil and class, or cross, such as
+  person and question. Give those inside others names that are different everywhere, not 1 to 20 in each class. Only the first can have `--varying`, and a note says
+  when it seems to belong to another one. With `--curve` for the same column, `--varying` lets each subject go up or down more than the curve for all. Subjects are
+  taken to differ by a normal distribution. The log-likelihood is the restricted one, so R's `anova`, which fits again without it, has other numbers.
+  `--at` gives the mean over all subjects, and not a single value. There is none yet for `--is`, `--counts`, `--amounts`, `--of` or `--event`.
 - **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
   programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
 - **fit --counts** is Poisson regression that measures how much counts vary (quasi-Poisson), with Student's t and F. It
@@ -373,6 +391,7 @@ The parts the tests are made of are there to build with:
 | `judge` | An interval and p-value from any estimate, its error and a distribution |
 | `Line` | A straight line, its slope and what it predicts |
 | `Regression` | The same from several columns, with tests of one, of some, and of all |
+| `MixedRegression` | The same when rows of a subject are alike, for one or more kinds of `Subjects`, with how much those and their slopes differ |
 | `Curve` | Columns that let any of the regressions follow a curve, with the weights for the difference between two places |
 | `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
 | `PoissonRegression` | How often something happens from several columns, with rate ratios, an exposure and the same tests. `expected` has the average of each row |

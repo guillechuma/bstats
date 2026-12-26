@@ -1,0 +1,760 @@
+/// How a number depends on several others, when rows that belong together are alike (mixed models).
+namespace bstats
+
+/// Which rows belong together, because they are of the same patient, school or plate.
+///
+///     bstats.Subjects { of: patient, varying: [0] }
+@derive(Eq, Show)
+pub struct Subjects {
+    /// For each row a number that says which subject it is of.
+    pub of: Vec<u64>
+    /// Positions of the predictors whose slope differs from subject to subject too, and not only the base.
+    pub varying: Vec<u64> = []
+}
+
+/// How much subjects differ, besides what the predictors say.
+@derive(Eq, Show)
+pub struct Differing {
+    /// How many subjects there are.
+    pub count: u64
+    /// The standard deviation of their bases, where the predictors that vary are at their mean. 0 when they differ no more than chance does.
+    pub sd: f64
+    /// The share of the variation that the predictors leave which is between these subjects: how alike two rows of the same one are.
+    pub share: f64
+    pub slopes: Vec<VaryingSlope>
+}
+
+/// How much a slope differs from subject to subject.
+@derive(Copy, Eq, Show)
+pub struct VaryingSlope {
+    /// Which predictor it is of.
+    pub at: u64
+    pub sd: f64
+    /// The correlation of the slopes with the bases. Missing when either doesn't differ.
+    pub with_base: Option<f64>
+}
+
+/// y from several predictors, when rows of the same subject are alike. Each subject has a base of its own, which comes from a normal
+/// distribution, and can have slopes of its own.
+///
+///     let r = bstats.MixedRegression.fit([week], pain, [bstats.Subjects { of: patient }])?
+///     r.coefficient_test(0)?.estimate.interval
+///
+/// Several kinds of subjects can be inside each other, such as classes in schools, or cross each other, such as readers and
+/// texts. How much they differ is found by restricted maximum likelihood (REML), and errors and degrees of freedom are those of
+/// Kenward and Roger, which hold with few subjects too.
+@derive(Eq, Show)
+pub struct MixedRegression {
+    /// One for each predictor, in the order they were given.
+    pub coefficients: Vec<f64>
+    /// y where all predictors are 0.
+    pub intercept: f64
+    /// The typical distance of values from those of their own subject.
+    pub residual_sd: f64
+    /// For each kind of subjects, in the order they were given.
+    pub subjects: Vec<Differing>
+    /// The share of the variation in y that the predictors account for together (marginal R², Nakagawa and Schielzeth).
+    pub r_squared: f64
+    /// The same with the differences between subjects (conditional R²).
+    pub r_squared_with_subjects: f64
+    /// The log of the restricted likelihood. Only comparable between fits with the same predictors.
+    pub log_likelihood: f64
+    pub n: u64
+    priv means: Vec<f64>
+    priv shape: Orthogonal
+    priv scale: f64
+    /// The variance that the predictors leave, between subjects and inside them, in units of `scale`.
+    priv rest: f64
+    priv doubt: Doubt
+}
+
+/// How sure the coefficients are, along the directions of the predictors with the intercept first. `plain` would be right if it were
+/// known how much subjects differ, `wider` allows for not knowing it, `turns` says how `plain` changes with each variance, and
+/// `loose` how unsure those are.
+@derive(Eq, Show)
+priv struct Doubt { plain: Vec<Vec<f64>>, wider: Vec<Vec<f64>>, turns: Vec<Vec<Vec<f64>>>, loose: Vec<Vec<f64>> }
+
+/// The rows of one subject of the first kind. `root` is what the base and the slopes do along the directions these rows can tell apart,
+/// and `parts` how much of each direction the columns `at` have.
+@derive(Eq)
+priv struct Bunch { root: Vec<Vec<f64>>, at: Vec<u64>, parts: Vec<Vec<f64>> }
+
+/// Everything about the data that the likelihood needs. The columns are the subjects of all other kinds, the directions of the predictors,
+/// and y. `inside` has the products of what is left of every two of them inside the subjects of the first kind.
+@derive(Eq)
+priv struct Layout { bunches: Vec<Bunch>, inside: Vec<f64>, wide: u64, kinds: Vec<u64>, fixed: u64, tall: u64, own: u64, free: f64 }
+
+/// A number, or a table of them, with how it changes with each variance, and how that changes with each other one. `pairs` says which two each of
+/// the last ones is about.
+priv struct Bent { many: u64, pairs: Vec<(u64, u64)> }
+
+/// The likelihood, as minus twice its log, and the products of the predictors that the errors come from.
+priv struct Weighed { surprise: Vec<f64>, volume: Vec<f64>, among: Vec<Vec<f64>>, with_y: Vec<f64>, left: f64 }
+
+/// More subjects than this, of all kinds but the largest one, take too long.
+pub const MOST_CROSSED: u64 = 500
+
+/// `columns` has a list for each predictor. At most one kind of subjects can have slopes that vary. Fails with `.Inseparable` when there is no telling how much subjects differ, as when each one
+/// has a single row.
+pub fn MixedRegression.fit(columns: [Vec<f64>], ys: [f64], subjects: [Subjects]) -> MixedRegression fails { Error } {
+    let many = columns.len()
+    if many == 0 || subjects.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { check_pairs(c, ys, many + 2)? }
+    check_to_square(ys, 1)?
+    let n = ys.len()
+    let of: Vec<Vec<u64>> = []
+    let counts: Vec<u64> = []
+    for k in 0..subjects.len() {
+        if subjects[k].of.len() != n { fail .UnequalLengths { left: subjects[k].of.len(), right: n } }
+        let (places, count) = numbered(subjects[k].of)
+        if count < 2 { fail .TooFew { need: 2, got: count } }
+        if count == n { fail .Inseparable { at: k } }
+        for v in subjects[k].varying { check_predictor(v, many)? }
+        of.push(move places)
+        counts.push(count)
+    }
+    // The largest kind goes first, as its subjects can be looked at one at a time. So does one with slopes.
+    let first: u64 = 0
+    let sloped = [k for k in 0..subjects.len() if subjects[k].varying.len() > 0]
+    if sloped.len() > 1 { fail .OutOfRange { name: "kinds of subjects with varying slopes", value: sloped.len().to_f64(), low: 0.0, high: 1.0 } }
+    for k in 1..counts.len() { if counts[k] > counts[first] { first = k } }
+    if sloped.len() == 1 { first = sloped[0] }
+    let others: Vec<u64> = [k for k in 0..subjects.len() if k != first]
+    let crossed: u64 = 0
+    for k in others { crossed += counts[k] }
+    if crossed > MOST_CROSSED { fail .OutOfRange { name: "subjects besides the largest kind", value: crossed.to_f64(), low: 0.0, high: MOST_CROSSED.to_f64() } }
+
+    let (centered, means, noise) = around_means(columns)?
+    let shape = Orthogonal.from_columns(centered, noise)?
+    let (plain_intercept, plain, residuals) = settle(shape, columns, means, ys)
+    let whole = Moments.from_slice(ys)?
+    let scale = (squares(residuals) / n.to_f64()).sqrt()
+    let size = whole.least.abs().max(whole.most.abs())
+    for j in 0..many { size += plain[j].abs() * (means[j].abs() + (shape.length_of(j) / n.to_f64().sqrt())) }
+    if scale <= 8.0 * std.f64.EPSILON * size { fail .NoSpread }
+    // The slopes in standard deviations around the mean, which doesn't change what they can be.
+    let spreads: Vec<f64> = [shape.length_of(v) / n.to_f64().sqrt() for v in subjects[first].varying]
+    let slopes: Vec<Vec<f64>> = [[x / spreads[j] for x in centered[subjects[first].varying[j]]] for j in 0..spreads.len()]
+    let l = laid_out(of[first], counts[first], slopes, [of[k].clone() for k in others], [counts[k] for k in others], shape, [x / scale for x in residuals])
+    // Bases and slopes that fit every row leave nothing to tell chance by.
+    if l.free <= 0.0 { fail .Inseparable { at: first } }
+    let found = l.most_likely()?
+    let b = bends_of(found.len())
+    // Bases and slopes that go together are hard to tell apart, and along the axes of what they have in common they don't.
+    let (axes, straight, w, variances) = l.finished(found, b)
+    let doubt = match w.doubt(b, l.fixed) { .Ok(d) => d, .Err(v) => fail .Inseparable { at: if v <= l.own { first } else { others[v - l.own - 1] } } }
+    // What the lines change now that rows count differently.
+    let more = [scale * dot(row, w.with_y) for row in doubt.plain]
+    let steps = shape.solve(more[1..].to_vec())
+    let lift = Sum.new()
+    lift.push(plain_intercept)
+    lift.push(more[0] / n.to_f64().sqrt())
+    for j in 0..many { lift.push_product(-steps[j], means[j]) }
+    let coefficients = [plain[j] + steps[j] for j in 0..many]
+
+    let told = squares([{ let s = Sum.new(); for j in i..many { s.push_product(shape.down[j][i], coefficients[j]) }; s.total() } for i in 0..many]) / (n - 1).to_f64()
+    let unit = scale * scale
+    let width = slopes.len() + 1
+    let between = Vec.filled<f64>(subjects.len(), 0.0)
+    for i in 0..width { for j in 0..=i {
+        let common = if i == 0 { 1.0 } else if j == 0 { 0.0 } else { dot(slopes[i - 1], slopes[j - 1]) / n.to_f64() }
+        between[first] += unit * variances[1 + i * (i + 1) / 2 + j] * common * (if i == j { 1.0 } else { 2.0 })
+    } }
+    for k in 0..others.len() { between[others[k]] = unit * variances[l.own + k + 1] }
+    let left = unit * variances[0]
+    let apart = sum(between)
+    let base = variances[1].sqrt()
+    let differing: Vec<Differing> = [Differing {
+        count: counts[k], sd: scale * (if k == first { base } else { between[k].sqrt() / scale }), share: between[k] / (apart + left)
+        slopes: if k == first { [{
+            let sd = variances[1 + (j + 1) * (j + 2) / 2 + j + 1].sqrt()
+            VaryingSlope { at: subjects[k].varying[j], sd: scale * sd / spreads[j], with_base: if sd * base > 0.0 { .Some((variances[1 + (j + 1) * (j + 2) / 2] / sd / base).max(-1.0).min(1.0)) } else { .None } }
+        } for j in 0..slopes.len()] } else { [] }
+    } for k in 0..subjects.len()]
+    let long = Sum.new()
+    long.push(w.surprise[0])
+    long.push((n - l.fixed).to_f64() * (std.f64.TAU.ln() + 2.0 * scale.ln()))
+    long.push(n.to_f64().ln())
+    for j in 0..many { long.push(2.0 * shape.down[j][j].ln()) }
+    MixedRegression {
+        coefficients, intercept: lift.total(), residual_sd: left.sqrt(), subjects: differing
+        r_squared: told / (told + apart + left), r_squared_with_subjects: (told + apart) / (told + apart + left)
+        log_likelihood: -0.5 * long.total(), n, means, shape, scale, rest: (apart + left) / unit, doubt
+    }
+}
+
+/// Numbers from 0 for the subjects, and how many there are.
+priv fn numbered(of: [u64]) -> (Vec<u64>, u64) {
+    let seen: Map<u64, u64> = Map.new()
+    let out: Vec<u64> = Vec.with_capacity(of.len())
+    for s in of {
+        let at = seen.get(s) ?? seen.len()
+        if at == seen.len() { seen.insert(s, at) }
+        out.push(at)
+    }
+    (out, seen.len())
+}
+
+priv fn laid_out(of: [u64], count: u64, slopes: [Vec<f64>], others: [Vec<u64>], counts: [u64], shape: Orthogonal, y: [f64]) -> Layout {
+    let n = of.len()
+    let kinds: Vec<u64> = []
+    let starts: Vec<u64> = []
+    for k in 0..counts.len() { starts.push(kinds.len()); for _ in 0..counts[k] { kinds.push(k) } }
+    let crossed = kinds.len()
+    let fixed = shape.across.len() + 1
+    let wide = crossed + fixed + 1
+    let inside = Vec.filled<f64>(wide * wide, 0.0)
+    let rows: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for i in 0..n { rows[of[i]].push(i) }
+    let bunches: Vec<Bunch> = []
+    let free = n.to_f64()
+    let flat = 1.0 / n.to_f64().sqrt()
+    for mine in rows {
+        // Directions of the base and the slopes inside these rows. One that they can't tell from those before it is left out.
+        let ways: Vec<Vec<f64>> = [Vec.filled<f64>(mine.len(), 1.0 / mine.len().to_f64().sqrt())]
+        let root: Vec<Vec<f64>> = [[mine.len().to_f64().sqrt()]]
+        for z in slopes {
+            let own: Vec<f64> = [z[i] for i in mine]
+            let long = squares(own).sqrt()
+            let shares: Vec<f64> = [0.0 for _ in ways]
+            for _ in 0..2 { for d in 0..ways.len() {
+                let part = dot(ways[d], own)
+                shares[d] += part
+                for i in 0..own.len() { own[i] -= part * ways[d][i] }
+            } }
+            let rest = squares(own).sqrt()
+            for d in 0..ways.len() { root[d].push(shares[d]) }
+            if rest > 1.0e-10 * long.max(1.0) {
+                let line = Vec.filled<f64>(root[0].len(), 0.0)
+                line[root[0].len() - 1] = rest
+                root.push(move line)
+                ways.push([x / rest for x in own])
+            }
+        }
+        free -= ways.len().to_f64()
+        // The columns that these rows have anything of: first the other subjects, and then all predictors and y.
+        let place: Map<u64, u64> = Map.new()
+        let at: Vec<u64> = []
+        for k in 0..others.len() { for i in mine { let c = starts[k] + others[k][i]; if (place.get(c) ?? wide) == wide { place.insert(c, at.len()); at.push(c) } } }
+        let some = at.len()
+        let full: Vec<Vec<f64>> = [Vec.filled<f64>(mine.len(), flat)]
+        for q in shape.across { full.push([q[i] for i in mine]) }
+        full.push([y[i] for i in mine])
+        for c in crossed..wide { at.push(c) }
+        let parts: Vec<Vec<f64>> = []
+        for w in ways {
+            let line = Vec.filled<f64>(some, 0.0)
+            for k in 0..others.len() { for i in 0..mine.len() { line[place.get(starts[k] + others[k][mine[i]]) ?? 0] += w[i] } }
+            for f in full { line.push(dot(w, f)) }
+            parts.push(move line)
+        }
+        for f in 0..full.len() { for d in 0..ways.len() { let part = parts[d][some + f]; for i in 0..mine.len() { full[f][i] -= part * ways[d][i] } } }
+        for a in 0..full.len() { for b in 0..=a { inside[(crossed + a) * wide + crossed + b] += dot(full[a], full[b]) } }
+        for k in 0..others.len() { for i in 0..mine.len() {
+            let c = starts[k] + others[k][mine[i]]
+            for f in 0..full.len() { inside[(crossed + f) * wide + c] += full[f][i] }
+            for o in 0..others.len() { let c2 = starts[o] + others[o][mine[i]]; if c2 <= c { inside[c * wide + c2] += 1.0 } }
+        } }
+        for a in 0..some { for b in 0..some { if at[b] <= at[a] { for d in 0..ways.len() { inside[at[a] * wide + at[b]] -= parts[d][a] * parts[d][b] } } } }
+        bunches.push(Bunch { root: move root, at: move at, parts: move parts })
+    }
+    let width = slopes.len() + 1
+    Layout { bunches: move bunches, inside: move inside, wide, kinds: move kinds, fixed, tall: n, own: width * (width + 1) / 2, free }
+}
+
+priv fn bends_of(many: u64) -> Bent {
+    let pairs: Vec<(u64, u64)> = []
+    for a in 0..many { for b in a..many { pairs.push((a, b)) } }
+    Bent { many, pairs: move pairs }
+}
+
+/// The value, its slopes and its bends.
+priv fn Bent.layers(b: Bent) -> u64 { 1 + b.many + b.pairs.len() }
+
+/// 1 over a number.
+priv fn Bent.inverse(b: Bent, d: [f64]) -> Vec<f64> {
+    let one = 1.0 / d[0]
+    let out: Vec<f64> = [one]
+    if d.len() == 1 { return out }
+    for a in 0..b.many { out.push(-d[1 + a] * one * one) }
+    for k in 0..b.pairs.len() { let (p, q) = b.pairs[k]; out.push((2.0 * d[1 + p] * d[1 + q] * one - d[1 + b.many + k]) * one * one) }
+    out
+}
+
+/// Adds the log of a number.
+priv fn Bent.add_ln(b: Bent, d: [f64], mut to: Vec<f64>) {
+    to[0] += d[0].ln()
+    if d.len() == 1 { return }
+    for a in 0..b.many { to[1 + a] += d[1 + a] / d[0] }
+    for k in 0..b.pairs.len() { let (p, q) = b.pairs[k]; to[1 + b.many + k] += (d[1 + b.many + k] - d[1 + p] * d[1 + q] / d[0]) / d[0] }
+}
+
+/// Two numbers times each other.
+priv fn Bent.times(b: Bent, x: [f64], y: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = [x[0] * y[0]]
+    if x.len() == 1 { return out }
+    for a in 1..=b.many { out.push(x[0] * y[a] + x[a] * y[0]) }
+    for k in 0..b.pairs.len() { let (p, q) = b.pairs[k]; let t = 1 + b.many + k; out.push(x[0] * y[t] + x[t] * y[0] + x[1 + p] * y[1 + q] + x[1 + q] * y[1 + p]) }
+    out
+}
+
+/// Takes what column `k` accounts for, times `by`, out of all columns after it.
+priv fn Bent.cleared(b: Bent, mut s: Vec<Vec<f64>>, wide: u64, k: u64, by: [f64]) {
+    let layers = by.len()
+    let col: Vec<Vec<f64>> = [[s[t][i * wide + k] for i in k + 1..wide] for t in 0..layers]
+    let some: Vec<u64> = [i for i in 0..wide - k - 1 if (for t in 0..layers { if col[t][i] != 0.0 { break true } } else { false })]
+    let own: Vec<Vec<f64>> = [Vec.filled<f64>(wide - k - 1, 0.0) for _ in 0..layers]
+    for i in some { let x = b.times([col[t][i] for t in 0..layers], by); for t in 0..layers { own[t][i] = x[t] } }
+    for i in some {
+        let row = (i + k + 1) * wide + k + 1
+        let x = own[0][i]
+        for j in some { if j > i { break }; s[0][row + j] -= x * col[0][j] }
+        if layers == 1 { continue }
+        for a in 1..=b.many { let xa = own[a][i]; for j in some { if j > i { break }; s[a][row + j] -= x * col[a][j] + xa * col[0][j] } }
+        for h in 0..b.pairs.len() {
+            let (p, q) = b.pairs[h]
+            let t = 1 + b.many + h
+            let (xt, xp, xq) = (own[t][i], own[1 + p][i], own[1 + q][i])
+            for j in some { if j > i { break }; s[t][row + j] -= x * col[t][j] + xt * col[0][j] + xp * col[1 + q][j] + xq * col[1 + p][j] }
+        }
+    }
+}
+
+/// How each variance of the first kind changes what the rows of a bunch have in common.
+priv fn Bunch.turned(u: Bunch, own: u64) -> Vec<Vec<Vec<f64>>> {
+    let r = u.root.len()
+    let out: Vec<Vec<Vec<f64>>> = [[[if i == j { 1.0 } else { 0.0 } for j in 0..r] for i in 0..r]]
+    let (a, b): (u64, u64) = (0, 0)
+    for _ in 0..own {
+        out.push([[u.root[i][a] * u.root[j][b] + (if a == b { 0.0 } else { u.root[i][b] * u.root[j][a] }) for j in 0..r] for i in 0..r])
+        if a == b { a += 1; b = 0 } else { b += 1 }
+    }
+    out
+}
+
+/// The inverse of a small matrix with two mirrored halves, and the log of its volume.
+priv fn undo(m: [Vec<f64>]) -> (Vec<Vec<f64>>, f64) {
+    if m.len() == 1 { return ([[1.0 / m[0][0]]], m[0][0].ln()) }
+    let b = Bends.from_matrix(m)
+    let ln: f64 = 0.0
+    for i in 0..m.len() { ln += 2.0 * b.down[i][i].ln() }
+    ([b.solve([if i == j { 1.0 } else { 0.0 } for j in 0..m.len()]) for i in 0..m.len()], ln)
+}
+
+priv fn multiplied(a: [Vec<f64>], b: [Vec<f64>]) -> Vec<Vec<f64>> { [[{ let s: f64 = 0.0; for k in 0..b.len() { s += line[k] * b[k][j] }; s } for j in 0..b[0].len()] for line in a] }
+
+priv fn trace_of(a: [Vec<f64>], b: [Vec<f64>]) -> f64 { let s: f64 = 0.0; for i in 0..a.len() { for j in 0..b.len() { s += a[i][j] * b[j][i] } }; s }
+
+/// How likely the data is with these variances: that of the residuals, of the first kind of subjects, and of the others.
+priv fn Layout.weighed(l: Layout, v: [f64], b: Bent, layers: u64) -> Weighed {
+    let wide = l.wide
+    let s: Vec<Vec<f64>> = [Vec.filled<f64>(0, 0.0) for _ in 0..layers]
+    let volume = Vec.filled<f64>(layers, 0.0)
+    let sure = 1.0 / v[0]
+    for t in 0..layers {
+        // Only the residual variance matters inside a subject, and comes first among the pairs.
+        let by = if t == 0 { sure } else if t == 1 { -sure * sure } else if t == 1 + b.many { 2.0 * sure * sure * sure } else { 0.0 }
+        s[t] = if by == 0.0 { Vec.filled<f64>(wide * wide, 0.0) } else { [x * by for x in l.inside] }
+    }
+    volume[0] += l.free * v[0].ln()
+    if layers > 1 { volume[1] += l.free * sure; volume[1 + b.many] -= l.free * sure * sure }
+    for u in l.bunches {
+        let r = u.root.len()
+        let turns = u.turned(l.own)
+        let common: Vec<Vec<f64>> = [[{ let x: f64 = 0.0; for a in 0..turns.len() { x += v[a] * turns[a][i][j] }; x } for j in 0..r] for i in 0..r]
+        let (k, ln) = undo(common)
+        volume[0] += ln
+        for t in 0..layers {
+            let table: Vec<Vec<f64>> = if t == 0 { [line.clone() for line in k] } else if t <= b.many {
+                if t - 1 > l.own { continue }
+                let one = multiplied(k, turns[t - 1])
+                volume[t] += one_trace(one)
+                [[-x for x in line] for line in multiplied(one, k)]
+            } else {
+                let (p, q) = b.pairs[t - 1 - b.many]
+                if q > l.own { continue }
+                let (one, two) = (multiplied(k, turns[p]), multiplied(k, turns[q]))
+                volume[t] -= trace_of(one, two)
+                let there = multiplied(multiplied(one, two), k)
+                [[there[i][j] + there[j][i] for j in 0..r] for i in 0..r]
+            }
+            for d in 0..r {
+                let line: Vec<f64> = [{ let x: f64 = 0.0; for e in 0..r { x += table[d][e] * u.parts[e][i] }; x } for i in 0..u.at.len()]
+                for i in 0..u.at.len() {
+                    let (row, x) = (u.at[i] * wide, line[i])
+                    for j in 0..u.at.len() { if u.at[j] <= u.at[i] { s[t][row + u.at[j]] += x * u.parts[d][j] } }
+                }
+            }
+        }
+    }
+    let crossed = l.kinds.len()
+    for k in 0..crossed {
+        let (g, at) = (v[l.own + 1 + l.kinds[k]], l.own + 2 + l.kinds[k])
+        let own: Vec<f64> = [s[t][k * wide + k] for t in 0..layers]
+        let size: Vec<f64> = if layers == 1 { [g] } else { [if t == 0 { g } else if t == at { 1.0 } else { 0.0 } for t in 0..layers] }
+        let pivot = b.times(size, own)
+        pivot[0] += 1.0
+        b.add_ln(pivot, mut volume)
+        b.cleared(mut s, wide, k, b.times(size, b.inverse(pivot)))
+    }
+    let last = wide - 1
+    let among: Vec<Vec<f64>> = [[{ let (a, c) = (at / l.fixed, at % l.fixed); s[t][(crossed + std.num.max(a, c)) * wide + crossed + std.num.min(a, c)] } for at in 0..l.fixed * l.fixed] for t in 0..layers]
+    let with_y: Vec<f64> = [s[0][last * wide + crossed + a] for a in 0..l.fixed]
+    let surprise = volume.clone()
+    for k in crossed..last {
+        let pivot: Vec<f64> = [s[t][k * wide + k] for t in 0..layers]
+        b.add_ln(pivot, mut surprise)
+        b.cleared(mut s, wide, k, b.inverse(pivot))
+    }
+    for t in 0..layers { surprise[t] += s[t][last * wide + last] }
+    Weighed { surprise, volume: move volume, among: move among, with_y: move with_y, left: s[0][last * wide + last] }
+}
+
+priv fn one_trace(a: [Vec<f64>]) -> f64 { let s: f64 = 0.0; for i in 0..a.len() { s += a[i][i] }; s }
+
+/// The variances from numbers without limits: the log of the residual standard deviation, a triangle whose product with its mirror image
+/// is what base and slopes have in common, and a standard deviation for each other kind.
+priv fn Layout.variances(l: Layout, at: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = [(2.0 * at[0]).exp()]
+    for (i, j) in corners(l.own) { let s: f64 = 0.0; for k in 0..=j { s += at[corner(i, k)] * at[corner(j, k)] }; out.push(s) }
+    for k in 1 + l.own..at.len() { out.push(at[k] * at[k]) }
+    out
+}
+
+/// Where row `i` and column `j` of the triangle is among all numbers.
+priv fn corner(i: u64, j: u64) -> u64 { 1 + i * (i + 1) / 2 + j }
+
+priv fn corners(own: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (i, j): (u64, u64) = (0, 0)
+    for _ in 0..own { out.push((i, j)); if i == j { i += 1; j = 0 } else { j += 1 } }
+    out
+}
+
+/// How the variances change with those numbers.
+priv fn Layout.slopes_of(l: Layout, at: [f64]) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = [Vec.filled<f64>(at.len(), 0.0) for _ in at]
+    out[0][0] = 2.0 * (2.0 * at[0]).exp()
+    for (i, j) in corners(l.own) { for k in 0..=j { out[corner(i, j)][corner(i, k)] += at[corner(j, k)]; out[corner(i, j)][corner(j, k)] += at[corner(i, k)] } }
+    for k in 1 + l.own..at.len() { out[k][k] = 2.0 * at[k] }
+    out
+}
+
+/// The variances with the highest restricted likelihood.
+priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
+    let more = if l.kinds.len() == 0 { 0u64 } else { l.kinds[l.kinds.len() - 1] + 1 }
+    let many = 1 + l.own + more
+    let b = bends_of(many)
+    let none = Bent { many: 0, pairs: [] }
+    let open = (l.tall - l.fixed).to_f64()
+    // A wide net: how much each kind of subjects differs, next to the residuals.
+    let net: Vec<f64> = [0.1, 1.0, 15.0]
+    let tries: u64 = 1
+    for _ in 0..std.num.min(more + corners(l.own).filter({ c => c.0 == c.1 }).len(), 4) { tries *= 3 }
+    let (caught, edges): (Vec<(f64, Vec<f64>)>, Vec<(f64, Vec<f64>)>) = ([], [])
+    for t in 0..tries + EDGES.len() {
+        let here = Vec.filled<f64>(many, 0.0)
+        let code = t
+        for (i, j) in corners(l.own) { if i == j { here[corner(i, j)] = net[code % 3]; code /= 3 } }
+        for k in 0..more { here[1 + l.own + k] = net[code % 3]; code /= 3 }
+        if t >= tries { for (i, j) in corners(l.own) { if i == j { here[corner(i, j)] = EDGES[t - tries] } }; for k in 0..more { here[1 + l.own + k] = EDGES[t - tries] } }
+        let w = l.weighed(l.variances(here), none, 1)
+        let left = (w.left / open).max(1.0e-30)
+        let surprise = w.surprise[0] - w.left + open * (1.0 + left.ln())
+        if !surprise.is_finite() { continue }
+        let start: Vec<f64> = [if k == 0 { 0.5 * left.ln() } else { here[k] * left.sqrt() } for k in 0..many]
+        if t < tries { caught.push((surprise, move start)) } else { edges.push((surprise, move start)) }
+    }
+    // There can be several tops when there are few rows, and one far out where hardly anything is left inside subjects.
+    caught.sort_by_key({ c => c.0 })
+    caught.truncate(if l.tall < 1000 { FOLLOWED_NETS } else { 1 })
+    if l.tall < 1000 { for e in edges { caught.push(e.clone()) } }
+    let best: Option<(f64, Top)> = .None
+    for (_, start) in caught {
+        let (surprise, t) = l.climbed(start, b)
+        if t.nothing { continue }
+        // At a top the weighted squares are as many as there are rows to spare. Where they aren't, rounding made it up.
+        if !((l.weighed(t.variances, none, 1).left / open - 1.0).abs() < 1.0e-3) { continue }
+        if best is .Some(so_far) && so_far.0 <= surprise + 1.0e-9 { continue }
+        best = .Some((surprise, t))
+    }
+    let (surprise, top) = best ?? fail .Inseparable { at: 0 }
+    if l.fits_all() {
+        // Nothing left inside subjects can suit the data even better, or as well. Then there is no telling chance from the rest.
+        caught.push((surprise, top.at.clone()))
+        for (_, start) in caught {
+            let (so, t) = l.climbed(inside_of(start, FEW_DIGITS), b, true)
+            if l.weighed(l.variances(t.at), none, 1).left < 1.001 * open {
+                // Still getting better at a steady pace, it does so without end.
+                let endless = l.weighed(l.variances(inside_of(t.at, 100.0 * FEW_DIGITS)), none, 1).surprise[0] > so + 1.0
+                if endless || so < surprise - 1.0e-4 { fail .Inseparable { at: 0 } }
+            }
+        }
+        let left = top.variances[0]
+        if left < 1.0e-6 && l.weighed(l.variances(inside_of(top.at, 100.0 * left)), none, 1).surprise[0] < surprise + 0.01 { fail .Inseparable { at: 0 } }
+    }
+    top.variances
+}
+
+/// A variance inside subjects as small as this next to that of the data goes on to 0. Smaller ones leave too few digits to compare.
+priv const NOTHING: f64 = 1.0e-14
+
+/// With a smaller variance inside subjects next to that of the data, how likely the data is has too few digits to compare.
+priv const FEW_DIGITS: f64 = 1.0e-8
+
+/// How much more than rows of the same one subjects differ at the starts far out, as standard deviations.
+priv const EDGES: [f64; 2] = [300.0, 30000.0]
+
+/// How many places the search goes on from.
+priv const FOLLOWED_NETS: u64 = 10
+
+/// Whether bases, slopes and lines together go through every row, but for rounding. Only then can nothing be left inside subjects.
+priv fn Layout.fits_all(l: Layout) -> bool {
+    let v = Vec.filled<f64>(1 + l.own + (if l.kinds.len() == 0 { 0u64 } else { l.kinds[l.kinds.len() - 1] + 1 }), 1.0)
+    for (i, j) in corners(l.own) { if i != j { v[corner(i, j)] = 0.0 } }
+    // The squares that no base, slope or line can take over count ten times as much when a tenth of the variance is left inside subjects. All
+    // others stay as they are in the end.
+    let squares: Vec<f64> = [{ v[0] = little; l.weighed(v, Bent { many: 0, pairs: [] }, 1).left } for little in [1.0e-9f64, 1.0e-8, 1.0e-7]]
+    let (last, before) = (squares[0] - squares[1], squares[1] - squares[2])
+    last < 1.0e-5 * l.tall.to_f64() || last < 3.0 * before
+}
+
+/// The same place with another variance inside subjects.
+priv fn inside_of(at: [f64], variance: f64) -> Vec<f64> { [if i == 0 { 0.5 * variance.ln() } else { at[i] } for i in 0..at.len()] }
+
+/// The variances where a climb ends, the numbers they come from, and whether that is no top because nothing is left inside subjects.
+priv struct Top { variances: Vec<f64>, at: Vec<f64>, nothing: bool }
+
+/// From one place to the top, and how surprising the data is there. With `held` the variance inside
+/// subjects stays what it is.
+priv fn Layout.climbed(l: Layout, start: [f64], b: Bent, held: bool = false) -> (f64, Top) {
+    let (at, many) = (start.to_vec(), start.len())
+    let now = l.weighed(l.variances(at), b, b.layers())
+    let hold: f64 = 0.0
+    for _ in 0..200 {
+        let v = l.variances(at)
+        // This close to 0, nothing is left inside subjects.
+        if !held && v[0] < NOTHING { return (now.surprise[0], Top { variances: v, at, nothing: true }) }
+        let turn = l.slopes_of(at)
+        let up: Vec<f64> = [{ let s: f64 = 0.0; for t in 0..many { s -= now.surprise[1 + t] * turn[t][i] }; s } for i in 0..many]
+        let flat: Vec<Vec<f64>> = [Vec.filled<f64>(many, 0.0) for _ in 0..many]
+        for h in 0..b.pairs.len() { let (p, q) = b.pairs[h]; flat[p][q] = now.surprise[1 + many + h]; flat[q][p] = flat[p][q] }
+        let bend: Vec<Vec<f64>> = multiplied([[turn[t][i] for t in 0..many] for i in 0..many], multiplied(flat, turn))
+        bend[0][0] += now.surprise[1] * 4.0 * v[0]
+        for (i, j) in corners(l.own) { for k in 0..=j { bend[corner(i, k)][corner(j, k)] += now.surprise[1 + corner(i, j)]; bend[corner(j, k)][corner(i, k)] += now.surprise[1 + corner(i, j)] } }
+        for k in 1 + l.own..many { bend[k][k] += 2.0 * now.surprise[1 + k] }
+        if held { for i in 0..many { bend[0][i] = 0.0; bend[i][0] = 0.0 }; bend[0][0] = 1.0; up[0] = 0.0 }
+        // As careful as it takes to go down.
+        let moved = false
+        for _ in 0..60 {
+            let table: Vec<Vec<f64>> = [[bend[i][j] + (if i == j { hold * (bend[i][i].abs() + 1.0e-3) } else { 0.0 }) for j in 0..=i] for i in 0..many]
+            let d = Bends.from_matrix(table)
+            let fine = for i in 0..many { if !(table[i][i] > 0.0) || !(d.down[i][i] * d.down[i][i] > 1.0e-13 * table[i][i]) { break false } } else { true }
+            if fine {
+                let step = d.solve(up)
+                let gain = dot(step, up)
+                let next: Vec<f64> = [at[i] + step[i] for i in 0..many]
+                let there = l.weighed(l.variances(next), b, b.layers())
+                // Squares below 0 are rounding, and make the data look as likely as they want.
+                if there.surprise[0].is_finite() && there.left > 0.0 && (there.surprise[0] <= now.surprise[0] || gain < 1.0e-10) {
+                    at = next
+                    now = there
+                    moved = true
+                    if hold == 0.0 && gain < 1.0e-20 { return (now.surprise[0], Top { variances: l.tidy(at), at, nothing: false }) }
+                    hold = if hold < 1.0e-6 { 0.0 } else { hold * 0.1 }
+                    break
+                }
+            }
+            hold = (hold * 4.0).max(1.0e-4)
+        }
+        if !moved { break }
+    }
+    // On its way to 0, and stopped by rounding.
+    let v = l.variances(at)
+    if !held && v[0] < 1.0e-10 { return (now.surprise[0], Top { variances: v, at, nothing: true }) }
+    (now.surprise[0], Top { variances: l.tidy(at), at, nothing: false })
+}
+
+/// The same with bases and slopes along the axes of what they have in common, so that none goes together with another (Jacobi).
+priv fn Layout.straightened(l: Layout, v: [f64]) -> (Layout, Vec<f64>, Vec<Vec<f64>>) {
+    let width = l.width()
+    let g: Vec<Vec<f64>> = [[v[corner(std.num.max(i, j), std.num.min(i, j))] for j in 0..width] for i in 0..width]
+    let axes: Vec<Vec<f64>> = [[if i == j { 1.0 } else { 0.0 } for j in 0..width] for i in 0..width]
+    for _ in 0..30 { for p in 0..width { for q in p + 1..width {
+        if g[p][q] == 0.0 { continue }
+        let half = (g[q][q] - g[p][p]) / (2.0 * g[p][q])
+        let t = (if half >= 0.0 { 1.0 } else { -1.0 }) / (half.abs() + std.f64.hypot(1.0, half))
+        let c = 1.0 / std.f64.hypot(1.0, t)
+        let s = t * c
+        for k in 0..width { let (x, y) = (g[k][p], g[k][q]); g[k][p] = c * x - s * y; g[k][q] = s * x + c * y }
+        for k in 0..width { let (x, y) = (g[p][k], g[q][k]); g[p][k] = c * x - s * y; g[q][k] = s * x + c * y }
+        for k in 0..width { let (x, y) = (axes[k][p], axes[k][q]); axes[k][p] = c * x - s * y; axes[k][q] = s * x + c * y }
+        g[p][q] = 0.0
+        g[q][p] = 0.0
+    } } }
+    // The longest first, because the triangle can only turn away from an axis that has some length.
+    let order: Vec<u64> = [i for i in 0..width]
+    order.sort_by_key({ i => -g[i][i] })
+    let most = g[order[0]][order[0]]
+    let out = v.to_vec()
+    for (i, j) in corners(l.own) { out[corner(i, j)] = if i == j && g[order[i]][order[i]] > 1.0e-14 * most { g[order[i]][order[i]] } else { 0.0 } }
+    let turned: Vec<Vec<f64>> = [[line[k] for k in order] for line in axes]
+    let bunches: Vec<Bunch> = [Bunch { root: multiplied(u.root, turned), at: u.at.clone(), parts: u.parts.clone() } for u in l.bunches]
+    (Layout { bunches: move bunches, inside: l.inside.clone(), wide: l.wide, kinds: l.kinds.clone(), fixed: l.fixed, tall: l.tall, own: l.own, free: l.free }, move out, move turned)
+}
+
+/// How many numbers each subject of the first kind has: a base, and its slopes.
+priv fn Layout.width(l: Layout) -> u64 { let width: u64 = 1; while width * (width + 1) / 2 < l.own { width += 1 }; width }
+
+/// The last steps to the top along those axes, where they lose fewer digits. Gives what was found there, and the variances as they were asked for.
+priv fn Layout.finished(l: Layout, v: [f64], b: Bent) -> (Layout, Vec<f64>, Weighed, Vec<f64>) {
+    let (turned, straight, axes) = l.straightened(v)
+    let start: Vec<f64> = [if k == 0 { 0.5 * straight[0].ln() } else { straight[k].sqrt() } for k in 0..straight.len()]
+    let (_, top) = turned.climbed(start, b)
+    let at = if top.nothing { straight.clone() } else { top.variances.clone() }
+    let width = l.width()
+    let own: Vec<Vec<f64>> = [[at[corner(std.num.max(i, j), std.num.min(i, j))] for j in 0..width] for i in 0..width]
+    let back = seen_from(axes, own)
+    let out = at.clone()
+    for (i, j) in corners(l.own) { out[corner(i, j)] = back[i][j] }
+    let w = turned.weighed(at, b, b.layers())
+    (move turned, move at, move w, move out)
+}
+
+/// A variance that only rounding keeps from 0 is 0.
+priv fn Layout.tidy(l: Layout, at: [f64]) -> Vec<f64> {
+    let least = 1.0e-7 * at[0].exp()
+    l.variances([if i > 0 && at[i].abs() < least { 0.0 } else { at[i] } for i in 0..at.len()])
+}
+
+/// The errors of the coefficients (Kenward and Roger), or the position of a variance that the data can't tell from those before it.
+priv fn Weighed.doubt(w: Weighed, b: Bent, fixed: u64) -> Result<Doubt, u64> {
+    let (plain, _) = undo(w.table(0, fixed))
+    // Seen from both sides through `plain`.
+    let turns: Vec<Vec<Vec<f64>>> = [multiplied(w.table(1 + a, fixed), plain) for a in 0..b.many]
+    let news: Vec<Vec<f64>> = [Vec.filled<f64>(b.many, 0.0) for _ in 0..b.many]
+    let seconds: Vec<Vec<Vec<f64>>> = []
+    for h in 0..b.pairs.len() {
+        let (p, q) = b.pairs[h]
+        let second = multiplied(w.table(1 + b.many + h, fixed), plain)
+        news[p][q] = trace_of(turns[p], turns[q]) - w.volume[1 + b.many + h] - one_trace(second)
+        news[q][p] = news[p][q]
+        seconds.push(move second)
+    }
+    let sizes: Vec<f64> = [news[a][a].sqrt() for a in 0..b.many]
+    for i in 0..b.many { if !(sizes[i] > 0.0) { return .Err(i) } }
+    let even: Vec<Vec<f64>> = [[news[i][j] / sizes[i] / sizes[j] for j in 0..b.many] for i in 0..b.many]
+    let d = Bends.from_matrix(even)
+    for i in 0..b.many { if d.down[i][i] * d.down[i][i] < 1.0e-9 { return .Err(i) } }
+    let (back, _) = undo(even)
+    let loose: Vec<Vec<f64>> = [[2.0 * back[i][j] / sizes[i] / sizes[j] for j in 0..b.many] for i in 0..b.many]
+    let extra: Vec<Vec<f64>> = [Vec.filled<f64>(fixed, 0.0) for _ in 0..fixed]
+    for h in 0..b.pairs.len() {
+        let (p, q) = b.pairs[h]
+        let both = multiplied(turns[p], turns[q])
+        let again = if p == q { both.clone() } else { multiplied(turns[q], turns[p]) }
+        for i in 0..fixed { for j in 0..fixed { extra[i][j] += loose[p][q] * (if p == q { 0.5 * seconds[h][i][j] - both[i][j] } else { seconds[h][i][j] - both[i][j] - again[i][j] }) } }
+    }
+    let widening = multiplied(plain, extra)
+    let wider: Vec<Vec<f64>> = [[plain[i][j] + widening[i][j] + widening[j][i] for j in 0..fixed] for i in 0..fixed]
+    .Ok(Doubt { turns: [multiplied(plain, t) for t in turns], plain: move plain, wider: move wider, loose: move loose })
+}
+
+priv fn Weighed.table(w: Weighed, t: u64, fixed: u64) -> Vec<Vec<f64>> { [[w.among[t][i * fixed + j] for j in 0..fixed] for i in 0..fixed] }
+
+priv fn seen_from(ways: [Vec<f64>], m: [Vec<f64>]) -> Vec<Vec<f64>> { [[through(m, a, b) for b in ways] for a in ways] }
+
+priv fn through(m: [Vec<f64>], a: [f64], b: [f64]) -> f64 { let s: f64 = 0.0; for i in 0..a.len() { for j in 0..b.len() { s += a[i] * m[i][j] * b[j] } }; s }
+
+/// The error of a weighted sum along the directions, and its degrees of freedom.
+priv fn MixedRegression.error_of(r: MixedRegression, way: [f64]) -> (f64, f64) fails { Error } {
+    let u = r.doubt
+    let plain = through(u.plain, way, way)
+    let turns: Vec<f64> = [through(t, way, way) / plain for t in u.turns]
+    let df = 2.0 / through(u.loose, turns, turns)
+    // Not knowing the variances can only make an error larger. With a handful of rows rounding can say otherwise.
+    let square = through(u.wider, way, way)
+    if !(df >= LEAST_DF && square > (1.0 - 1.0e-6) * plain) { fail .FewSubjects { got: r.fewest() } }
+    (r.scale * square.sqrt(), df)
+}
+
+/// With fewer degrees of freedom than this an interval is hundreds of errors wide, and says nothing.
+priv const LEAST_DF: f64 = 0.5
+
+/// The number of subjects of the smallest kind.
+priv fn MixedRegression.fewest(r: MixedRegression) -> u64 { let out = r.n; for d in r.subjects { out = std.num.min(out, d.count) }; out }
+
+/// Whether y changes with the predictor at this position, when the others stay equal.
+pub fn MixedRegression.coefficient_test(r: MixedRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(only_at(at, r.coefficients.len())?, o)? }
+
+/// The change in y for this much more of each predictor, as [[Regression.weighted_test]] has it.
+pub fn MixedRegression.weighted_test(r: MixedRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    if weights.len() != r.coefficients.len() { fail .UnequalLengths { left: weights.len(), right: r.coefficients.len() } }
+    check_to_square(weights, 1)?
+    let s = Sum.new()
+    for j in 0..weights.len() { s.push_product(weights[j], r.coefficients[j]) }
+    let way: Vec<f64> = [0.0]
+    for x in r.shape.solve_across(weights) { way.push(x) }
+    let (error, df) = r.error_of(way)?
+    let found = judge(s.total(), error, dist.StudentT { df }, o)?
+    found.finding(.KenwardRoger, .Slope, o, .Some(df), .Some(.PartialRSquared(r.share_of(s.total() / r.scale * (s.total() / r.scale) / squares(way)))), r.n)
+}
+
+/// The share of what the others leave that a part of the lines accounts for, from its sum of squares in units of `scale`. For all predictors
+/// together that is `r_squared`. The usual formula with F gives another number for the same lines when only slopes are let vary.
+priv fn MixedRegression.share_of(r: MixedRegression, squares: f64) -> f64 { let told = squares / (r.n - 1).to_f64(); told / (told + r.rest) }
+
+/// Whether y depends on any of the predictors at all.
+pub fn MixedRegression.overall_test(r: MixedRegression) -> Overall fails { Error } { Overall { effect: .RSquared(r.r_squared), ..r.together_test([j for j in 0..r.coefficients.len()])? } }
+
+/// Whether y depends on any of the predictors at these positions, when the others stay equal.
+pub fn MixedRegression.together_test(r: MixedRegression, at: [u64]) -> Overall fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for i in at { check_predictor(i, r.coefficients.len())? }
+    // Fails when one is there twice.
+    let _ = Orthogonal.from_columns([r.shape.undone(i) for i in at], std.f64.EPSILON)?
+    // Each with 1 as its largest part, because predictors can be many powers of ten apart.
+    let sizes: Vec<f64> = [r.shape.undone(i).fold(0.0) { most, x => most.max(x.abs()) } for i in at]
+    let ways: Vec<Vec<f64>> = [{ let w: Vec<f64> = [0.0]; for x in r.shape.undone(at[k]) { w.push(x / sizes[k]) }; w } for k in 0..at.len()]
+    let q = at.len().to_f64()
+    let (plain, _) = undo(seen_from(ways, r.doubt.plain))
+    let turns: Vec<Vec<Vec<f64>>> = [multiplied(plain, seen_from(ways, t)) for t in r.doubt.turns]
+    let (a1, a2): (f64, f64) = (0.0, 0.0)
+    for i in 0..turns.len() { for j in 0..turns.len() { a1 += r.doubt.loose[i][j] * one_trace(turns[i]) * one_trace(turns[j]); a2 += r.doubt.loose[i][j] * trace_of(turns[i], turns[j]) } }
+    // An F distribution with the mean and the variance that the statistic has about, and that is exact where there is an exact answer.
+    let (df2, by): (f64, f64) = if at.len() == 1 { (2.0 / a2, 1.0) } else {
+        let b = (a1 + 6.0 * a2) / (2.0 * q)
+        let g = ((q + 1.0) * a1 - (q + 4.0) * a2) / ((q + 2.0) * a2)
+        let c = 3.0 * q + 2.0 * (1.0 - g)
+        let ratio = (1.0 - a2 / q) / (1.0 - (q - g) / c * b)
+        let rho = ratio * ratio * (1.0 + g / c * b) / (1.0 - (q + 2.0 - g) / c * b) / q
+        let df = 4.0 + (q + 2.0) / (q * rho - 1.0)
+        (df, df * (1.0 - a2 / q) / (df - 2.0))
+    }
+    let (wider, room) = undo(seen_from(ways, r.doubt.wider))
+    if !(df2 >= LEAST_DF && by > 0.0 && room.is_finite()) { fail .FewSubjects { got: r.fewest() } }
+    let change: Vec<f64> = [r.coefficients[at[k]] / r.scale / sizes[k] for k in 0..at.len()]
+    let f = by * through(wider, change, change) / q
+    let (alone, _) = undo([[dot(a, b) for b in ways] for a in ways])
+    Overall { method: .KenwardRoger, p: dist.FisherF { df1: q, df2 }.sf(f), statistic: f, df: q, df2: .Some(df2), effect: .PartialRSquared(r.share_of(through(alone, change, change))), n: r.n }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as [[Regression.widening]] has it.
+pub fn MixedRegression.widening(r: MixedRegression, at: [u64]) -> f64 fails { Error } {
+    if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for i in at { check_predictor(i, r.coefficients.len())? }
+    r.shape.widening(at)?
+}
+
+/// The average y of all subjects where the predictors have these values, with its interval.
+pub fn MixedRegression.mean_at(r: MixedRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
+    check_to_square(xs, 1)?
+    let s = Sum.new()
+    s.push(r.intercept)
+    for j in 0..xs.len() { s.push_product(r.coefficients[j], xs[j]) }
+    let way: Vec<f64> = [1.0 / r.n.to_f64().sqrt()]
+    for x in r.shape.solve_across([xs[j] - r.means[j] for j in 0..xs.len()]) { way.push(x) }
+    let (error, df) = r.error_of(way)?
+    judge(s.total(), error, dist.StudentT { df }, TestOptions { level })?.estimate
+}

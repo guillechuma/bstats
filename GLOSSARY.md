@@ -27,7 +27,24 @@ _Avoid_: Contingency table, pivot table
 
 **Subject**:
 Whoever or whatever is measured. One subject measured several times is one observation.
-_Avoid_: Participant, sample, case
+A class, a plate or a question can be one too, when rows that share it are alike.
+_Avoid_: Participant, sample, case, cluster, random effect
+
+**Kind of subject**:
+One of several ways in which rows belong together, such as by pupil and by class. They can lie inside each other or cross.
+_Avoid_: Grouping factor, level
+
+**Base**:
+How much higher or lower a subject is than others that are alike in every predictor.
+_Avoid_: Random intercept, level, which is of an interval
+
+**Varying**:
+Of a predictor: what it does differs from subject to subject, so each has a slope of its own around the one for all.
+_Avoid_: Random slope
+
+**Share**:
+Of a kind of subject: how much of the variation that the predictors leave is between its subjects, and not inside them.
+_Avoid_: Intraclass correlation, ICC
 
 **Time**:
 One of several occasions on which the same subjects are measured.

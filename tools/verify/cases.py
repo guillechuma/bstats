@@ -189,6 +189,16 @@ for i in range(100):
     x=[(at+w.gauss(*g[w.choices(range(k),[v[0] for v in g])[0]][1:]))*unit for _ in range(n)]
     if i%5==4: x=[round(v/unit*2)/2*unit for v in x]
     add(f"rand mixture {i} {['same','own'][i%2]}","mixture",a=x,name=["same","own"][i%2],q=[w.choice(x)])
+# Rows of the same subjects: one kind, two that are inside each other or cross, and slopes that vary.
+w=random.Random(32+SEED)
+for i in range(90):
+    m=w.choice([3,5,8,12,25]); each=w.choice([2,3,4,8]); n=min(m*each,100); g=[j%m for j in range(n)] if i%2 else sorted(w.randrange(m) for _ in range(n)); unit=w.choice([1,1,1e-4,1e5]); k=w.choice([1,2,2,3]); sh=i%6
+    own=[w.gauss(0,1) for _ in range(m)]; X=[[round(w.gauss(own[s]*(i%4==0),1),3) for s in g]]+[[float(w.random()<.4) for _ in g],[round(own[s],2) for s in g]][:k-1]
+    h=[] if sh in(0,1,4) else [w.randrange(w.choice([2,4,6])) for _ in g] if sh==2 else [s//3 for s in g] if sh==3 else [w.randrange(3) for _ in g]; vary="0" if sh in(4,5) else "01" if sh==1 and i%4==1 and k>1 else ""
+    a,b,c=(w.choice([0,.3,1,5]) for _ in range(3)); u,v,z=([w.gauss(0,1) for _ in range(m+6)] for _ in range(3)); y=[(a*u[s]+b*v[t]+c*z[s]*x+.5*x+w.gauss(0,1))*unit for s,t,x in zip(g,h or [0]*n,X[0])]
+    if i%7==6: y=[round(v/unit)*unit for v in y]
+    if len(set(g))<3 or len(set(g))==n or h and (len(set(h))<2 or len(set(zip(g,h)))==len(set(h))) or any(len(set(x))<2 for x in X): continue
+    add(f"rand mixed {i} {vary or '-'}","mixed",name=vary,a=y,groups=X,counts=[g]+([h] if h else []),b=[1.0]+[w.choice([-1,.5,3]) for _ in X[1:]],tail=T[i%3],level=L[i%4],q=[sum(x)/n+.5 for x in X])
 q=random.Random(77+SEED)
 for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]

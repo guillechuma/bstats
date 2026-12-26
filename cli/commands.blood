@@ -17,6 +17,8 @@ priv fn explained(e: bstats.Error, at: str) -> Problem {
         .Separated => "leave it out, or join groups"
         .TooFlat => "check for mistakes among values that are far from all others, or leave the column out"
         .NoExtraSpread => "use poisson"
+        .Inseparable => "leave out one of the --subject columns"
+        .FewSubjects => "leave out --varying, use fewer --x columns, or collect more subjects"
         .NotApart => "ask for fewer groups, or leave out --groups to compare numbers of them"
         .NotFinite | .UnequalLengths => ""
     }

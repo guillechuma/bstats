@@ -7,7 +7,7 @@ LIMIT = 1e-9
 LOOSER = {"regress: NIST Filip": 3e-7}
 # Libraries that search for an answer and stop early, or use another approximation. Agreeing with one counts,
 # and disagreeing with one says nothing.
-ROUGH = {"scipy (search)", "statsmodels (search)", "MASS (search)", "BayesFactor (search)", "asht (search)", "R (search)", "PropCIs (search)", "mclust (search)", "scipy (single precision)", "pwr (other approximation)"}
+ROUGH = {"scipy (search)", "statsmodels (search)", "MASS (search)", "BayesFactor (search)", "asht (search)", "R (search)", "PropCIs (search)", "mclust (search)", "scipy (single precision)", "pwr (other approximation)", "lme4 (search)"}
 load = lambda name: json.load(open(name + ".json"))
 exact, python, r = load("exact"), load("python"), load("r")
 lists = {c["id"]: (c["a"], c["b"]) for c in load("cases")}
@@ -42,11 +42,12 @@ for case in load("bstats"):
     for source in (exact.get(i, {}), python[i], r[i] or {}):
         for name, v in source.items():
             library, key = name.split("|", 1)
+            if library == "steep": continue
             outside[key][library] = number(v)
     for key, mine in zip(case["keys"], case["values"]):
         others = {l: off(mine, v) for l, v in outside[key].items()}
         # The root of a difference between two likelihoods. It counts standard errors, so close to 0 it is the distance that matters.
-        if re.match(r"(log|cnt|cox|amt|tri)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
+        if re.match(r"(log|cnt|cox|amt|tri|lme)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
         if not others:
             alone[" ".join(kind(i, key))] += 1
             continue
@@ -63,7 +64,8 @@ for case in load("bstats"):
             others = {l: 0.0 if LIMIT < d < 1e-7 and abs(mine - outside[key][l]) < 1e-10 else d for l, d in others.items()}
         # The exact answer decides where there is one.
         best = others["exact"] if "exact" in others else min(others.values())
-        if best > LOOSER.get(i, LIMIT):
+        # Hardly anything is left inside subjects, which loses digits. tools/mixed.py says when.
+        if best > (1e-6 if "steep|" in exact.get(i, {}) else LOOSER.get(i, LIMIT)):
             # Zero but for rounding: the data is symmetric, and no two programs give the same.
             tiny = key == "skew" and "NumAcc" in i
             if set(others) <= ROUGH or tiny: open_[" ".join(kind(i, key))] += 1
@@ -77,5 +79,6 @@ if failed: print("bstats gave no answer:", dict(failed))
 for d, i, key, mine, others in sorted(wrong, key=lambda w: -w[0])[:30]: print(f"WRONG {d:.0e} {i} {key}: bstats {mine}, others {others}")
 print(f"\n{'FAILED: ' + str(len(wrong)) + ' numbers' if wrong else 'OK: every number with a firm outside answer agrees'}")
 # exact.py has checked that these really are separated (or not, when they are too flat), have too few rows, or a column that says nothing, and stops when they aren't.
-for name in ("logit separated", "counts separated", "trials separated", "hazards separated", "logit too_flat", "counts too_flat", "trials too_flat", "hazards too_flat", "hazards too_few", "hazards redundant"): failed.pop(name, None)
+for name in ("logit separated", "counts separated", "trials separated", "hazards separated", "logit too_flat", "counts too_flat", "trials too_flat", "hazards too_flat", "hazards too_few", "hazards redundant", "mixed inseparable"): failed.pop(name, None)
+for name in [n for n in failed if re.match(r"lme\..* few_subjects$", n)]: failed.pop(name)
 raise SystemExit(bool(wrong or failed))

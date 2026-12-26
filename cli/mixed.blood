@@ -1,0 +1,217 @@
+/// `fit --subject`: how a number changes with others, when rows of the same subject are alike.
+namespace bstats_cli
+
+/// Slopes of more columns than this take more subjects than there mostly are.
+priv const MOST_VARYING: u64 = 3
+
+/// Fewer subjects than this say little about how much subjects differ.
+priv const FEW_SUBJECTS: u64 = 6
+
+/// Twice the log of how much likelier the data is with one more slope and what it has in common with the base, and with 0, 1 or 2 slopes that
+/// vary already: chance gets this far in 5% of cases, when half of the time the slope doesn't differ at all.
+priv const SLOPE_DIFFERS: [f64; 3] = [5.138, 7.045, 8.761]
+
+/// The same for 1% of cases. Slopes that vary for the first --subject can't be in the comparison for another one, and look a little like it: with the
+/// limit for 5%, 12% of simulations without a difference had a note.
+priv const DIFFERS_AS_WELL: f64 = 8.273
+
+/// With more rows, only the first --subject is searched for slopes that differ.
+priv const MOST_ROWS_FOR_ALL: u64 = 5000
+
+/// How much a slope differs from subject to subject.
+@derive(Eq, std.Json)
+struct SlopeSpread { x: str, sd: f64, @std.Json(omit_empty) with_base: Option<f64> }
+
+/// How much the subjects of a column differ.
+@derive(Eq, std.Json)
+struct SubjectSpread { column: str, count: u64, sd: f64, share: f64, @std.Json(omit_empty) slopes: Vec<SlopeSpread> }
+
+@derive(Eq, std.Json)
+struct MixedModel { says: str, n: u64, intercept: f64, residual_sd: f64, r_squared: f64, r_squared_with_subjects: f64, subjects: Vec<SubjectSpread> }
+
+/// The columns that say which rows belong together.
+priv struct Kinds { names: Vec<str>, places: Vec<u64> }
+
+/// Checks --subject and --varying before anything is read.
+fn FitArgs.kinds(a: FitArgs, t: Table) -> Kinds fails { Problem } {
+    if a.subject.len() == 0 {
+        if a.varying.len() > 0 { fail Problem { code: "missing_option", at: "--subject", message: "say between which subjects the slope of `${a.varying[0]}` can differ", suggest: "--subject with the column that says who or what was measured" } }
+        return Kinds { names: [], places: [] }
+    }
+    let other = if a.event is .Some(_) { "--event" } else if a.r#is is .Some(_) { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.of is .Some(_) { "--of" } else if a.bayes { "--bayes" } else { "" }
+    if other != "" { fail Problem { code: "conflicting_options", at: "--subject", message: "--subject only works for the average of a number so far, and not with $other", suggest: if other == "--event" { "--within instead of --subject compares only inside each one" } else if other == "--bayes" { "leave out --bayes" } else { "leave out $other to compare averages, or use one row for each subject, such as its total or average" } } }
+    for i in 0..a.subject.len() {
+        let name = a.subject[i].clone()
+        if name == a.y { fail Problem { code: "same_column", at: "--subject", message: "`$name` is what --y asks about", suggest: "--subject with the column that says who or what was measured" } }
+        if a.x.contains(name) { fail Problem { code: "same_column", at: "--subject", message: "`$name` is there twice", suggest: "leave it out of --x. Its rows are taken to be alike anyway" } }
+        for j in 0..i { if a.subject[j] == name { fail Problem { code: "repeated_column", at: "--subject", message: "`$name` is there twice" } } }
+    }
+    for name in a.varying {
+        if !a.x.contains(name) { fail Problem { code: "unknown_column", at: "--varying", message: "`$name` is not one of the --x columns", suggest: "add --x ${word(name)}" } }
+    }
+    Kinds { names: a.subject.clone(), places: t.find_each(a.subject, "--subject")? }
+}
+
+/// The subject of every row that is used, as a number.
+priv fn subjects_in(t: Table, used: [u64], column: u64) -> Vec<u64> {
+    let (names, places): (Vec<str>, Map<str, u64>) = ([], Map.new())
+    [place_of(mut names, mut places, t.cell(row, column)) for row in used]
+}
+
+/// How y changes with the columns, with rows of the same subject taken to be alike.
+priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) fails { Problem } {
+    let varying: Vec<u64> = []
+    for p in predictors {
+        if !a.varying.contains(p.name) { continue }
+        // Around a curve for all, each subject can go up or down more than others: the first column of a curve is the number itself.
+        let own: Vec<u64> = if p.curve is .Some(_) { [p.first] } else { [c for c in p.first..p.first + p.columns()] }
+        if !own.any({ c => changes_inside(columns[c], of[0]) }) { fail stays_the_same(p.name, own, kinds, of, columns) }
+        for c in own { varying.push(c) }
+    }
+    if varying.len() > MOST_VARYING { fail Problem { code: "too_many_columns", at: "--varying", message: "these are ${varying.len()} slopes for every subject, and more than $MOST_VARYING can't be told apart from chance", suggest: "leave out the one that is least likely to differ between subjects" } }
+    let subjects = kinds.with_slopes(of, varying)
+    let m = try { bstats.MixedRegression.fit(columns, ys, subjects)? } catch { e => fail not_alike(e, kinds, of, a, varying, predictors, i, columns) }
+    let says = Wording { number: "Change in ${a.y} for each 1 of", groups: "Difference in ${a.y} by", to: "minus", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "" }
+    try { answer(mut r, a, m, says, predictors, i)? } catch { e => {
+        let ways: Vec<str> = [if varying.len() > 0 { "leave out --varying" } else { "" }, if predictors.len() > 1 { "use fewer --x columns" } else { "" }, "collect more subjects"]
+        fail if e.code == "few_subjects" { Problem { at: "--subject", suggest: std.text.join(ways.filter({ w => w != "" }), ", or "), ..e } } else { e }
+    } }
+    if m.coefficients.len() > 1 {
+        match (try m.overall_test()) {
+            .Ok(found) => r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}", found: move found })
+            .Err(e) => r.note("no_overall", "whether there is any relation at all can't be told: ${e.message()}", "read the answers for each column")
+        }
+    }
+    let spreads: Vec<SubjectSpread> = []
+    let lines: Vec<str> = []
+    for k in 0..kinds.names.len() {
+        let d = m.subjects[k]
+        let slopes: Vec<SlopeSpread> = [SlopeSpread { x: named_column(predictors, s.at), sd: s.sd, with_base: s.with_base } for s in d.slopes]
+        // With slopes that differ, how far apart subjects are depends on where one looks.
+        let place = if slopes.len() > 0 { ", at the mean of ${together_in_words([owner(predictors, s.at).name.clone() for s in d.slopes])}," } else { "" }
+        lines.push("${d.count} different `${kinds.names[k]}`, whose own ${a.y}$place differs with a standard deviation of ${short(d.sd)}${std.text.join([", and ${what_varies(predictors, s.at)} with one of ${short(s.sd)}" for s in d.slopes], "")}. That is ${percent(d.share)} of the variation that the columns leave")
+        spreads.push(SubjectSpread { column: kinds.names[k].clone(), count: d.count, sd: d.sd, share: d.share, slopes: move slopes })
+    }
+    lines.push("Rows of the same ${together_in_words(kinds.names)} still differ with a standard deviation of ${short(m.residual_sd)}. R² ${share(m.r_squared)}, or ${share(m.r_squared_with_subjects)} with the differences between ${together_in_words(kinds.names)}")
+    r.mixed = .Some(MixedModel { says: std.text.join(lines, "\n"), n: m.n, intercept: at_zero(m.intercept, m.coefficients, predictors, i), residual_sd: m.residual_sd, r_squared: m.r_squared, r_squared_with_subjects: m.r_squared_with_subjects, subjects: spreads.clone() })
+    for s in spreads {
+        if s.sd == 0.0 { r.note("no_difference", "different `${s.column}` differ no more than chance would make them. They are still taken into account, which gives fewer degrees of freedom", "") }
+        if s.count < FEW_SUBJECTS { r.note("few_subjects", "there are only ${s.count} different `${s.column}`, which say little about how much they differ. The intervals and p-values allow for that, but are wide for what differs between them", if kinds.names.len() > 1 { "--x ${word(s.column)} --category ${word(s.column)} instead of --subject, if the question is only about these ${s.count}" } else { "" }) }
+    }
+    if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
+    note_varying(mut r, a, kinds, of, m, varying, predictors, columns, ys)
+    note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try bstats.MixedRegression.fit(all, ys, kinds.with_slopes(of, varying))).ok() }
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), of: a.y.clone() } } catch { e => fail explained(e, "--at") })
+    }
+}
+
+priv fn together_in_words(names: [str]) -> str { std.text.join(["`$name`" for name in names], " and ") }
+
+/// Kind `at` has the slopes that vary.
+priv fn Kinds.with_slopes(k: Kinds, of: [Vec<u64>], varying: [u64], at: u64 = 0) -> Vec<bstats.Subjects> { [bstats.Subjects { of: of[j].clone(), varying: if j == at { varying.to_vec() } else { [] } } for j in 0..k.names.len()] }
+
+/// The name of the predictor that a column is of, with the group for a category.
+priv fn named_column(predictors: [Predictor], at: u64) -> str {
+    for p in predictors { if at >= p.first && at < p.first + p.columns() { return if p.category { "${p.name}=${p.groups[at - p.first + 1]}" } else { p.name.clone() } } }
+    ""
+}
+
+/// The same model with these slopes for kind `at`, if there is one.
+priv fn Kinds.fitted(k: Kinds, of: [Vec<u64>], columns: [Vec<f64>], ys: [f64], varying: [u64], at: u64) -> Option<bstats.MixedRegression> { (try bstats.MixedRegression.fit(columns, ys, k.with_slopes(of, varying, at))).ok() }
+
+/// What a slope that varies is of, in words.
+priv fn what_varies(predictors: [Predictor], at: u64) -> str {
+    let p = owner(predictors, at)
+    if p.category { "the difference of ${spoken(p.name, p.groups[at - p.first + 1])} from ${spoken(p.name, p.groups[0])}" } else { "what 1 more of ${p.name} does" }
+}
+
+/// Slopes that differ between subjects make p-values far too low when they are taken to be the same. This looks for those that --varying
+/// leaves out, also when it has others.
+priv fn note_varying(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, m: bstats.MixedRegression, varying: Vec<u64>, predictors: [Predictor], columns: Vec<Vec<f64>>, ys: Vec<f64>) {
+    let none: Vec<u64> = []
+    for k in 0..of.len() {
+        // Slopes for a kind that isn't the largest take much longer.
+        if k > 0 && ys.len() > MOST_ROWS_FOR_ALL { return }
+        let had = if k == 0 { varying.view_of() } else { none.view_of() }
+        if had.len() >= MOST_VARYING { continue }
+        let before = if had.len() == varying.len() { m.log_likelihood } else if kinds.fitted(of, columns, ys, [], k) is .Some(plain) { plain.log_likelihood } else { continue }
+        let differ: Vec<(f64, Predictor)> = []
+        for p in predictors {
+            if p.category && p.columns() != 1 || had.any({ v => v == p.first }) || !changes_inside(columns[p.first], of[k]) { continue }
+            let slopes = had.to_vec()
+            slopes.push(p.first)
+            let more = kinds.fitted(of, columns, ys, slopes, k) ?? continue
+            let limit = if had.len() == varying.len() || more.log_likelihood > m.log_likelihood { SLOPE_DIFFERS[had.len()] } else { DIFFERS_AS_WELL }
+            if 2.0 * (more.log_likelihood - before) > limit { differ.push((more.log_likelihood, p.clone())) }
+        }
+        if differ.len() == 0 { continue }
+        differ.sort_by_key({ d => -d.0 })
+        let names: Vec<str> = [d.1.name.clone() for d in differ]
+        // All of them together can be more than the data can tell apart.
+        let all = had.to_vec()
+        for d in differ { all.push(d.1.first) }
+        let asked: Vec<str> = if differ.len() == 1 || all.len() <= MOST_VARYING && kinds.fitted(of, columns, ys, all, k) is .Some(_) { names.clone() } else { [names[0].clone()] }
+        let options = std.text.join(["--varying ${word(name)}" for name in asked], " ")
+        let rest = if asked.len() < names.len() { ". There is no telling the slopes of more of them apart here" } else { "" }
+        let what = "what ${together_in_words(names)} ${if names.len() == 1 { "does" } else { "do" }} seems to differ from one `${kinds.names[k]}` to the next"
+        let harm = "which can make the p-value much too low and the interval too narrow"
+        let first = "--subject ${word(kinds.names[k])} before the other --subject, and"
+        if k == 0 { r.note("maybe_varying", "$what. This takes it to be the same for all, $harm", "${if had.len() > 0 { "add " } else { "" }}$options$rest") } else if had.len() == varying.len() { r.note("maybe_varying", "$what. This takes it to be the same for all, $harm", "$first $options$rest") } else if differ[0].0 > m.log_likelihood { r.note("maybe_varying", "$what, more than what ${together_in_words(a.varying)} ${if a.varying.len() == 1 { "does" } else { "do" }} from one `${kinds.names[0]}` to the next. Only the first --subject can have --varying, and this takes it to be the same for all others, $harm", "$first $options$rest") } else { r.note("maybe_varying", "$what as well. Only the first --subject can have --varying, and this takes it to be the same for all others, $harm", "look at $first $options too, and go by the higher p-value$rest") }
+    }
+}
+
+/// The problem that what a column does can't differ between subjects of the first kind.
+priv fn stays_the_same(name: str, own: [u64], kinds: Kinds, of: [Vec<u64>], columns: [Vec<f64>]) -> Problem {
+    let other = [kinds.names[k].clone() for k in 1..of.len() if own.any({ c => changes_inside(columns[c], of[k]) })]
+    let who = kinds.names[0].clone()
+    Problem {
+        code: "same_inside", at: "--varying", message: "`$name` is the same in all rows of each `$who`, so there is no telling how much what it does differs from one to the next"
+        suggest: if other.len() > 0 { "--subject ${word(other[0])} before the other --subject, because `$name` changes inside each `${other[0]}`" } else { "leave out --varying ${word(name)}. That each `$who` has only one is taken into account without it" }
+    }
+}
+
+/// Whether what these columns do can be told apart inside at least one subject.
+priv fn told_apart(varying: [u64], columns: [Vec<f64>], who: [u64]) -> bool {
+    let rows: Map<u64, Vec<u64>> = Map.new()
+    for row in 0..who.len() { let mine = rows.lookup(who[row]) ?? []; mine.push(row); rows.insert(who[row], mine) }
+    for mine in rows.values_view() {
+        if mine.len() <= varying.len() { continue }
+        let own: Vec<Vec<f64>> = []
+        for c in varying { if (try bstats.Moments.from_slice([columns[c][row] for row in mine])).ok() is .Some(m) { own.push(m.distances([columns[c][row] for row in mine])) } }
+        if own.len() == varying.len() && own.all({ c => c.any({ x => x != 0.0 }) }) && (try bstats.Orthogonal.from_columns(own, 1.0e-9)) is .Ok(_) { return true }
+    }
+    false
+}
+
+/// Whether x has different values in rows of the same subject. If not, there is no slope for each.
+priv fn changes_inside(xs: [f64], who: [u64]) -> bool {
+    let first: Map<u64, f64> = Map.new()
+    for row in 0..xs.len() { if first.lookup(who[row]) is .Some(seen) { if seen != xs[row] { break true } } else { first.insert(who[row], xs[row]) } } else { false }
+}
+
+priv fn not_alike(e: bstats.Error, kinds: Kinds, of: [Vec<u64>], a: FitArgs, varying: [u64], predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>]) -> Problem {
+    if e is .TooFew { need: 2, got: 1 } { for k in 0..of.len() { if of[k].all({ s => s == of[k][0] }) { return Problem { code: "too_few", at: "--subject", message: "`${kinds.names[k]}` is the same in all rows that are used, so there is nothing to compare between them", suggest: "leave out --subject ${word(kinds.names[k])}" } } } }
+    match e {
+        .Inseparable { at } => {
+            let name = kinds.names[at].clone()
+            let most: u64 = 0
+            for s in of[at] { most = std.num.max(most, s + 1) }
+            if most == of[at].len() { return Problem { code: "inseparable", at: "--subject", message: "every `$name` has a single row, so there is no telling how alike rows of the same one are", suggest: "leave out --subject ${word(name)}" } }
+            if varying.len() > 0 {
+                if varying.len() > 1 && !told_apart(varying, columns, of[0]) { return Problem { code: "inseparable", at: "--varying", message: "${together_in_words(a.varying)} go together inside each `${kinds.names[0]}`, so there is no telling which of them does something else from one to the next", suggest: "--varying with only one of them" } }
+                return Problem { code: "inseparable", at: "--varying", message: "how much `$name` differ can't be told from the rest: with slopes of their own for each `${kinds.names[0]}`, hardly anything is left to tell it by", suggest: if varying.len() > 1 { "--varying with fewer columns" } else { "leave out --varying" } }
+            }
+            if kinds.names.len() > 1 { return Problem { code: "inseparable", at: "--subject", message: "how much `$name` differ can't be told from the rest: either nothing is left that differs inside them, or another --subject says the same", suggest: "leave out one of the --subject columns" } }
+            // Columns that only differ between subjects need more subjects than there are of them.
+            let between: Vec<str> = [p.name.clone() for p in predictors if [c for c in p.first..p.first + p.columns()].all({ c => !changes_inside(columns[c], of[0]) })]
+            let taken: u64 = 1
+            for c in columns { if !changes_inside(c, of[0]) { taken += 1 } }
+            if most <= taken { return Problem { code: "inseparable", at: "--subject", message: "there are only $most different `$name`, and saying what ${together_in_words(between)} ${if between.len() == 1 { "does" } else { "do" }} takes all of them. None is left to show how much they differ by chance", suggest: "collect more `$name` for each group, or leave out --x ${word(between[0])}" } }
+            Problem { code: "inseparable", at: "--subject", message: "how much `$name` differ can't be told from the rest, because nothing is left that differs inside them", suggest: "check that rows of the same `$name` are measurements of their own, or keep one for each and leave out --subject" }
+        }
+        .OutOfRange { value, high, .. } => Problem { code: "out_of_range", at: "--subject", message: "the --subject columns besides the largest one have ${given(value)} different values together, and more than ${given(high)} take too long", suggest: "leave out one of them" }
+        _ => not_fitted(e, predictors, i, columns.len())
+    }
+}

@@ -54,11 +54,12 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         if a.within is .Some(name) { if name == a.y || name == event || a.x.contains(name) { fail Problem { code: "same_column", at: "--within", message: "`$name` is there twice", suggest: "leave it out of --x to compare inside each one, or out of --within to see what it does" } } }
     } else if a.within is .Some(name) { fail Problem { code: "conflicting_options", at: "--within", message: "this is only for how long until something happens", suggest: "add --x ${word(name)} to take it into account" }
     } else if a.after.len() > 0 { fail Problem { code: "conflicting_options", at: "--after", message: "this is only for how long until something happens", suggest: "add --event with the column that says if it did" } }
+    let kinds = a.kinds(t)?
     if a.bayes && a.counts { return believed_rates(t, a)? }
     let places = t.find_each(a.x, "--x")?
     if a.bayes && (a.category.len() > 0 || a.reference.len() > 0 || !t.any_number(places[0])) { fail Problem { code: "conflicting_options", at: "--bayes", message: "`${a.x[0]}` has groups, and this is for a straight line", suggest: "bstats compare FILE --value ${word(a.y)} --by ${word(a.x[0])} --bayes" } }
-    if a.event is .None && a.r#is is .None && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
-    several(t, a, places)?
+    if a.event is .None && a.r#is is .None && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && kinds.names.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    several(t, a, places, kinds)?
 }
 
 /// What `--bayes` has no answer for yet.
@@ -123,7 +124,7 @@ priv fn note_outside(mut r: Report, name: str, x: f64) {
 }
 
 /// Categories, or several predictors at once.
-priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Problem } {
+priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report fails { Problem } {
     let place = t.find(a.y, "--y")?
     // With --event, --is says when that one happened.
     let chosen: Option<str> = if a.event is .Some(_) { .None } else { a.r#is.clone() }
@@ -149,6 +150,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
         for i in 0..places.len() { if is_missing(t.cell(row, places[i])) { whole = false } }
         if per.len() > 0 && per[row] is .None { whole = false }
         if inside is .Some(c) && is_missing(t.cell(row, c)) { whole = false }
+        for c in kinds.places { if is_missing(t.cell(row, c)) { whole = false } }
         if ends is .Some(e) && e.happened[row] is .None { whole = false }
         if whole { used.push(row) }
     }
@@ -187,6 +189,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>) -> Report fails { Proble
     }
     note_kind(mut r, a.y, ys)
     note_wait(mut r, t, a.y, .None)
+    if kinds.names.len() > 0 { alike(mut r, a, kinds, [subjects_in(t, used, c) for c in kinds.places], predictors, i, columns, ys)?; return r }
 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
         e => fail not_fitted(e, predictors, i, columns.len())
@@ -483,6 +486,7 @@ priv fn listed_or(a: FitArgs) -> str {
     if a.of is .Some(of) { names.push(of.clone()) }
     if a.event is .Some(event) { names.push(event.clone()) }
     if a.within is .Some(name) { names.push(name.clone()) }
+    for name in a.subject { names.push(name.clone()) }
     if names.len() == 2 { "`${names[0]}` or for `${names[1]}`" } else { "one or more of ${listed(names)}" }
 }
 
@@ -547,6 +551,13 @@ impl Fitted for bstats.Regression {
     fn many(m: bstats.Regression) -> u64 { m.coefficients.len() }
 }
 
+impl Fitted for bstats.MixedRegression {
+    fn change(m: bstats.MixedRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.MixedRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.MixedRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.MixedRegression) -> u64 { m.coefficients.len() }
+}
+
 impl Fitted for bstats.LogisticRegression {
     fn change(m: bstats.LogisticRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
     fn part(m: bstats.LogisticRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
@@ -596,7 +607,7 @@ struct Wording { number: str, groups: str, to: str, any: str, of: str, ratio: st
 /// One answer for each coefficient, and one for each category as a whole. A predictor whose part depends on another
 /// one gets an answer at each place of that one.
 priv fn answer<M: Fitted>(mut r: Report, a: FitArgs, m: M, says: Wording, predictors: [Predictor], i: Option<Interaction>) fails { Problem } {
-    if i is .Some(both) { r.interaction = .Some(depends(m, a, says, predictors, both)?) }
+    if i is .Some(both) { r.interaction = .Some(depends(mut r, m, a, says, predictors, both)?) }
     for at in 0..predictors.len() {
         let p = predictors[at].clone()
         let columns: Vec<u64> = [c for c in p.first..p.first + p.columns()]
@@ -687,9 +698,12 @@ priv fn note_curved<M: Fitted>(mut r: Report, predictors: [Predictor], i: Option
     let m = refit(all) ?? return
     for (name, at) in bends {
         let found = (try m.part(at)).ok() ?? continue
-        if found.p < 0.05 / bends.len().to_f64() && found.effect.named().1 >= LEAST_BEND { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(found.p)})", if i is .Some(both) && (predictors[both.a].name == name || predictors[both.b].name == name) { "look at --curve ${word(name)} without --interaction as well, because an interaction only takes straight relations and a bend can look like one" } else { "--curve ${word(name)}" }) }
+        if found.p < 0.05 / bends.len().to_f64() && bend_share(found) >= LEAST_BEND { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(found.p)})", if i is .Some(both) && (predictors[both.a].name == name || predictors[both.b].name == name) { "look at --curve ${word(name)} without --interaction as well, because an interaction only takes straight relations and a bend can look like one" } else { "--curve ${word(name)}" }) }
     }
 }
+
+/// The share of what is left that a bend explains. Next to large differences between subjects a clear bend inside them is a small part of all.
+priv fn bend_share(o: bstats.Overall) -> f64 { if o.method is .KenwardRoger && o.df2 is .Some(rest) { o.df * o.statistic / (o.df * o.statistic + rest) } else { o.effect.named().1 } }
 
 priv fn told<T>(move r: Result<T, bstats.Error>) -> T fails { Problem } { match r { .Ok(x) => x, .Err(e) => fail explained(e, "--x") } }
 

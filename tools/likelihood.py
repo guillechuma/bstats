@@ -306,8 +306,9 @@ def model(columns, y, level, tail, q, some, weights):
         log = lambda v, of: np.log(np.where(v > 0, v / of, 1))
         top = (y.usual + y.hits * log(y.hits, y.all) + y.misses * log(y.misses, y.all)).sum()
         null = parts(ones, y, np.log(y.hits.sum(keepdims=True) / y.misses.sum()))[0]
-        hit = 1 / (1 + np.exp(-(design @ beta)))
-        out["dispersion"] = ((y.hits - y.all * hit) ** 2 / (y.all * hit * (1 - hit))).sum() / (n - k - 1)
+        # Not as 1 - hit, which is 0 when a hit is all but sure.
+        hit, miss = 1 / (1 + np.exp(-(design @ beta))), 1 / (1 + np.exp(design @ beta))
+        out["dispersion"] = ((y.hits * miss - y.misses * hit) ** 2 / (y.all * hit * miss)).sum() / (n - k - 1)
         if y.measured: wide, df = float(np.sqrt(out["dispersion"])), n - k - 1
     elif isinstance(y, Amounts):
         null = parts(ones, y, np.log(np.exp(y.logs).mean(keepdims=True)))[0]

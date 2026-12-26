@@ -25,6 +25,9 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["poisson"], commands: ["fit"], to: "--counts" }
         Guess { flags: ["negativebinomial", "negbin", "nb", "overdispersion", "overdispersed"], commands: ["fit"], to: "--counts --spread negative-binomial" }
         Guess { flags: ["trials", "total", "outof", "binomial", "quasibinomial", "denominator"], commands: ["fit"], to: "--of COLUMN" }
+        Guess { flags: ["random", "randomeffect", "randomeffects", "randomintercept", "ranef", "mixed", "reml", "lmer", "cluster", "id", "nested", "crossed"], commands: ["fit"], to: "--subject COLUMN" }
+        Guess { flags: ["subject", "cluster", "random", "within", "repeated", "block"], commands: ["compare", "relate", "mean"], to: "`bstats fit --y COLUMN --x COLUMN --subject COLUMN` takes rows of the same subject together, and `bstats paired` or `bstats repeated` compare times" }
+        Guess { flags: ["randomslope", "randomslopes", "slope", "slopes", "reformula"], commands: ["fit"], to: "--varying COLUMN, with --subject" }
         Guess { flags: ["gamma", "amount", "loglink", "skewed"], commands: ["fit"], to: "--amounts" }
         Guess { flags: ["strata", "stratify", "stratified", "block"], commands: ["survival", "fit"], to: "--within COLUMN" }
         Guess { flags: ["outcome", "measure", "variable", "y", "dv"], commands: ["compare", "mean", "check"], to: "--value COLUMN" }

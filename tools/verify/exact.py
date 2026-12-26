@@ -1,4 +1,6 @@
 """The exact answer for the cases where libraries lose digits: fractions, and integrals with 30 digits or more."""
+# Many processes with one thread each, and not many with many.
+import os; os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 import json, collections, math
 from fractions import Fraction as F
 from concurrent.futures import ProcessPoolExecutor
@@ -7,6 +9,7 @@ sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
 from likelihood import binomial, clumped, gamma, logistic, poisson
 import survival, bayes
 from mixture import mixture
+import mixed as levels
 from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
@@ -42,6 +45,25 @@ def tried(c):
     h,n=(np.array(v) for v in c["counts"]); X=np.array(c["groups"]).T; X=np.hstack([np.ones((len(X),1)),(X-X.mean(0))/X.std(0)]); k=len(c["groups"]); mixed=(h>0)&(h<n); Z=(X*np.where(h>0,1,-1)[:,None])[~mixed]
     split=len(Z)>0 and linprog(-Z.sum(0),A_ub=np.vstack([-Z,Z]),b_ub=np.r_[np.zeros(len(Z)),np.ones(len(Z))],A_eq=X[mixed] if mixed.any() else None,b_eq=np.zeros(mixed.sum()) if mixed.any() else None,bounds=(None,None)).fun<-1e-6
     return split,{} if split else binomial(c["groups"],*c["counts"],c["name"]!="binomial",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
+def shared(c):
+    # Rows of the same subjects, on all rows at once. The search starts at up to 200 places.
+    k=len(c["groups"]); o=levels.mixed(c["groups"],c["a"],[(g,[int(v) for v in c["name"]] if j==0 else []) for j,g in enumerate(c["counts"])],c["level"],c["tail"],c["b"],[k-2,k-1] if k>1 else [],c["q"])
+    se=lambda n:n[:-5]+"se" if n.endswith(".error") else n; return {se(n):v for n,v in o.items() if k>1 or not n.startswith("all.")}
+def refused(c):
+    # Why bstats gave no mixed model: every row its own subject, nothing left inside them, two kinds that say the same, variances that can't be told apart,
+    # or data that is as likely with nothing left inside subjects.
+    of=[[[g,[int(v) for v in c["name"]] if j==0 else []] for j,g in enumerate(c["counts"])]][0]; n=len(c["a"]); own=[len(set(g))*(1+len(v)) for g,v in of]
+    if max(own)>=n or len({tuple({s:i for i,s in reversed(list(enumerate(g)))}[s] for s in g) for g,_ in of})<len(of): return True
+    M=levels.Model(c["groups"],c["a"],of)
+    try:
+        v=M.fit()
+        if v[0]<1e-6: return True
+        levels.mixed(c["groups"],c["a"],of,at=c["q"],variances=v)
+    except ArithmeticError: return True
+    return M.nothing_left(v)
+def vague(c,said):
+    # Every test that bstats refused for having too few subjects has less than half a degree of freedom, an F below 0, or an error that is the root of a number below 0.
+    o=shared(c); return all(o[f"{k}.df2" if k in("all","some") else f"{k}.df"]<.5 or not o[f"{k}.firm"] or k in("all","some") and o[f"{k}.stat"]<0 for k in (e[4:].split()[0] for e in said))
 def amounts(c): k=len(c["groups"]); return gamma(c["groups"],c["a"],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
@@ -103,6 +125,8 @@ several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
 blended=[c for c in C.values() if c["kind"]=="mixture"]; mixtures=pool.map(mixed,blended)
+grouped=[c for c in C.values() if c["kind"]=="mixed" and B[c["id"]]]; leveled=pool.map(shared,grouped); errors={r["id"]:r["errors"] for r in answers}
+no_model=[c for c in C.values() if c["kind"]=="mixed" and "mixed inseparable" in errors[c["id"]]]; no_model_why=pool.map(refused,no_model); unsure=[c for c in C.values() if c["kind"]=="mixed" and any(e.startswith("lme.") and e.endswith(" few_subjects") for e in errors[c["id"]])]; unsure_why=pool.map(vague,unsure,[errors[c["id"]] for c in unsure])
 drawn=[c for c in C.values() if c["kind"]=="trials"]; parted=pool.map(tried,drawn,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
@@ -265,6 +289,10 @@ for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*z
 for c,v in zip(costs,sizes):
     for k,x in v.items(): judge(c["id"],"amt."+k,x)
 for c,v in zip(believed,posteriors): out[c["id"]].update({"exact|belief."+k:x for k,x in v.items()})
+for c,v in zip(grouped,leveled):
+    if v.pop("steep"): out[c["id"]]["steep|"]=1
+    for k,x in v.items(): judge(c["id"],"lme."+k,x)
+for c,ok in [*zip(no_model,no_model_why),*zip(unsure,unsure_why)]: assert ok,f"{c['id']}: bstats says {errors[c['id']]}, and there is an answer"
 for c,v in zip(blended,mixtures):
     for k,x in v.items(): judge(c["id"],"mix."+k,x)
 json.dump(out,open("exact.json","w"))

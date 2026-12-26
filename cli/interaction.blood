@@ -90,20 +90,56 @@ priv fn check_combinations(mut r: Report, p: Predictor, q: Predictor, columns: [
     if small > 0 { r.note("small_combinations", "$small of the ${p.groups.len() * q.groups.len()} combinations of `${p.name}` and `${q.name}` have fewer than 5 rows, so a single one can decide the answer", "") }
 }
 
-/// Whether what `a` does depends on `b`. When that is one number, it comes with an interval.
-priv fn depends<M: Fitted>(m: M, a: FitArgs, says: Wording, predictors: [Predictor], i: Interaction) -> InteractionAnswer fails { Problem } {
+/// Whether what `a` does depends on `b`, and by how much: one number with an interval, or one for each pair of groups.
+priv fn depends<M: Fitted>(mut r: Report, m: M, a: FitArgs, says: Wording, predictors: [Predictor], i: Interaction) -> InteractionAnswer fails { Problem } {
     let (p, q) = (predictors[i.a].clone(), predictors[i.b].clone())
     let products = i.wide_a * i.wide_b
     let found = told(try m.part([i.first + k for k in 0..products]))?
     let equal = if predictors.len() > 2 { ", with the others equal" } else { "" }
     let text = "Whether the ${if says.ratio != "" { "${says.ratio} of ${says.of}" } else if p.category { "difference in ${says.of}" } else { "change in ${says.of}" }} ${if p.category { "by" } else { "with" }} ${p.name} depends on ${q.name}$equal: ${p_text(found.p)}"
-    if products > 1 { return InteractionAnswer { says: text, found: move found, difference: .None } }
-    let f = change_in(m, [if c == i.first { 1.0 } else { 0.0 } for c in 0..m.many()], a.level, says, [p.clone(), q.clone()])?
-    if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
-    let what = if p.category { "${p.groups[1]} ${says.to} ${p.groups[0]}" } else if says.ratio != "" { "The ${says.ratio} for each 1 more of ${p.name}" } else { "The change for each 1 of ${p.name}" }
+    if products == 1 {
+        let f = change_in(m, [if c == i.first { 1.0 } else { 0.0 } for c in 0..m.many()], a.level, says, [p.clone(), q.clone()])?
+        if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
+        text.push(". ${sentence(more_there(says, p, q, 0, 0, 1), f, .None, false)}")
+        return InteractionAnswer { says: text, found: move found, difference: .Some(f) }
+    }
+    // What `a` does in every group, next to what it does in every other one.
+    let pairs: Vec<(u64, u64)> = [(0, 1)]
+    if q.category { pairs = []; for from in 0..q.groups.len() { for to in from + 1..q.groups.len() { pairs.push((from, to)) } } }
+    if pairs.len() * i.wide_a > MOST_DIFFERENCES {
+        r.note("many_differences", "how much what `${p.name}` does differs between each two groups would be ${pairs.len() * i.wide_a} answers, which is too many to show", "join groups, or keep only some with --where")
+        return InteractionAnswer { says: text, found: move found, difference: .None }
+    }
+    let out: Vec<Answer> = []
+    for k in 0..i.wide_a { for (from, to) in pairs {
+        let weights = Vec.filled<f64>(m.many(), 0.0)
+        weights[i.first + k * i.wide_b + to - 1] = 1.0
+        if from > 0 { weights[i.first + k * i.wide_b + from - 1] = -1.0 }
+        // The answers for each group are there without this.
+        let f = match (try change_in(m, weights, a.level, says, [p.clone(), q.clone()])) { .Ok(f) => f, .Err(e) => {
+            r.note("no_differences", "how much what `${p.name}` does differs between each two groups can't be told: ${e.message}", e.suggest.clone())
+            return InteractionAnswer { says: text, found: move found, difference: .None }
+        } }
+        if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
+        let (this, that) = if q.category { (q.groups[to].clone(), q.groups[from].clone()) } else { (q.name.clone(), "") }
+        out.push(Answer { says: more_there(says, p, q, k, from, to), a: this, b: that, by: if q.category { q.name.clone() } else { "" }, within: if p.category { "${p.name}=${p.groups[k + 1]}" } else { "" }, finding: move f, p_adjusted: .None })
+    } }
+    let fixed = try { bstats.adjust([d.finding.p for d in out], .Holm)? } catch { e => fail explained(e, "--interaction") }
+    for j in 0..out.len() {
+        out[j].p_adjusted = .Some(fixed[j])
+        out[j].says = sentence(out[j].says, out[j].finding, .Some(fixed[j]), true, out.len())
+    }
+    InteractionAnswer { says: text, found: move found, difference: .None, differences: move out }
+}
+
+/// More answers than this bury the others.
+priv const MOST_DIFFERENCES: u64 = 45
+
+/// How much more column `k` of `p` does in group `to` of `q` than in group `from`, or for each 1 more of it, in words.
+priv fn more_there(says: Wording, p: Predictor, q: Predictor, k: u64, from: u64, to: u64) -> str {
+    let what = if p.category { "${p.groups[k + 1]} ${says.to} ${p.groups[0]}" } else if says.ratio != "" { "The ${says.ratio} for each 1 more of ${p.name}" } else { "The change for each 1 of ${p.name}" }
     let more = if says.ratio != "" {
-        if q.category { "is this many times as large for ${q.name}=${q.groups[1]} as for ${q.name}=${q.groups[0]}" } else { "is multiplied by this for each 1 more of ${q.name}" }
-    } else if q.category { "is this much larger for ${q.name}=${q.groups[1]} than for ${q.name}=${q.groups[0]}" } else { "changes by this much for each 1 of ${q.name}" }
-    text.push(". ${sentence("$what $more", f, .None, false)}")
-    InteractionAnswer { says: text, found: move found, difference: .Some(f) }
+        if q.category { "is this many times as large for ${q.name}=${q.groups[to]} as for ${q.name}=${q.groups[from]}" } else { "is multiplied by this for each 1 more of ${q.name}" }
+    } else if q.category { "is this much larger for ${q.name}=${q.groups[to]} than for ${q.name}=${q.groups[from]}" } else { "changes by this much for each 1 of ${q.name}" }
+    "$what $more"
 }

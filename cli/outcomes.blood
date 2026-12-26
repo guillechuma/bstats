@@ -58,13 +58,32 @@ priv fn note_wait(mut r: Report, t: Table, name: str, by: Option<str>) {
 }
 
 /// Words for who was measured, and what can be around them in the name of a column.
-priv const WHO: [str; 14] = ["id", "subject", "patient", "participant", "person", "respondent", "student", "animal", "mouse", "user", "customer", "case", "record", "individual"]
+priv const WHO: [str; 25] = ["id", "subject", "patient", "participant", "person", "respondent", "student", "pupil", "child", "animal", "mouse", "user", "customer", "case", "record", "individual", "rat", "dog", "pig", "cow", "horse", "rabbit", "monkey", "plant", "player"]
 priv const AROUND: [str; 7] = ["id", "no", "nr", "num", "number", "code", "key"]
 
-/// Adds a first note when subjects seem to be there more than once, for commands that take each row to be another subject.
-fn Report.checked(move r: Report, t: Table) -> Report {
+/// Words for what rows can share, so that they are more alike than others.
+priv const TOGETHER: [str; 20] = ["litter", "cage", "family", "household", "class", "classroom", "school", "clinic", "hospital", "site", "center", "centre", "plate", "batch", "farm", "herd", "tank", "pen", "village", "nest"]
+
+/// Adds a note when rows seem to belong together, for commands that take them to be independent. `known` are columns that are used
+/// already, and `way` is what to do with the column that is found.
+priv fn note_together(mut r: Report, t: Table, known: Vec<str>, way: str -> str) {
     for c in 0..t.names.len() {
         let name = t.names[c].clone()
+        let parts = [squash(part) for part in name.replace("-", "_").replace(" ", "_").replace(".", "_").split("_")]
+        if known.contains(name) || !parts.any({ p => is_word(p, TOGETHER) }) || !parts.all({ p => is_word(p, TOGETHER) || is_word(p, AROUND) }) { continue }
+        let w = words(t, c)
+        // Two or three different ones are more likely to be groups.
+        if w.distinct < 4 || 2 * w.distinct > w.n { continue }
+        r.note("rows_together", "`$name` has ${w.distinct} different values in ${w.n} rows. If rows of the same `$name` are more alike than others, counting every row by itself makes p-values too low and intervals too narrow", way(name))
+        return
+    }
+}
+
+/// Adds a first note when subjects seem to be there more than once, for commands that take each row to be another subject.
+fn Report.checked(move r: Report, t: Table, known: Vec<str> = []) -> Report {
+    for c in 0..t.names.len() {
+        let name = t.names[c].clone()
+        if known.contains(name) { continue }
         let parts = name.replace("-", "_").replace(" ", "_").replace(".", "_").split("_")
         let who = false
         let only = true
@@ -80,7 +99,7 @@ fn Report.checked(move r: Report, t: Table) -> Report {
         if w.distinct < 4 || w.distinct == w.n { continue }
         let apart = apart_by(t, c)
         let keep = if apart.0 != "" { "--where ${quoted("${apart.0}=${apart.1[0]}")} keeps one row for each `$name`, and `${apart.0}` can be ${listed(apart.1)}. Choose the one that is about the question, or compare them with" } else { "keep one row for each `$name` that is about the question, or use" }
-        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "$keep `bstats paired` or `bstats repeated`" }]
+        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "$keep `bstats paired`, `bstats repeated` or `bstats fit --subject ${word(name)}`" }]
         for x in r.notes { notes.push(x.clone()) }
         r.notes = move notes
         return r

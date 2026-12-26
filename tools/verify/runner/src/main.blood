@@ -223,6 +223,36 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             let k = c.groups.len()
             if k > 1 { o.overall("tri.some", try r.together_test([k - 2, k - 1])) }
         }
+        // `a` has the values, `counts` the subject of each row for every kind, `b` the weights of a sum, and `name` which slopes vary for the first kind.
+        "mixed" => {
+            let varying: Vec<u64> = []
+            for i in 0..c.groups.len() { if c.name.contains("$i") { varying.push(i) } }
+            let kinds: Vec<bstats.Subjects> = [bstats.Subjects { of: c.counts[k].clone(), varying: if k == 0 { varying.clone() } else { [] } } for k in 0..c.counts.len()]
+            let r = match (try bstats.MixedRegression.fit(c.groups, c.a, kinds)) { .Ok(r) => r, .Err(e) => { o.errors.push("mixed ${e.code()}"); return } }
+            o.put("lme.intercept", r.intercept)
+            o.put("lme.sd", r.residual_sd)
+            o.put("lme.ln", r.log_likelihood)
+            o.put("lme.r2", r.r_squared)
+            o.put("lme.r2all", r.r_squared_with_subjects)
+            for k in 0..r.subjects.len() {
+                let d = r.subjects[k]
+                o.put("lme.s$k.sd", d.sd)
+                o.put("lme.s$k.share", d.share)
+                for j in 0..d.slopes.len() { o.put("lme.s$k.slope$j", d.slopes[j].sd); if d.slopes[j].with_base is .Some(x) { o.put("lme.s$k.with$j", x) } }
+            }
+            for i in 0..c.groups.len() { o.finding("lme.x$i", try r.coefficient_test(i, t)) }
+            o.finding("lme.sum", try r.weighted_test(c.b, t))
+            match (try r.mean_at(c.q, c.level)) {
+                .Err(e) => o.errors.push("lme.at ${e.code()}")
+                .Ok(m) => {
+                    o.put("lme.at.value", m.value)
+                    o.put("lme.at.low", m.interval.low)
+                    o.put("lme.at.high", m.interval.high)
+                }
+            }
+            let k = c.groups.len()
+            if k > 1 { o.overall("lme.all", try r.overall_test()); o.overall("lme.some", try r.together_test([k - 2, k - 1])) }
+        }
         // `a` has the values and `b` the weights of a sum.
         "amounts" => {
             let r = match (try bstats.GammaRegression.fit(c.groups, c.a)) { .Ok(r) => r, .Err(e) => { o.errors.push("amounts ${e.code()}"); return } }

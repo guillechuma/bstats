@@ -53,6 +53,7 @@ Examples (from the repository root):
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no --spread negative-binomial
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes
+  bstats fit examples/reading.csv --y score --x month --x program --interaction month,program --subject pupil --subject class --varying month
   bstats fit examples/costs.csv --y cost --amounts --x treatment --x age --at treatment=surgery,age=60
   bstats fit examples/seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species --at extract=bean,species=O73
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --at 14 --at 30
@@ -269,6 +270,8 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "y is how long until something happened, and this column says if it did: 1 for yes, or what --is says (Cox regression)") pub event: Option<str>
     @cli.Command(value_name: "COLUMN", help: "With --event: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>
     @cli.Command(value_name: "TIME", help: "With --event and --at: predict the chance that it hasn't happened after this long. Can be repeated") pub after: Vec<f64>
+    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model). Repeat it for several, such as pupil and class") pub subject: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "With --subject: let what this --x does differ from one to the next, for the first --subject (random slope). Can be repeated") pub varying: Vec<str>
     @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Let y follow this --x along a smooth curve instead of a straight line, and test whether that is needed. Can be repeated") pub curve: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
@@ -484,7 +487,11 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
 priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
     match args {
         .Describe(a) => describe(t, a)?.checked(t)
-        .Compare(a) => compare(t, a)?.checked(t)
+        .Compare(a) => {
+            let r = compare(t, a)?
+            note_together(mut r, t, a.by) { name => "bstats fit FILE --y ${word(a.value)} ${std.text.join(["--x ${word(b)}" for b in a.by], " ")} --subject ${word(name)}" }
+            r.checked(t, a.by)
+        }
         .Paired(a) => paired(t, a)?
         .Repeated(a) => repeated(t, a)?
         .Check(a) => check(t, a)?.checked(t)
@@ -492,7 +499,15 @@ priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
         .Proportion(a) => proportion(t, a)?.checked(t)
         .Crosstab(a) => crosstab(t, a)?.checked(t)
         .Relate(a) => relate(t, a)?.checked(t)
-        .Fit(a) => fit(t, a)?.checked(t)
+        .Fit(a) => {
+            let r = fit(t, a)?
+            let known = a.subject.clone()
+            for name in a.x { known.push(name.clone()) }
+            if a.within is .Some(name) { known.push(name.clone()) }
+            let average = a.event is .None && a.r#is is .None && a.of is .None && !a.counts && !a.amounts && !a.bayes
+            if a.subject.len() == 0 { note_together(mut r, t, known) { name => if average { "--subject ${word(name)}" } else if a.event is .Some(_) { "--within ${word(name)}" } else { "use one row for each `$name`, such as its total or average" } } }
+            r.checked(t, a.subject)
+        }
         .Survival(a) => survival(t, a)?.checked(t)
         .Resemble(a) => resemble(t, a)?
         .Mixture(a) => mixture(t, a)?

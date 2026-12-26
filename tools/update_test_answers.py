@@ -18,10 +18,12 @@ from assumptions import change, levene, shapiro
 from likelihood import binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
+from mixed import mixed
 from scipy.optimize import brentq
 from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
 from statsmodels.duration.api import PHReg, SurvfuncRight, survdiff
 from statsmodels.formula.api import ols
+from statsmodels.regression.mixed_linear_model import MixedLM
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.contingency_tables import Table, mcnemar
 from statsmodels.stats.multitest import multipletests
@@ -531,7 +533,7 @@ data["changes"] = [
 ]
 
 
-def of(w, name): return {"value": w[f"{name}.value"], "p": w[f"{name}.p"], "statistic": w[f"{name}.stat"], "low": w[f"{name}.low"], "high": None if math.isinf(w[f"{name}.high"]) else w[f"{name}.high"]}
+def of(w, name): return {"value": w[f"{name}.value"], "p": w[f"{name}.p"], "statistic": w[f"{name}.stat"], **{end: None if w[f"{name}.{end}"] is None or math.isinf(w[f"{name}.{end}"]) else w[f"{name}.{end}"] for end in ("low", "high")}}
 
 
 def counted(name, columns, effects, rate, clumps=1.0, exposure=None, spread="measured", tail="two_sided", level=0.95, events=None):
@@ -868,6 +870,33 @@ data["simulations"] = [
     simulated("a long tail", [own.lognormvariate(0, 2) for _ in range(300)], 5, 0.9),
     simulated("whole numbers", [float(own.randint(0, 6)) for _ in range(400)], 5, 0.99),
     simulated("few draws", [own.random() for _ in range(100)], 0.98, 0.95),
+]
+def mixed_case(name, columns, effects, kinds, spreads, varying=(), slopes=(), noise=1.0, unit=1.0, tail="two_sided", level=0.95, digits=6):
+    """Rows of the same subjects, checked against `statsmodels` where that has an answer. `spreads` are those of the levels of each kind."""
+    n, k, rand = len(columns[0]), len(columns), np.random.default_rng(len(name))
+    levels, turns = [rand.normal(0, s, max(of) + 1) for of, s in zip(kinds, spreads)], [rand.normal(0, s, max(kinds[0]) + 1) for s in slopes]
+    values = [float(f"{unit * (sum(e * c[i] for e, c in zip(effects, columns)) + sum(l[of[i]] for l, of in zip(levels, kinds)) + sum(t[kinds[0][i]] * columns[v][i] for t, v in zip(turns, varying)) + rand.normal(0, noise)):.{digits}g}") for i in range(n)]
+    q, weights, together = [sum(c) / n + 0.5 for c in columns], [1.0] + [-0.5] * (k - 1), [max(k - 2, 0), k - 1][-k:]
+    w = mixed(columns, values, [(of, list(varying) if j == 0 else []) for j, of in enumerate(kinds)], level, tail, weights, together, q)
+    if len(kinds) == 1 and not varying and w["s0.sd"] > 0:
+        fit = MixedLM(values, add_constant(np.array(columns).T), groups=kinds[0]).fit(reml=True, method=["bfgs", "cg"], gtol=1e-9)
+        assert np.allclose(fit.fe_params, [w["intercept"], *(w[f"x{j}.value"] for j in range(k))], rtol=1e-4) and abs(fit.scale**0.5 / w["sd"] - 1) < 1e-4, name
+    return {"name": name, "columns": columns, "values": values, "subjects": [{"of": of, "varying": list(varying) if j == 0 else []} for j, of in enumerate(kinds)], "tail": tail, "level": level, "q": q, "weights": weights, "together": together,
+            "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"), "errors": [x for j in range(k) for x in (w[f"x{j}.error"], w[f"x{j}.df"])],
+            "whole": [w["intercept"], w["sd"], w["ln"], w["r2"], w["r2all"], w["all.stat"], w["all.df2"], w["all.p"], w["some.stat"], w["some.df2"], w["some.p"], w["at.value"], w["at.low"], w["at.high"]],
+            "differ": [[w[f"s{j}.sd"], w[f"s{j}.share"], *(x for h in range(len(varying) if j == 0 else 0) for x in (w[f"s0.slope{h}"], w.get(f"s0.with{h}", 9.0)))] for j in range(len(kinds))]}
+
+
+blocks = lambda m, each: [s for s in range(m) for _ in range(each)]
+weeks = lambda m, each: [float(t) for _ in range(m) for t in range(each)]
+data["mixed"] = [
+    mixed_case("patients over time", [weeks(12, 4), [float(s % 2) for s in blocks(12, 4)]], [-0.4, 0.8], [blocks(12, 4)], [1.5]),
+    mixed_case("their own slopes", [weeks(10, 5)], [0.6], [blocks(10, 5)], [2.0], [0], [0.5], tail="greater", level=0.9),
+    mixed_case("classes in schools", [draw(60, 10, 3), draw(60, 0, 1)], [0.1, 0.3], [[own.randrange(12) for _ in range(60)]] , [1.0], unit=1000.0, tail="less"),
+    mixed_case("two kinds inside each other", [draw(72, 10, 3), [float(s % 2) for s in blocks(12, 6)]], [0.1, 0.5], [blocks(12, 6), blocks(4, 18)], [0.8, 1.5], level=0.99),
+    mixed_case("two kinds that cross", [draw(50, 0, 1)], [0.5], [[i % 10 for i in range(50)], [own.randrange(4) for _ in range(50)]], [1.0, 2.0], unit=0.001),
+    mixed_case("no difference at all between subjects", [weeks(8, 3), [float(s % 2) for s in blocks(8, 3)]], [1.0, 0.0], [blocks(8, 3)], [0.0]),
+    mixed_case("four subjects, two slopes, and a category", [weeks(4, 8), [float(i % 3 == 1) for i in range(32)], [float(i % 3 == 2) for i in range(32)]], [0.3, 1.0, 2.0], [blocks(4, 8)], [1.0], [0], [0.3]),
 ]
 # Each takes up to 15 seconds.
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:

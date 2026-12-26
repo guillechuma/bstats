@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht mclust".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht mclust lme4 pbkrtest".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -56,6 +56,8 @@ PROGRAM = [
     "fit seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species",
     "fit seeds.csv --y germinated --of seeds --spread binomial --x extract --x species --at extract=bean,species=O73",
     "mixture air.csv --value Temp --groups 2 --spread same --at 75", "mixture penguins.csv --value flipper_length_mm",
+    "fit sleep.csv --y Reaction --x Days --subject Subject --varying Days --at 5", "fit ortho.csv --y distance --x age --x Sex --interaction age,Sex --subject Subject",
+    "fit rats.csv --y weight --x Time --x Diet --category Diet --interaction Time,Diet --subject Rat --varying Time", "fit rats.csv --y weight --x Time --subject Rat --curve Time --varying Time",
 ]
 
 
@@ -77,6 +79,11 @@ def fetch():
 
 def fresh(seed):
     """Compares random data that nobody has looked at before."""
+    try: return compared(seed)
+    except SystemExit as stop: return seed, 1, str(stop)
+
+
+def compared(seed):
     folder = WORK / "fresh" / str(seed)
     folder.mkdir(parents=True)
     # The real data and that of NIST are the same each time, and take the longest.
