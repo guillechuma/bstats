@@ -883,11 +883,11 @@ data["simulations"] = [
     simulated("whole numbers", [float(own.randint(0, 6)) for _ in range(400)], 5, 0.99),
     simulated("few draws", [own.random() for _ in range(100)], 0.98, 0.95),
 ]
-def mixed_case(name, columns, effects, kinds, spreads, varying=(), slopes=(), noise=1.0, unit=1.0, tail="two_sided", level=0.95, digits=6):
-    """Rows of the same subjects, checked against `statsmodels` where that has an answer. `spreads` are those of the levels of each kind."""
+def mixed_case(name, columns, effects, kinds, spreads, varying=(), slopes=(), noise=1.0, unit=1.0, tail="two_sided", level=0.95, digits=6, values=None):
+    """Rows of the same subjects, checked against `statsmodels` where that has an answer. `spreads` are those of the levels of each kind. `values` replaces random ones."""
     n, k, rand = len(columns[0]), len(columns), np.random.default_rng(len(name))
     levels, turns = [rand.normal(0, s, max(of) + 1) for of, s in zip(kinds, spreads)], [rand.normal(0, s, max(kinds[0]) + 1) for s in slopes]
-    values = [float(f"{unit * (sum(e * c[i] for e, c in zip(effects, columns)) + sum(l[of[i]] for l, of in zip(levels, kinds)) + sum(t[kinds[0][i]] * columns[v][i] for t, v in zip(turns, varying)) + rand.normal(0, noise)):.{digits}g}") for i in range(n)]
+    values = values or [float(f"{unit * (sum(e * c[i] for e, c in zip(effects, columns)) + sum(l[of[i]] for l, of in zip(levels, kinds)) + sum(t[kinds[0][i]] * columns[v][i] for t, v in zip(turns, varying)) + rand.normal(0, noise)):.{digits}g}") for i in range(n)]
     q, weights, together = [sum(c) / n + 0.5 for c in columns], [1.0] + [-0.5] * (k - 1), [max(k - 2, 0), k - 1][-k:]
     w = mixed(columns, values, [(of, list(varying) if j == 0 else []) for j, of in enumerate(kinds)], level, tail, weights, together, q)
     if len(kinds) == 1 and not varying and w["s0.sd"] > 0:
@@ -909,6 +909,9 @@ data["mixed"] = [
     mixed_case("two kinds that cross", [draw(50, 0, 1)], [0.5], [[i % 10 for i in range(50)], [own.randrange(4) for _ in range(50)]], [1.0, 2.0], unit=0.001),
     mixed_case("no difference at all between subjects", [weeks(8, 3), [float(s % 2) for s in blocks(8, 3)]], [1.0, 0.0], [blocks(8, 3)], [0.0]),
     mixed_case("four subjects, two slopes, and a category", [weeks(4, 8), [float(i % 3 == 1) for i in range(32)], [float(i % 3 == 2) for i in range(32)]], [0.3, 1.0, 2.0], [blocks(4, 8)], [1.0], [0], [0.3]),
+    # The likelihood is almost flat in how bases and slopes go together, and highest where they do so entirely.
+    mixed_case("bases that hardly differ next to slopes", [[1.73, -0.41, 0.191, 1.188, -0.332, -1.298, 1.026, -0.178, 1.892, 0.996, -0.39, -0.101, -0.155, 0.216, 0.324, -0.458, 1.169, -0.154, -1.405, -1.553, -0.486, 0.347, -0.028, 0.636], [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]], [0.0, 0.0], [[0, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7, 7, 7, 7]], [0.0], [0], [0.0], tail="less", level=0.99,
+               values=[-7.54695925728784, 2.498378732050859, 0.38374796130542865, 3.7993840261070897, -0.7526111615605133, -2.7293955308721802, 1.1172312427168631, 1.4060435020198345, -3.360954700321514, -2.407587130115759, 1.7539388003929846, -1.3000999136383586, 0.9908684586159611, 0.21994059789130643, 1.983022284889458, 1.1742990001279827, -1.21452968711378, 0.6409381245348417, 2.755323365729998, 0.6931137004240432, -1.5933456142721043, 3.236465010239475, -0.42263405141340404, 1.3385109793279453]),
 ]
 # Each takes up to 15 seconds.
 def ratios_case(name, kind, columns, effects, subjects, sd, measured=True, level=0.95, exposure=(), of=(), clumps=0.0):

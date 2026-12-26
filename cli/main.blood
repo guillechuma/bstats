@@ -518,7 +518,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
         .Survival(a) => survival(t, a)?.checked(t)
         .Resemble(a) => resemble(t, a)?
         .Mixture(a) => mixture(t, a)?
-        .Power(_) | .Adjust(_) | .Dist(_) | .Guide { .. } => Report.new()
+        .Power(_) | .Adjust(_) | .Dist(_) | .Guide => Report.new()
     }
 }
 

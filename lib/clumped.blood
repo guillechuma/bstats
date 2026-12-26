@@ -164,13 +164,13 @@ pub fn NegativeBinomialRegression.rate_ratio_test(r: NegativeBinomialRegression,
 pub fn NegativeBinomialRegression.weighted_test(r: NegativeBinomialRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .NegativeBinomial, .RateRatio, o)? }
 
 /// Whether the rate depends on any of the predictors at all.
-pub fn NegativeBinomialRegression.overall_test(r: NegativeBinomialRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .NegativeBinomial) { x, _ => Effect.DevianceRSquared(x) } }
+pub fn NegativeBinomialRegression.overall_test(r: NegativeBinomialRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .NegativeBinomial) { x, _ => .DevianceRSquared(x) } }
 
 /// Whether the rate depends on any of the predictors at these positions, when the others stay equal. This is how to
 /// test a category with several groups as a whole.
 pub fn NegativeBinomialRegression.together_test(r: NegativeBinomialRegression, at: [u64]) -> Overall fails { Error } {
     let (surprise, df) = r.model.without(at, r.level)?
-    r.model.compared(surprise, df, .NegativeBinomial) { x, _ => Effect.DevianceRSquared(x) }
+    r.model.compared(surprise, df, .NegativeBinomial) { x, _ => .DevianceRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in

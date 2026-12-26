@@ -188,7 +188,7 @@ priv fn ratios_not_alike(e: bstats.Error, a: FitArgs, who: str, of: [u64], predi
             let (mover, p) = blamed(predictors, i, at)
             Problem { code: "separated", at: "--x", message: "some rows that these columns set apart have ${if a.counts { "no `${a.y}` at all" } else { "the same outcome without exception" }}. $mover does most of it, so its ratio would be 0 or infinite", suggest: if p.category { "join groups, or leave it out" } else { "leave it out" } }
         }
-        .Inseparable { .. } => if most == of.len() {
+        .Inseparable => if most == of.len() {
             Problem { code: "inseparable", at: "--subject", message: "every `$who` has a single row, so there is no telling how alike rows of the same one are", suggest: "leave out --subject ${word(who)}" }
         } else if a.counts {
             Problem { code: "inseparable", at: "--subject", message: "there are too few rows of the same `$who` to tell how much they vary", suggest: "use fewer --x columns, or --spread poisson, which takes events to be independent" }

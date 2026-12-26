@@ -137,7 +137,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
     let y = if chosen is .Some(yes) { hits(t, place, yes) } else if ends is .Some(_) { t.numbers(place, "--y")? } else if a.categories_option() != "" { present(t, place) } else { numbers_or_words(t, place, "--y", CHANCE)? }
     // What each count is for, or the trials that the hits are from.
     let per: Vec<Option<f64>> = if a.per is .Some(name) { t.numbers(t.find(name, "--per")?, "--per")? } else if a.of is .Some(name) { t.numbers(t.find(name, "--of")?, "--of")? } else { [] }
-    if chosen is .Some(yes) && !y.contains(Option.Some(1.0f64)) { fail not_there(t, place, yes) }
+    if chosen is .Some(yes) && !y.contains(.Some(1.0f64)) { fail not_there(t, place, yes) }
     let inside: Option<u64> = if a.within is .Some(name) { .Some(t.find(name, "--within")?) } else { .None }
     let numbers: Vec<Vec<Option<f64>>> = []
     let predictors: Vec<Predictor> = []
@@ -734,7 +734,7 @@ priv fn change_in<M: Fitted>(m: M, weights: [f64], level: f64, says: Wording, ab
     try { m.change(weights, level)? } catch {
         bstats.Error.Beyond { power } => {
             let names: Vec<str> = [p.name.clone() for p in about if !p.category]
-            if names.len() == 0 { fail explained(bstats.Error.Beyond { power }, "--x") }
+            if names.len() == 0 { fail explained(.Beyond { power }, "--x") }
             fail Problem { code: "beyond", at: "--x", message: "with ${listed(names)} as it is, the ${says.ratio} would be about 10 to the power of ${power.round()}, which is too far to work with", suggest: "give ${listed(names)} in a smaller unit, so that 1 more of it is a step that occurs in the data" }
         }
         bstats.Error.TooFlat { .. } => fail Problem { code: "too_flat", at: "--x", message: "the data fit about as well over so wide a range of ${says.ratio}s for ${listed([p.name.clone() for p in about])} that the interval can't be worked out", suggest: "check for a value of `${says.of}` that is far from all others" }

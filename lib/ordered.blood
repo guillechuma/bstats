@@ -184,12 +184,12 @@ pub fn OrderedRegression.odds_ratio_test(r: OrderedRegression, at: u64, o: TestO
 pub fn OrderedRegression.weighted_test(r: OrderedRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.model.ratio_test(weights, .OrderedLogistic, .OddsRatio, o)? }
 
 /// Whether the category depends on any of the predictors at all.
-pub fn OrderedRegression.overall_test(r: OrderedRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .OrderedLogistic) { x, _ => Effect.McFaddenRSquared(x) } }
+pub fn OrderedRegression.overall_test(r: OrderedRegression) -> Overall { r.model.compared(r.model.alone, r.coefficients.len(), .OrderedLogistic) { x, _ => .McFaddenRSquared(x) } }
 
 /// Whether the category depends on any of the predictors at these positions, when the others stay equal.
 pub fn OrderedRegression.together_test(r: OrderedRegression, at: [u64]) -> Overall fails { Error } {
     let (surprise, df) = r.model.without(at, 0.0)?
-    r.model.compared(surprise, df, .OrderedLogistic) { x, _ => Effect.McFaddenRSquared(x) }
+    r.model.compared(surprise, df, .OrderedLogistic) { x, _ => .McFaddenRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].

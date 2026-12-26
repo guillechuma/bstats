@@ -121,7 +121,7 @@ pub fn PoissonRegression.weighted_test(r: PoissonRegression, weights: [f64], o: 
 /// Whether the rate depends on any of the predictors at all.
 pub fn PoissonRegression.overall_test(r: PoissonRegression) -> Overall fails { Error } {
     if r.model.dispersion <= 0.0 { fail .NoSpread }
-    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x, _ => Effect.DevianceRSquared(x) }
+    r.model.compared(r.model.alone, r.coefficients.len(), r.method()) { x, _ => .DevianceRSquared(x) }
 }
 
 /// Whether the rate depends on any of the predictors at these positions, when the others stay equal. This is how to
@@ -129,7 +129,7 @@ pub fn PoissonRegression.overall_test(r: PoissonRegression) -> Overall fails { E
 pub fn PoissonRegression.together_test(r: PoissonRegression, at: [u64]) -> Overall fails { Error } {
     if r.model.dispersion <= 0.0 { fail .NoSpread }
     let (surprise, df) = r.model.without(at, r.level)?
-    r.model.compared(surprise, df, r.method()) { x, _ => Effect.DevianceRSquared(x) }
+    r.model.compared(surprise, df, r.method()) { x, _ => .DevianceRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in

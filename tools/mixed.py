@@ -43,17 +43,17 @@ class Model:
         return v, J, twice
 
     def turned(self, v):
-        """The tables along the axes of what bases and slopes have in common, which say the same and lose fewer digits."""
-        out = [self.tables[0]]
+        """The tables along the axes of what bases and slopes have in common, which say the same and lose fewer digits, and those axes."""
+        out, axes = [self.tables[0]], []
         for (size, at), (same, z) in zip(self.where, self.parts):
             G = np.array([[v[at[max(i, j), min(i, j)]] for j in range(size)] for i in range(size)]); A = np.linalg.eigh(G.astype(float))[1][:, ::-1].astype(L)
             for i in range(size):
                 for j in range(i): A[:, i] -= (A[:, i] @ A[:, j]) * A[:, j]
                 A[:, i] /= np.sqrt(A[:, i] @ A[:, i])
-            z = z @ A
+            z = z @ A; axes.append(A)
             for i in range(size):
                 for j in range(i + 1): out.append(same * (np.outer(z[:, i], z[:, i]) if i == j else np.outer(z[:, i], z[:, j]) + np.outer(z[:, j], z[:, i])))
-        return out
+        return out, axes
 
     def look(self, v, bends=True):
         """Minus twice the log of the restricted likelihood, its slopes and bends by the variances, and the parts they come from."""
@@ -96,7 +96,25 @@ class Model:
             if s == starts: free = np.array(near, float) / float(self.size); free[0] = np.log(free[0])
             with np.errstate(all="ignore"): o = optimize.minimize(plain, free, jac=True, method="BFGS", options=dict(gtol=1e-7, maxiter=300))
             if best is None or o.fun < best.fun - 1e-9: best = o
-        free = best.x.astype(L)
+        return self.settled(self.climbed(best.x.astype(L)))
+
+    def settled(self, v):
+        """The last steps along those axes. Where bases hardly differ, how they go together with slopes is so flat otherwise that the steps stop short."""
+        tables, axes = self.turned(v); free = np.zeros(self.many, L); free[0] = np.log(v[0]) / 2; common = lambda v, size, at: np.array([[v[at[max(i, j), min(i, j)]] for j in range(size)] for i in range(size)])
+        for (size, at), A in zip(self.where, axes):
+            for i, s in enumerate(np.diag(A.T @ common(v, size, at) @ A)): free[at[i, i]] = np.sqrt(max(s, L(0)))
+        plain, self.tables = self.tables, tables
+        try: there = self.climbed(free)
+        except ArithmeticError: return v
+        finally: self.tables = plain
+        out = there.copy()
+        for (size, at), A in zip(self.where, axes):
+            G = A @ common(there, size, at) @ A.T
+            for (i, j), a in at.items(): out[a] = G[i, j]
+        return out
+
+    def climbed(self, free):
+        """The variances at the top near these numbers."""
         for _ in range(40):
             v, J, twice = self.variances(free)
             try: f, g, H, *_ = self.look(v)
@@ -114,7 +132,7 @@ class Model:
 def mixed(columns, y, subjects, level=.95, tail="two_sided", weights=(), some=(), at=(), variances=None, near=None):
     """All numbers of a mixed model. `variances` skips the search. `steep` is whether less than a thousandth of the largest variance is left inside
     subjects. Taking them out one by one, as lib/mixed.blood does, then loses up to that many times more digits."""
-    m = Model(columns, y, subjects); v = m.fit(near=near) if variances is None else variances; f, g, H, W, WX, C = m.look(v); T = m.turned(v); k = m.p - 1; r = range(m.many)
+    m = Model(columns, y, subjects); v = m.fit(near=near) if variances is None else variances; f, g, H, W, WX, C = m.look(v); T = m.turned(v)[0]; k = m.p - 1; r = range(m.many)
     b = C @ (WX.T @ m.y); PX = [-(WX.T @ t @ WX) for t in T]; WT = [W @ t for t in T]
     Q = [[WX.T @ T[i] @ W @ T[j] @ WX for j in r] for i in r]
     plain = np.array([(t * t.T).sum() for t in WT])

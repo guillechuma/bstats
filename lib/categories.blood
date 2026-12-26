@@ -141,14 +141,14 @@ pub fn CategoryRegression.weighted_test(r: CategoryRegression, of: u64, than: u6
 }
 
 /// Whether the category depends on any of the predictors at all.
-pub fn CategoryRegression.overall_test(r: CategoryRegression) -> Overall { r.model.compared(r.model.alone, r.model.coefficients.len(), .Multinomial) { x, _ => Effect.McFaddenRSquared(x) } }
+pub fn CategoryRegression.overall_test(r: CategoryRegression) -> Overall { r.model.compared(r.model.alone, r.model.coefficients.len(), .Multinomial) { x, _ => .McFaddenRSquared(x) } }
 
 /// Whether the odds of any category depend on any of the predictors at these positions, when the others stay equal.
 pub fn CategoryRegression.together_test(r: CategoryRegression, at: [u64]) -> Overall fails { Error } {
     let m = r.starts.len()
     for i in at { check_predictor(i, r.model.means.len())? }
     let (surprise, df) = r.model.without([at[i / m] * m + i % m for i in 0..at.len() * m], 0.0) catch { e => fail of_predictor(e, m) }
-    r.model.compared(surprise, df, .Multinomial) { x, _ => Effect.McFaddenRSquared(x) }
+    r.model.compared(surprise, df, .Multinomial) { x, _ => .McFaddenRSquared(x) }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].

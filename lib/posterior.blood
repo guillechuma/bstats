@@ -22,8 +22,8 @@ pub const SLOPE_WIDTH: f64 = 0.3535533905932738
 /// three widths that are used most, around the `usual` one: [[SLOPE_WIDTH]] for a slope.
 pub fn MeanPrior.others(p: MeanPrior, usual: f64 = MEDIUM) -> Vec<MeanPrior> {
     match p {
-        .Flat => [MeanPrior.Cauchy { width: 0.5 * usual }, .Cauchy { width: usual }, .Cauchy { width: 2.0 * usual }]
-        .Cauchy { width } => [MeanPrior.Cauchy { width: (0.5 * width).max(NARROWEST) }, .Cauchy { width: (2.0 * width).min(WIDEST) }, .Flat]
+        .Flat => [.Cauchy { width: 0.5 * usual }, .Cauchy { width: usual }, .Cauchy { width: 2.0 * usual }]
+        .Cauchy { width } => [.Cauchy { width: (0.5 * width).max(NARROWEST) }, .Cauchy { width: (2.0 * width).min(WIDEST) }, .Flat]
     }
 }
 

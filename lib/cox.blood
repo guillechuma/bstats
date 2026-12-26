@@ -325,7 +325,7 @@ pub fn CoxRegression.together_test(r: CoxRegression, at: [u64]) -> Overall fails
 
 priv fn CoxRegression.compared(r: CoxRegression, surprise: f64, df: u64) -> Overall {
     let events = r.events.to_f64()
-    bstats.Overall { n: r.n, ..r.model.compared(surprise, df, .Cox) { _, ratio => Effect.EventRSquared(-std.f64.expm1(-ratio / events)) } }
+    bstats.Overall { n: r.n, ..r.model.compared(surprise, df, .Cox) { _, ratio => .EventRSquared(-std.f64.expm1(-ratio / events)) } }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in

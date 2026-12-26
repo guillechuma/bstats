@@ -46,12 +46,12 @@ Each file uses only those above it.
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.
 
-## Blood 0.0.23
+## Blood 0.0.24
 
 What the compiler's messages don't make obvious:
 
-- `test` and `is` are keywords.
-- A `priv` method can only be called in its own file. A `priv` free function or field works in the whole package.
+- `test` is a keyword, and a `let` can't be named `is`.
+- A `priv` method can only be called in its own file, a `priv` free function in files of the same namespace. A `priv` field works in the whole package.
 - A closure that captures can't be stored. One that captures nothing and can't fail can, with its type: `let f: fn(f64) -> f64 = { v => v * 2.0 }`, also in a field.
 - Two parameters are `{ x, y => .. }`, or `{ (x: T, y: T) -> R => .. }` with types.
 - `[..]` is a fixed array until a type says `Vec`, which matters when two branches have different lengths.

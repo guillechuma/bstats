@@ -193,7 +193,7 @@ priv fn compare(t: Table, a: CompareArgs) -> Report fails { Problem } {
         note_missing(mut r, t.rows - used, "had no `${a.value}` or no `${a.by[0]}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
         note_shape(mut r, "look at the medians too")
         let ratio = spread_ratio(r)
-        if prior is .Cauchy { .. } && ratio > 1.5 { r.note("uneven_spread", "this prior counts in standard deviations, so it takes the groups to have the same one, but one has ${short(ratio)} times that of another", "--prior flat, which lets each have its own and has no Bayes factor") }
+        if prior is .Cauchy && ratio > 1.5 { r.note("uneven_spread", "this prior counts in standard deviations, so it takes the groups to have the same one, but one has ${short(ratio)} times that of another", "--prior flat, which lets each have its own and has no Bayes factor") }
         return r
     }
     for i in 0..groups.len() { for j in i + 1..groups.len() {
@@ -427,7 +427,7 @@ priv fn paired_outcomes(t: Table, a: PairedArgs, m: Times, yes: str) -> Report f
     if a.method is .SignedRank { fail Problem { code: "conflicting_options", at: "--method", message: "ranks are for numbers, and --is is for yes or no", suggest: "leave out one of them" } }
     let looked: Vec<u64> = if a.value is .Some(name) { [t.find(name, "--value")?] } else { [t.find(a.before, "--before")?, t.find(a.after, "--after")?] }
     // It is fine when nobody was a yes at one of the times.
-    if !looked.any({ c => hits(t, c, yes).contains(Option.Some(1.0f64)) }) { fail not_there(t, looked[0], yes) }
+    if !looked.any({ c => hits(t, c, yes).contains(.Some(1.0f64)) }) { fail not_there(t, looked[0], yes) }
     let n = m.subjects()
     if n == 0 { fail Problem { code: "too_few", at: m.at.clone(), message: "no ${m.each} has a value for both times" } }
     let r = Report.new()
@@ -645,7 +645,7 @@ priv fn every_pair(t: Table, a: RelateArgs) -> Report fails { Problem } {
     if names.len() < 2 { fail Problem { code: "too_few_columns", at: "--column", message: "this needs at least 2 columns with numbers, and there are ${names.len()}", suggest: "`bstats describe FILE` lists them" } }
     if names.len() > MOST_GROUPS { fail Problem { code: "too_many_pairs", at: "--column", message: "${names.len()} columns make ${names.len() * (names.len() - 1) / 2} pairs", suggest: "choose up to $MOST_GROUPS with --column" } }
     if dropped.len() > 0 { r.note("columns_left_out", "${listed(dropped)} ${if dropped.len() == 1 { "is" } else { "are" }} not numbers, or the same in every row", "") }
-    let table: Vec<Vec<Option<f64>>> = [[if i == j { Option.Some(1.0f64) } else { .None } for j in 0..names.len()] for i in 0..names.len()]
+    let table: Vec<Vec<Option<f64>>> = [[if i == j { .Some(1.0f64) } else { .None } for j in 0..names.len()] for i in 0..names.len()]
     let (bent, lines): (Vec<str>, Vec<str>) = ([], [])
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     let rows = Vec.filled<bool>(t.rows, false)

@@ -1199,7 +1199,7 @@ test "problems exit with 1, a code and what to do" {
 test "tables read quotes, tabs, semicolons, a BOM and missing cells" {
     let t = Table.parse(std.bytes.of_str("\u{FEFF}name;x\r\n\"Smith; \"\"J\"\"\"; 7 \r\nLee;n/a\r\n"))?
     assert t.names == ["name", "x"] && t.rows == 2 && t.cell(0, 0) == "Smith; \"J\""
-    assert t.numbers(1, "")? == [Option.Some(7.0), .None]
+    assert t.numbers(1, "")? == [.Some(7.0), .None]
     assert Table.parse(std.bytes.of_str("a\tb\n1\t2\n"))?.names == ["a", "b"]
 }
 

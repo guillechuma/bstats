@@ -12,7 +12,7 @@ priv fn endings(mut r: Report, t: Table, column: str, yes: Option<str>) -> Endin
     let place = t.find(column, "--event")?
     if yes is .Some(word) {
         let found = hits(t, place, word)
-        if !found.contains(Option.Some(1.0f64)) { fail not_there(t, place, word) }
+        if !found.contains(.Some(1.0f64)) { fail not_there(t, place, word) }
         note_other_outcomes(mut r, t, place, word)
         return Endings { happened: [if x is .Some(v) { .Some(v > 0.5) } else { .None } for x in found], what: "$column=$word" }
     }
@@ -27,7 +27,7 @@ priv fn endings(mut r: Report, t: Table, column: str, yes: Option<str>) -> Endin
         }
         happened.push(.Some(x == .Some(1.0)))
     }
-    if !happened.contains(Option.Some(true)) { fail Problem { code: "no_spread", at: "--event", message: "`$column` is never 1, so it didn't happen to anyone while they were seen", suggest: "check that this is the right column" } }
+    if !happened.contains(.Some(true)) { fail Problem { code: "no_spread", at: "--event", message: "`$column` is never 1, so it didn't happen to anyone while they were seen", suggest: "check that this is the right column" } }
     Endings { happened, what: column.clone() }
 }
 
@@ -209,7 +209,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
         }
         bstats.Error.NoSpread => fail Problem { code: "no_spread", at: "--y", message: "nobody${if strata is .Some(s) { " of the same `${s.name}`" } else { "" }} was still waiting when $what happened to someone, so there is nobody to compare with", suggest: "check that `${a.y}` says how long, and not when" }
         bstats.Error.Redundant { at } => {
-            let plain = not_fitted(bstats.Error.Redundant { at }, predictors, i, columns.len())
+            let plain = not_fitted(.Redundant { at }, predictors, i, columns.len())
             let s = strata ?? fail plain
             let (who, p) = blamed(predictors, i, at)
             fail Problem { code: "redundant", at: "--within", message: "rows are only compared inside each `${s.name}`, and there $who doesn't differ, or can be worked out from the columns before it, so there is no telling what it does", suggest: "leave out --within, or ${if p.category { "the rows of that group" } else { "--x ${word(p.name)}" }}" }

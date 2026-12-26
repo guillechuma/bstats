@@ -358,7 +358,7 @@ pub fn MixedRatioRegression.together_test(r: MixedRatioRegression, at: [u64]) ->
 }
 
 priv fn MixedRatioRegression.compared(r: MixedRatioRegression, surprise: f64, df: u64, inside: bool) -> Overall {
-    r.judging(inside).compared(surprise, df, r.method) { x, _ => if r.method is .MixedLogistic { Effect.McFaddenRSquared(x) } else { Effect.DevianceRSquared(x) } }
+    r.judging(inside).compared(surprise, df, r.method) { x, _ => if r.method is .MixedLogistic { .McFaddenRSquared(x) } else { .DevianceRSquared(x) } }
 }
 
 /// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].

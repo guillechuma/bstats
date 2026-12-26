@@ -426,7 +426,7 @@ test "regression of proportions says the same as one row for each trial" (seed: 
     assert close(u.estimate.value, v.estimate.value) && close(u.p, v.p) && close(u.estimate.interval.high, v.estimate.interval.high) && u.df is .None && u.method is .Binomial && close(p.proportion_at([0.3])?.value, q.chance_at([0.3])?.value)
 
     assert (try ProportionRegression.fit([x.clone()], [7, 3, 9, 0, 0, 0], trials)) is .Err(.Separated { at: 0 }) && (try ProportionRegression.fit([x.clone()], trials, trials)) is .Err(.NoSpread) && (try ProportionRegression.fit([x.clone()], [0 for _ in x], trials)) is .Err(.NoSpread)
-    assert (try ProportionRegression.fit([x.clone()], [21, 3, 9, 2, 0, 5], trials)) is .Err(.OutOfRange { .. }) && (try ProportionRegression.fit([x.clone()], hits, [20, 5, 12, 15, 0, 11])) is .Err(.OutOfRange { .. }) && (try ProportionRegression.fit([x.clone()], hits, [20])) is .Err(.UnequalLengths)
+    assert (try ProportionRegression.fit([x.clone()], [21, 3, 9, 2, 0, 5], trials)) is .Err(.OutOfRange) && (try ProportionRegression.fit([x.clone()], hits, [20, 5, 12, 15, 0, 11])) is .Err(.OutOfRange) && (try ProportionRegression.fit([x.clone()], hits, [20])) is .Err(.UnequalLengths)
     let even = ProportionRegression.fit([[1.0, 1.0, 0.0, 0.0]], [2, 4, 1, 3], [4, 8, 4, 12])?
     assert even.dispersion == 0.0 && (try even.odds_ratio_test(0)) is .Err(.NoSpread) && ProportionRegression.fit([[1.0, 1.0, 0.0, 0.0]], [2, 4, 1, 3], [4, 8, 4, 12], .Binomial)?.odds_ratio_test(0)?.p > 0.1
 }
@@ -625,7 +625,7 @@ test "regression of amounts compares means, in any unit" (seed: u64) {
     let (g, line) = (GammaRegression.fit([a.clone()], near)?.mean_ratio_test(0)?, Line.fit(a, near)?.slope_test()?)
     assert (g.p - line.p).abs() < 1.0e-4 && (1.0e6 * (g.estimate.value - 1.0) - line.estimate.value).abs() < 1.0e-4
 
-    assert (try GammaRegression.fit([x.clone()], [3.0, 8.0, 0.0, 5.0, 2.0, 1.0, 6.0])) is .Err(.OutOfRange { .. }) && (try GammaRegression.fit([x.clone()], [2.0 for _ in x])) is .Err(.NoSpread)
+    assert (try GammaRegression.fit([x.clone()], [3.0, 8.0, 0.0, 5.0, 2.0, 1.0, 6.0])) is .Err(.OutOfRange) && (try GammaRegression.fit([x.clone()], [2.0 for _ in x])) is .Err(.NoSpread)
     assert (try GammaRegression.fit([x.clone()], [1.0, 2.0])) is .Err(.UnequalLengths) && (try GammaRegression.fit([x.clone(), x.clone()], costs)) is .Err(.Redundant { at: 1 })
     // Two groups without any spread inside have nothing to measure errors by.
     let even = GammaRegression.fit([[1.0, 1.0, 0.0, 0.0]], [4.0, 4.0, 2.0, 2.0])?
@@ -1134,7 +1134,7 @@ test "one value far out is not a perfect split" {
 test "a perfect split is found where the search is lost in rounding, and only there" {
     // Both found by tools/verify on random data. Linear programming says that the first one is split, and the second one isn't.
     let far: Vec<Vec<f64>> = [[99999.3011168576f64, 99997.54196322628, 99999.23720867188, 100001.35312943641, 99999.84389953117, 99999.70123398156, 99998.98871465615, 99998.81881689413, 100000.07938975382], [100000.1035964785f64, 100000.90292175846, 99999.42277535645, 99999.8156715038, 99999.54448185411, 99999.39805777666, 100000.33248071486, 100001.04157355559, 99999.31495137108]]
-    assert (try PoissonRegression.fit(far, [0, 0, 1, 0, 0, 0, 0, 0, 0], [])) is .Err(.Separated { .. })
+    assert (try PoissonRegression.fit(far, [0, 0, 1, 0, 0, 0, 0, 0, 0], [])) is .Err(.Separated)
     let skewed: Vec<Vec<f64>> = [[0.04331162857597145f64, 1.3171226880534563, 2.3053725290793694, 1.725485004850176, 0.6416274521932942, 0.34107907769853446, 0.7150948850135468, 1.3208107201870185, 2.6814408654508983, 0.9883732783816144, 2.749782512569942, 0.4926325753162046, 0.9339422701846373, 1.7583630228149116, 2.997824079599568, 0.30423955559112553, 4.3225590990498635, 0.6490289906486543, 0.7040663537172249, 0.9413446635422682], [-0.033529262846063244f64, 1.3281077052220345, 2.3522987253783216, 1.6291846062169106, 0.7566143790265236, 0.2957711265856642, 0.6704364091862354, 1.396290764071108, 2.740511963383348, 1.0318446424405436, 2.0887740681932545, 0.7723049332817533, 0.906166698428973, 0.9504393588680379, 2.9289294424677603, 0.16488537739341957, 4.260726414671928, 0.6092105492335023, -0.8736756036531101, 1.0138987636495882], [1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]]
     assert (try LogisticRegression.fit(skewed, [true, false, false, false, false, false, true, false, false, false, true, false, false, true, false, true, false, false, true, false])) is .Ok(_)
 }
@@ -1431,7 +1431,7 @@ test "mixtures find groups that are there" {
 
 test "mixtures don't depend on the unit or the direction" {
     let xs = dist.draws(dist.Mixture { groups: [dist.HiddenGroup { share: 0.4, mean: 0.0, sd: 1.0 }, dist.HiddenGroup { share: 0.6, mean: 5.0, sd: 1.5 }] }, 200)
-    for spread in [dist.GroupSpread.Same, dist.GroupSpread.Own] {
+    for spread in [dist.GroupSpread.Same, .Own] {
         let a = dist.Mixture.fit(xs, 2, spread)?.distribution.groups
         let b = dist.Mixture.fit([100.0 - 1000.0 * x for x in xs], 2, spread)?.distribution.groups
         for j in 0..2 { let (p, q) = (a[j], b[1 - j]); assert (p.share - q.share).abs() < 1.0e-10 && (100.0 - 1000.0 * p.mean - q.mean).abs() < 1.0e-7 && (1000.0 * p.sd - q.sd).abs() < 1.0e-7 }
