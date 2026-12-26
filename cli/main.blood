@@ -1,7 +1,7 @@
 /// The `bstats` program: arguments, files and output. The statistics are in `bstats`.
 namespace bstats_cli
 
-priv const VERSION: str = "0.8.0"
+priv const VERSION: str = "0.9.0"
 
 @derive(Copy, Eq, Show, cli.Value)
 pub enum CompareMethod { Welch, Pooled, MannWhitney }
