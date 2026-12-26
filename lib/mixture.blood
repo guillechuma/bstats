@@ -188,12 +188,14 @@ pub fn mixtures(xs: [f64], most: u64 = 6, spread: GroupSpread = .Own) -> Vec<Fit
     let sorted = bstats.Sorted.from_vec([off / scale for off in m.distances(xs)])?
     let whole = tallied(sorted.as_slice())
     let few = thinned(sorted.as_slice(), whole)
+    let cuts = Cuts.of(few)
     let r = std.rand.seeded(1)
     let out: Vec<Fitted<Mixture>> = []
     let before: Vec<HiddenGroup> = [HiddenGroup { share: 1.0, mean: 0.0, sd: 1.0 }]
     for k in 1..=most {
         if k.to_f64() * LEAST_IN_GROUP > n && k > 1 { break }
-        let found: Option<Search> = if k == 1 { .Some(Search { groups: before.clone(), ln: looked(whole, before).ln }) } else { best_of(few, whole, starts(sorted.as_slice(), before, k, mut r), spread) }
+        let cut = cuts.next()
+        let found: Option<Search> = if k == 1 { .Some(Search { groups: before.clone(), ln: looked(whole, before).ln }) } else { best_of(few, whole, starts(sorted.as_slice(), before, cut, k, spread, mut r), spread, mut r) }
         if found is .Some(s) {
             before = s.groups.clone()
             let d = Mixture { groups: [HiddenGroup { share: g.share, mean: center + scale * g.mean, sd: scale * g.sd } for g in s.groups] }
@@ -216,10 +218,64 @@ priv fn thinned(sorted: [f64], whole: Tallied) -> Tallied {
     Tallied { at: t.at.clone(), times: [w * each for w in t.times], n: whole.n }
 }
 
-/// Places to begin with `k` groups. `before` is the best mixture with fewer.
-priv fn starts(sorted: [f64], before: [HiddenGroup], k: u64, mut r: std.rand.Rng) -> Vec<Vec<HiddenGroup>> {
+/// The best way to cut values in order into groups: the one with the least squared distance from the mean of its own group. Each number of groups
+/// follows from the one before (Fisher). `least[i]` is for the first `i` values, and `back` has where the last group starts, for each number.
+priv struct Cuts { t: Tallied, weight: Vec<f64>, off: Vec<f64>, square: Vec<f64>, least: Vec<f64>, back: Vec<Vec<u64>> }
+
+priv fn Cuts.of(t: Tallied) -> Cuts {
+    let (weight, off, square): (Vec<f64>, Vec<f64>, Vec<f64>) = ([0.0], [0.0], [0.0])
+    for i in 0..t.at.len() {
+        let (w, x) = (t.times[i], t.at[i])
+        weight.push(weight[i] + w)
+        off.push(off[i] + w * x)
+        square.push(square[i] + w * x * x)
+    }
+    let least: Vec<f64> = [if i == 0 { 0.0 } else { std.f64.INFINITY } for i in 0..=t.at.len()]
+    Cuts { t: Tallied { at: t.at.clone(), times: t.times.clone(), n: t.n }, weight: move weight, off: move off, square: move square, least: move least, back: [] }
+}
+
+/// The squared distances of values `i` up to `j` from their mean.
+priv fn Cuts.apart(c: Cuts, i: u64, j: u64) -> f64 {
+    let off = c.off[j] - c.off[i]
+    (c.square[j] - c.square[i] - off * off / (c.weight[j] - c.weight[i])).max(0.0)
+}
+
+/// With one group more than the last time. Empty when there are fewer different values than groups.
+priv fn Cuts.next(mut c: Cuts) -> Vec<HiddenGroup> {
+    let many = c.t.at.len()
+    let least = Vec.filled<f64>(many + 1, std.f64.INFINITY)
+    let from = Vec.filled<u64>(many + 1, 0)
+    for j in c.back.len() + 1..=many { for i in c.back.len()..j {
+        let all = c.least[i] + c.apart(i, j)
+        if all < least[j] { least[j] = all; from[j] = i }
+    } }
+    c.least = move least
+    c.back.push(move from)
+    let k = c.back.len()
+    if k > many { return [] }
+    let out: Vec<HiddenGroup> = []
+    let inside = (c.least[many] / c.t.n).sqrt()
+    let end = many
+    for step in 0..k {
+        let start = c.back[k - 1 - step][end]
+        let weight = c.weight[end] - c.weight[start]
+        // One value alone has no spread yet.
+        out.push(HiddenGroup { share: weight / c.t.n, mean: (c.off[end] - c.off[start]) / weight, sd: (c.apart(start, end) / weight).sqrt().max(0.3 * inside).max(0.001) })
+        end = start
+    }
+    out
+}
+
+/// Places to begin with `k` groups. `before` is the best mixture with fewer, and `cut` the best way to cut the values.
+priv fn starts(sorted: [f64], before: [HiddenGroup], cut: [HiddenGroup], k: u64, spread: GroupSpread, mut r: std.rand.Rng) -> Vec<Vec<HiddenGroup>> {
     let share = 1.0 / k.to_f64()
     let out: Vec<Vec<HiddenGroup>> = []
+    if cut.len() == k {
+        // Groups that overlap are wider than the parts of a cut.
+        let inside: f64 = 0.0
+        for g in cut { inside += g.share * g.sd * g.sd }
+        for wider in [1.0f64, 1.5] { out.push([HiddenGroup { share: g.share, mean: g.mean, sd: wider * (if spread is .Same { inside.sqrt() } else { g.sd }) } for g in cut]) }
+    }
     // One more group where many values are closer together than the others make likely.
     if before.len() + 1 == k {
         let d = Mixture { groups: before.to_vec() }
@@ -264,39 +320,35 @@ priv fn starts(sorted: [f64], before: [HiddenGroup], k: u64, mut r: std.rand.Rng
             }
         }
     }
+    if spread is .Same {
+        // One spread for all can be far narrower than groups are apart.
+        for _ in 0..RANDOM_STARTS { let sd = (0.05f64.ln() + r.range_f64(0.0, 1.0) * 24.0f64.ln()).exp(); out.push([HiddenGroup { share, mean: sorted[r.below(sorted.len())], sd } for _ in 0..k]) }
+        return out
+    }
     for _ in 0..RANDOM_STARTS { out.push([HiddenGroup { share, mean: sorted[r.below(sorted.len())], sd: r.range_f64(0.3, 1.5) * share.sqrt() } for _ in 0..k]) }
     out
 }
 
-/// The most likely of the mixtures that these lead to.
-priv fn best_of(few: Tallied, whole: Tallied, move from: Vec<Vec<HiddenGroup>>, spread: GroupSpread) -> Option<Search> {
-    // Those with a group that is too small for now are kept apart, as they can crowd out all others and never get anywhere.
-    let (near, unsure): (Vec<Search>, Vec<Search>) = ([], [])
-    for start in from {
-        let s = Search { groups: start.clone(), ln: std.f64.NEG_INFINITY }
-        if spread is .Same { let sd = s.groups[0].sd; for g in mut s.groups { g.sd = sd } }
-        if easing(few, mut s, spread, 10) { if is_sound(s.groups, few.n) { near.push(move s) } else { unsure.push(move s) } }
+/// The most likely of the mixtures that these lead to, and of those that are a small change from it.
+priv fn best_of(few: Tallied, whole: Tallied, move from: Vec<Vec<HiddenGroup>>, spread: GroupSpread, mut r: std.rand.Rng) -> Option<Search> {
+    let tops = tops_from(few, from, spread, PROMISING)
+    // Nothing yet, so once more with groups of all sizes.
+    if tops.len() == 0 {
+        let k = from[0].len()
+        let more: Vec<Vec<HiddenGroup>> = [{
+            let shares: Vec<f64> = [0.1 - (1.0 - r.range_f64(0.0, 1.0)).ln() for _ in 0..k]
+            let all = bstats.sum(shares)
+            [HiddenGroup { share: shares[j] / all, mean: few.at[r.below(few.at.len())], sd: (0.05f64.ln() + r.range_f64(0.0, 1.0) * 24.0f64.ln()).exp() } for j in 0..k]
+        } for _ in 0..RANDOM_STARTS]
+        tops = tops_from(few, more, spread, PROMISING)
     }
-    near.sort_by_key({ s => -s.ln })
-    // Those that are behind after a few rounds seldom catch up.
-    near.truncate(PROMISING)
-    unsure.sort_by_key({ s => -s.ln })
-    unsure.truncate(PROMISING / 2)
-    for s in unsure { near.push(s.clone()) }
-    let ahead: Vec<Search> = []
-    for s in near { let one = Search { groups: s.groups.clone(), ln: s.ln }; if easing(few, mut one, spread, 40) { ahead.push(move one) } }
-    ahead.sort_by_key({ s => -s.ln })
-    let tops: Vec<Search> = []
-    let last = std.f64.INFINITY
-    for s in ahead {
-        if tops.len() == FOLLOWED { break }
-        // The same place again.
-        if (s.ln - last).abs() < 1.0e-7 { continue }
-        last = s.ln
-        let sharp = Search { groups: s.groups.clone(), ln: s.ln }
-        if finished(few, mut sharp, spread) { tops.push(move sharp) }
+    for _ in 0..MOST_CHANGES {
+        if tops.len() == 0 { break }
+        let better = tops_from(few, rearranged(tops[0].groups, mut r), spread, PROMISING / 3)
+        if better.len() == 0 || better[0].ln <= tops[0].ln + 1.0e-7 { break }
+        for s in tops { better.push(s.clone()) }
+        tops = move better
     }
-    tops.sort_by_key({ s => -s.ln })
     for s in tops {
         let sharp = Search { groups: s.groups.clone(), ln: s.ln }
         if few.at.len() < whole.at.len() && !finished(whole, mut sharp, spread) { continue }
@@ -306,6 +358,94 @@ priv fn best_of(few: Tallied, whole: Tallied, move from: Vec<Vec<HiddenGroup>>, 
     .None
 }
 
+/// How often the best mixture is changed a little to find a better one.
+priv const MOST_CHANGES: u64 = 4
+
+/// The same mixture with one group narrower or wider, or with two neighbors as one group and another group as two.
+priv fn rearranged(groups: [HiddenGroup], mut r: std.rand.Rng) -> Vec<Vec<HiddenGroup>> {
+    let all = groups.to_vec()
+    all.sort_by_key({ g => g.mean })
+    let out: Vec<Vec<HiddenGroup>> = []
+    for i in 0..all.len() { for by in [0.4f64, 2.0] { out.push([if j == i { HiddenGroup { share: all[j].share, mean: all[j].mean, sd: by * all[j].sd } } else { all[j] } for j in 0..all.len()]) } }
+    for i in 1..all.len() {
+        let (a, b) = (all[i - 1], all[i])
+        let share = a.share + b.share
+        let mean = (a.share * a.mean + b.share * b.mean) / share
+        let square = (a.share * (a.sd * a.sd + (a.mean - mean) * (a.mean - mean)) + b.share * (b.sd * b.sd + (b.mean - mean) * (b.mean - mean))) / share
+        let joined: Vec<HiddenGroup> = [if j == i - 1 { HiddenGroup { share, mean, sd: square.sqrt() } } else { all[j] } for j in 0..all.len() if j != i]
+        for j in 0..joined.len() {
+            let g = joined[j]
+            // Side by side, and a narrow one inside a wide one.
+            for (one, other) in [
+                (HiddenGroup { share: 0.5 * g.share, mean: g.mean - 0.8 * g.sd, sd: 0.6 * g.sd }, HiddenGroup { share: 0.5 * g.share, mean: g.mean + 0.8 * g.sd, sd: 0.6 * g.sd })
+                (HiddenGroup { share: 0.5 * g.share, mean: g.mean, sd: 0.4 * g.sd }, HiddenGroup { share: 0.5 * g.share, mean: g.mean, sd: 1.4 * g.sd })
+            ] {
+                let next: Vec<HiddenGroup> = [joined[m] for m in 0..joined.len() if m != j]
+                next.push(one)
+                next.push(other)
+                out.push(move next)
+            }
+            // A small one anywhere inside it.
+            for _ in 0..UNEVEN {
+                let (part, place, narrow) = (0.5 * (r.range_f64(0.0, 1.0) * 0.05f64.ln()).exp(), r.range_f64(-3.0, 3.0), (r.range_f64(0.0, 1.0) * 0.1f64.ln()).exp())
+                let next: Vec<HiddenGroup> = [joined[m] for m in 0..joined.len() if m != j]
+                next.push(HiddenGroup { share: part * g.share, mean: g.mean + place * g.sd, sd: narrow * g.sd })
+                next.push(HiddenGroup { share: (1.0 - part) * g.share, mean: g.mean - part * place * g.sd, sd: 0.9 * g.sd })
+                out.push(move next)
+            }
+        }
+    }
+    // With many groups there are too many ways to try them all.
+    if out.len() <= MOST_REARRANGED { return out }
+    let kept: Vec<Vec<HiddenGroup>> = []
+    for i in 0..out.len() { if r.below(out.len() - i) < MOST_REARRANGED - kept.len() { kept.push(out[i].clone()) } }
+    kept
+}
+
+/// How many changes are tried at a time.
+priv const MOST_REARRANGED: u64 = 80
+
+/// How many uneven ways to split each group are tried.
+priv const UNEVEN: u64 = 4
+
+/// After this many batches of starts without a top there is most likely none.
+priv const BATCHES: u64 = 2
+
+/// The tops that these lead to, the most likely one first.
+priv fn tops_from(few: Tallied, from: Vec<Vec<HiddenGroup>>, spread: GroupSpread, promising: u64) -> Vec<Search> {
+    // Those with a group that is too small for now are kept apart, as they can crowd out all others and never get anywhere.
+    let (near, unsure): (Vec<Search>, Vec<Search>) = ([], [])
+    for start in from {
+        let s = Search { groups: start.clone(), ln: std.f64.NEG_INFINITY }
+        if spread is .Same { let sd = s.groups[0].sd; for g in mut s.groups { g.sd = sd } }
+        if easing(few, mut s, spread, 10) { if is_sound(s.groups, few.n) { near.push(move s) } else { unsure.push(move s) } }
+    }
+    near.sort_by_key({ s => -s.ln })
+    unsure.sort_by_key({ s => -s.ln })
+    let tops: Vec<Search> = []
+    // Those that are behind after a few rounds seldom catch up. But all that are ahead can be on their way to a group that shrinks onto one value.
+    let (done, half): (u64, u64) = (0, promising / 2)
+    while tops.len() == 0 && done < BATCHES && (done * promising < near.len() || done * half < unsure.len()) {
+        let ahead: Vec<Search> = []
+        let batch: Vec<Search> = [near[i].clone() for i in done * promising..std.num.min((done + 1) * promising, near.len())]
+        for i in done * half..std.num.min((done + 1) * half, unsure.len()) { batch.push(unsure[i].clone()) }
+        for s in batch { let one = Search { groups: s.groups.clone(), ln: s.ln }; if easing(few, mut one, spread, 40) { ahead.push(move one) } }
+        ahead.sort_by_key({ s => -s.ln })
+        let last = std.f64.INFINITY
+        for s in ahead {
+            if tops.len() == FOLLOWED { break }
+            // The same place again.
+            if (s.ln - last).abs() < 1.0e-7 { continue }
+            last = s.ln
+            let sharp = Search { groups: s.groups.clone(), ln: s.ln }
+            if finished(few, mut sharp, spread) { tops.push(move sharp) }
+        }
+        done += 1
+    }
+    tops.sort_by_key({ s => -s.ln })
+    tops
+}
+
 /// Several rounds of [[eased]].
 priv fn easing(t: Tallied, mut s: Search, spread: GroupSpread, rounds: u64) -> bool { for _ in 0..rounds { if !eased(t, mut s, spread) { break false } } else { true } }
 
@@ -313,7 +453,8 @@ priv fn easing(t: Tallied, mut s: Search, spread: GroupSpread, rounds: u64) -> b
 priv fn is_sound(groups: [HiddenGroup], n: f64, least: f64 = LEAST_IN_GROUP) -> bool {
     let widest: f64 = 0.0
     for g in groups { widest = widest.max(g.sd) }
-    groups.all({ g => g.share * n >= least && g.sd >= NARROWEST * widest && g.sd > 0.0 && g.mean.is_finite() })
+    // Exactly 5 values are 5 but for rounding.
+    groups.all({ g => g.share * n >= least * (1.0 - 1.0e-9) && g.sd >= NARROWEST * widest && g.sd > 0.0 && g.mean.is_finite() })
 }
 
 /// How probable each group is for a value, in `each`, and the log of how likely the value is.

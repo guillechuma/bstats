@@ -22,7 +22,8 @@ def eased(xs, r, same):
     return weight / len(xs), mean, sd
 
 
-def sound(n, share, mean, sd): return (share * n >= 5).all(1) & (sd >= 0.001 * sd.max(1, keepdims=True)).all(1) & (sd > 0).all(1)
+# Exactly 5 values are 5 but for rounding.
+def sound(n, share, mean, sd): return (share * n >= 5 * (1 - 1e-9)).all(1) & (sd >= 0.001 * sd.max(1, keepdims=True)).all(1) & (sd > 0).all(1)
 
 
 def slope(xs, v, k, same):
