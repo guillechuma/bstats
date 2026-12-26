@@ -51,17 +51,18 @@ priv fn Beta.tightness(d: Beta) -> f64 { 1.0 / (d.variance() ?? 1.0) }
 @derive(Copy)
 priv struct Both { x: f64, rest: f64, by: f64 }
 
+/// `u` is the log of `x / rest`.
+fn Both.at(u: f64, by: f64) -> Both { Both { x: (1.0 - by) / (1.0 + (-u).exp()), rest: (1.0 - by) / (1.0 + u.exp()), by } }
+
 /// The logs of how dense the lower and the higher one are, for the log of `x / rest`.
 priv fn Both.low(p: Both, d: Beta) -> f64 { d.ln_density(p.x, p.rest + p.by) + (p.rest / (p.rest + p.by) / (1.0 - p.by)).ln() }
 priv fn Both.high(p: Both, d: Beta) -> f64 { d.ln_density(p.x + p.by, p.rest) + (p.x / (p.x + p.by) / (1.0 - p.by)).ln() }
 
 /// Adds up over all places where the two can be `by` apart. `low` and `high` are the distributions of the lower and the higher one.
 priv fn over_both(low: Beta, high: Beta, by: f64, f: Both -> f64) -> f64 {
-    let room = 1.0 - by
-    // Between the two, closer to the one that is known better.
-    let (k, l) = (low.tightness(), high.tightness())
-    let near = ((k * low.middle() + l * (high.middle() - by)) / (k + l) / room).max(1.0e-9).min(1.0 - 1.0e-9)
-    bstats.ln_area(bstats.slices((near / (1.0 - near)).ln()) { u => f(Both { x: room / (1.0 + (-u).exp()), rest: room / (1.0 + u.exp()), by }) }).exp()
+    // Where the two are the most probable together, which is one place. Between their middles, one of them can be so improbable that it is 0.
+    let start = bstats.crossing(-700.0, 700.0) { u => let p = Both.at(u, by); high.b / p.rest + low.b / (p.rest + by) - low.a / p.x - high.a / (p.x + by) }
+    bstats.ln_area(bstats.slices(start) { u => f(Both.at(u, by)) }).exp()
 }
 
 /// The probability that `a` is more than `by` above `b`. It adds up the density of the one that is known better times a tail of the
