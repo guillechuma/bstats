@@ -64,7 +64,12 @@ writes that sentence, because it is what people copy into reports.
 | Slopes that the data can't tell apart are an error | When two columns say the same inside every subject, their slopes have many equally likely answers. R's `lmer` gives one of them, which depends on where it starts |
 | Variation between subjects of 0 is an answer, and variation inside them of 0 is an error | The first means that they differ no more than chance would make them. The second leaves nothing to judge by, and R refuses it too. It is only possible when bases, slopes and lines together go through every row, so that is looked at first: far from the answer, rounding can make it look the most likely. In 12,913 random models a separate search with 18 digits agrees with all 918 refusals. Of 20 that were refused by mistake before and get an answer now, it refuses 4, with 9 rows each |
 | Fewer than half a degree of freedom is an error | An interval was up to 1e100 times as wide as the estimate, which says nothing |
-| Mixed models only for averages, for now | For yes or no and counts the likelihood has no exact form, and the usual shortcuts are off with few rows for each subject |
+| Mixed ratios work out the whole likelihood | The usual shortcut (Laplace, one place for the base of each subject) is off with few rows for each. Many evenly spaced places have it to 11 digits or more, against a separate calculation with 18 digits |
+| Their tests use Student's t and F with what is left of subjects or rows | In simulations without a difference a z-test had p < 0.05 in up to 14.5%, with 6 to 40 subjects. This had 1% to 6.7% for yes or no, counts and trials, for what differs between subjects and what changes inside them |
+| Counts of the same subject vary as much as measured there | The dispersion compares sums over all rows and not a mean of ratios (Pearson), which had 7% to 10% false alarms when events come in clumps, and this 5% to 7% |
+| Slopes that differ only get a note with yes or no and counts | Letting them vary takes an area in two dimensions for every subject. When they do differ, 7% to 48% of simulations had a false alarm. The note came in 57% to 100% of those with 40 subjects for counts and trials but only in 27% for yes or no, and in 1% to 6% without a difference |
+| Averages of those waiting count from the one with the most weight | That one can have nearly all of it. The usual sum of squares minus the square of the mean then left the test of steady ratios with 8 digits, and this leaves 12 |
+| A model where hardly any subject has both a yes and a no is an error | The odds of the others can then lie as far apart as one likes |
 | Amounts of 0 are an error | No mean is a number of times higher than 0. How often there is none and how high the others are, are two questions, and the message gives both commands |
 | Trials of a row measure their own spread | Seeds on a plate or children in a class have something in common. Taking them to be independent had p < 0.05 in 7% to 65% of simulations without a difference, more with more trials in a row. This had 4% to 9% |
 | No beta-binomial regression | It would say the same as this about odds ratios with one more number to look for, and measuring the spread holds for more kinds of data |
@@ -152,7 +157,7 @@ fail with `extreme` outside of that instead of giving an answer that lost its di
 
 ## Not here yet
 
-Repeated measurements in groups or with gaps (mixed models), two categories by ranks, posteriors for regressions with several predictors, fitting beta and uniform distributions,
+Mixed ratios with several kinds of subject or slopes that vary, two categories by ranks, posteriors for regressions with several predictors, fitting beta and uniform distributions,
 uncertainty for the parameters of a fitted one, equivalence of proportions, and interactions with a curve. For waits: subjects that are seen from
 later on, predictors that change over time, and several kinds of event.
 Another regression that compares likelihoods needs an `Outcome` for `lib/likelihood.blood`, which says how surprising a

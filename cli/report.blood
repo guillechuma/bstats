@@ -292,6 +292,8 @@ pub struct Report {
     @std.Json(omit_empty) binomial: Option<BinomialModel> = .None
     /// From `fit --subject`.
     @std.Json(omit_empty) mixed: Option<MixedModel> = .None
+    /// The same with `--is`, `--counts` or `--of`.
+    @std.Json(omit_empty) mixed_ratio: Option<MixedRatioModel> = .None
     @std.Json(omit_empty) cox: Option<CoxModel> = .None
     @std.Json(omit_empty) predicted: Vec<Predicted>
     @std.Json(omit_empty) plan: Option<Plan>
@@ -528,6 +530,7 @@ fn Report.to_text(r: Report) -> str {
     if r.resembles.len() > 0 { parts.push(r.resembling()) }
     if r.mixture is .Some(m) { parts.push(m.to_text()) }
     if r.mixed is .Some(m) { parts.push(m.says.clone()) }
+    if r.mixed_ratio is .Some(m) { parts.push(m.says.clone()) }
     for p in r.predicted {
         if p.rate is .Some(c) { let wide = width_of(c); parts.push("At ${p.at}: ${within(c.value, wide)} ${p.of} on average ${interval_text(c.interval) { x => within(x, wide) }}") }
         if p.waiting is .Some(e) { let wide = width_of(e); parts.push("At ${p.at}: ${percent_within(e.value, wide)} still without ${p.of} after ${given(p.after ?? 0.0)} ${interval_text(e.interval) { x => percent_within(x, wide) }}") }

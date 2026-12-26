@@ -199,6 +199,18 @@ for i in range(90):
     if i%7==6: y=[round(v/unit)*unit for v in y]
     if len(set(g))<3 or len(set(g))==n or h and (len(set(h))<2 or len(set(zip(g,h)))==len(set(h))) or any(len(set(x))<2 for x in X): continue
     add(f"rand mixed {i} {vary or '-'}","mixed",name=vary,a=y,groups=X,counts=[g]+([h] if h else []),b=[1.0]+[w.choice([-1,.5,3]) for _ in X[1:]],tail=T[i%3],level=L[i%4],q=[sum(x)/n+.5 for x in X])
+# Yes or no, counts and hits of the same subjects, few enough for the slow calculation in tools/alike.py.
+w=random.Random(33+SEED)
+def happen(mean):
+    k,left=0,math.exp(-mean)/w.random()
+    while left<1: left/=w.random(); k+=1
+    return k
+for i in range(15):
+    kind=["yes","counts","trials","poisson","binomial"][i%5]; m=w.choice([6,8,10]) if kind!="yes" else 10; each=4; who=[s for s in range(m) for _ in range(each)] if i%2 else [s for s in range(m) for _ in range(each+[1,-1,0][s%3])]; n=len(who)
+    X=[[float(j%each) for j in range(n)] if i%3 else [round(w.gauss(0,1),2) for _ in range(n)]]+([[float(s%2) for s in who]] if i%4<2 else []); base=[w.gauss(0,w.choice([.3,1])) for _ in range(m)]; e=[w.uniform(-.5,.5),w.choice([0,.7])]
+    logs=[.3*(kind=="counts")+base[s]+sum(a*x[j] for a,x in zip(e,X))+w.gauss(0,.4*(kind in("counts","trials"))) for j,s in enumerate(who)]; odds=lambda v:1/(1+math.exp(-v)); per=[w.choice([.5,1.,2.5]) for _ in who] if kind in("counts","poisson") and i>7 else []
+    of=[w.randint(2,20) for _ in who]; y=[int(w.random()<odds(v)) for v in logs] if kind=="yes" else [happen(math.exp(v)*(per[j] if per else 1)) for j,v in enumerate(logs)] if kind in("counts","poisson") else [sum(w.random()<odds(v) for _ in range(o)) for v,o in zip(logs,of)]
+    add(f"rand alike {i} {kind}","alike",name=kind,a=per,groups=X,counts=[who,y]+([of] if kind in("trials","binomial") else []),level=L[i%4])
 q=random.Random(77+SEED)
 for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]

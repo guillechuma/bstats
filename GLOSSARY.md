@@ -42,6 +42,18 @@ _Avoid_: Random intercept, level, which is of an interval
 Of a predictor: what it does differs from subject to subject, so each has a slope of its own around the one for all.
 _Avoid_: Random slope
 
+**Subject in the middle**:
+One with a base of 0, so half of all subjects have a higher chance or rate. For chances and rates it is not the average over all subjects.
+_Avoid_: Typical subject, conditional prediction
+
+**Ratio for one subject**:
+How many times higher the odds or rate of a subject get, or those of another that is alike. For odds it is further from 1 than the ratio of averages over all subjects.
+_Avoid_: Conditional effect, subject-specific effect, and marginal or population-averaged for the other one
+
+**Apart**:
+Of odds or rates: how many times those of one subject are those of another that is alike in every predictor, or more, in half of all pairs.
+_Avoid_: Median odds ratio
+
 **Share**:
 Of a kind of subject: how much of the variation that the predictors leave is between its subjects, and not inside them.
 _Avoid_: Intraclass correlation, ICC

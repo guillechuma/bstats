@@ -3,8 +3,9 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 72] = [
+priv const COMMANDS: [str; 76] = [
     "fit f.csv --y a --x c --subject b", "fit f.csv --y a --x c --x g --subject b --varying c --at c=1,g=x", "fit f.csv --y a --x g --subject b --subject d", "fit f.csv --y a --x c --x g --interaction c,g --curve c --subject b"
+    "fit f.csv --y b --is x --x a --x c --subject g --at a=1,c=2", "fit f.csv --y c --counts --x a --subject b --at 1", "fit f.csv --y c --counts --per a --x g --subject b --spread poisson", "fit f.csv --y a --of c --x g --subject b --at x",
     "fit f.csv --y a --x c --subject b --curve c --varying c", "fit f.csv --y a --x c --x g --interaction c,g --subject b --subject d --varying c"
     "describe f.csv --histogram --geometric --quantile 0.1", "describe f.csv --column a --by g", "compare f.csv --value a --by g", "compare f.csv --value a --by g --method pooled"
     "compare f.csv --value a --by g --method mann-whitney", "compare f.csv --value a --by g --by b", "compare f.csv --value a --by g --by b --method pooled", "check f.csv --value a --by g", "check f.csv --value a"

@@ -18,6 +18,7 @@ from assumptions import change, levene, shapiro
 from likelihood import binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
+from alike import solved
 from mixed import mixed
 from scipy.optimize import brentq
 from statsmodels.api import GLM, OLS, Logit, NegativeBinomial, add_constant, families
@@ -908,10 +909,36 @@ data["mixed"] = [
     mixed_case("four subjects, two slopes, and a category", [weeks(4, 8), [float(i % 3 == 1) for i in range(32)], [float(i % 3 == 2) for i in range(32)]], [0.3, 1.0, 2.0], [blocks(4, 8)], [1.0], [0], [0.3]),
 ]
 # Each takes up to 15 seconds.
+def ratios_case(name, kind, columns, effects, subjects, sd, measured=True, level=0.95, exposure=(), of=(), clumps=0.0):
+    """Outcomes of subjects whose bases differ, and what a calculation with 18 digits and more places for each base says about them."""
+    n = len(columns[0]); base = [dice.gauss(0, sd) for _ in range(max(subjects) + 1)]; logs = [effects[0] + sum(e * c[i] for e, c in zip(effects[1:], columns)) + base[subjects[i]] + dice.gauss(0, clumps) for i in range(n)]
+    chance = [1 / (1 + math.exp(-x)) for x in logs]
+    def events(mean):
+        count, left = 0, math.exp(-mean) / dice.random()
+        while left < 1: left /= dice.random(); count += 1
+        return count
+    if kind == "yes": ys = [int(dice.random() < c) for c in chance]; rows = [(y, 1 - y) for y in ys]
+    elif kind == "trials": ys = [sum(dice.random() < c for _ in range(m)) for c, m in zip(chance, of)]; rows = [(y, m - y) for y, m in zip(ys, of)]
+    else: exposure = list(exposure); ys = [events(math.exp(x) * (exposure[i] if exposure else 1)) for i, x in enumerate(logs)]; rows = [(y, np.log(np.longdouble(exposure[i] if exposure else 1))) for i, y in enumerate(ys)]
+    return {"name": name, "kind": kind, "columns": columns, "ys": ys, "of": list(of), "exposure": list(exposure), "subject": subjects, "measured": measured, "level": level, "want": {"log_likelihood": None, **solved(columns, rows, subjects, kind == "counts", measured and kind != "yes", level, kind == "yes")}}
+
+
+dice = random.Random(6)
+uneven = [s for s in range(14) for _ in range(1 + s % 6)]
+ratios = [
+    (("yes over time", "yes", [weeks(12, 5), [float(s % 2) for s in blocks(12, 5)]], [-1.0, 0.4, 0.8], blocks(12, 5), 1.2), {}),
+    (("yes, uneven and far apart", "yes", [[round(dice.gauss(0, 1), 2) for _ in uneven]], [0.5, 0.7], uneven, 3.0), {"level": 0.9}),
+    (("yes, not apart", "yes", [weeks(9, 6)], [0.2, 0.0], blocks(9, 6), 0.0), {}),
+    (("counts for a time", "counts", [weeks(8, 6), [float(s % 2) for s in blocks(8, 6)]], [0.2, -0.1, 0.5], blocks(8, 6), 0.7), {"exposure": [dice.choice([0.5, 1.0, 2.0]) for _ in range(48)], "clumps": 0.5}),
+    (("independent events", "counts", [[round(dice.gauss(5, 2), 1) for _ in range(40)]], [0.5, 0.1], blocks(10, 4), 0.5), {"measured": False, "level": 0.99}),
+    (("seeds on plates in trays", "trials", [[float(i % 2) for i in range(36)]], [-0.3, 0.6], blocks(9, 4), 0.8), {"of": [dice.randint(5, 30) for _ in range(36)], "clumps": 0.4}),
+    (("independent trials", "trials", [[float(s % 2) for s in blocks(10, 3)], [round(dice.gauss(0, 1), 1) for _ in range(30)]], [0.0, 1.0, 0.3], blocks(10, 3), 1.0), {"of": [dice.randint(1, 12) for _ in range(30)], "measured": False}),
+]
 with ProcessPoolExecutor(8, mp_context=multiprocessing.get_context("fork")) as pool:
     later = [pool.submit(bayes.known_case, kind, **case) for kind, case in known]
     data["beliefs"], data["parts"] = [[j.result() for j in [pool.submit(f, *a, **k) for a, k in cases]] for f, cases in ((bayes.mean_case, beliefs), (bayes.share_case, parts))]
     data["known"] = [j.result() for j in later]
+    data["ratios"] = [j.result() for j in [pool.submit(ratios_case, *a, **k) for a, k in ratios]]
 path = ROOT / "lib" / "answers_tests.blood"
 text = json.dumps(data, separators=(",", ":"), default=float).replace("NaN", "null")
 path.write_text(f'/// Written by tools/update_test_answers.py.\nnamespace bstats\n\npriv const ANSWERS: str = r#"{text}"#\n')

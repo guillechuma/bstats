@@ -80,11 +80,8 @@ priv fn missed(x: f64, n: f64, chance: f64, off: f64, ln: f64) -> f64 {
     if x == 0.0 { m } else if m > 0.1 * x && m < 10.0 * x { special.deviance_by(x, m, off) } else { x * ((x / n).ln() - ln) - off }
 }
 
-/// `columns` has a list for each predictor. `hits` and `trials` have the two numbers of each row. Needs at least 2 more rows than
-/// predictors, a trial in every row, and some hits and some misses. Fails with `.Separated` when a group, or one side of a predictor,
-/// has nothing but hits or misses, since odds ratios then have no end. Fails with `.TooFlat` when rounding hides which
-/// coefficients fit best, mostly because of a value extremely far from all others.
-pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64], spread: TrialSpread = .Measured) -> ProportionRegression fails { Error } {
+/// Hits and trials that have been checked.
+fn tried_in(hits: [u64], trials: [u64]) -> Vec<Trials> fails { Error } {
     let n = hits.len()
     if trials.len() != n { fail .UnequalLengths { left: n, right: trials.len() } }
     for i in 0..n {
@@ -93,7 +90,18 @@ pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64],
         if trials[i] == 0 { fail .OutOfRange { name: "trials", value: 0.0, low: 1.0, high: MOST_EVENTS.to_f64() } }
         if hits[i] > trials[i] { fail .OutOfRange { name: "hits", value: h, low: 0.0, high: t } }
     }
-    let ys: Vec<Trials> = [Trials { hits: hits[i].to_f64(), misses: (trials[i] - hits[i]).to_f64() } for i in 0..n]
+    [Trials { hits: hits[i].to_f64(), misses: (trials[i] - hits[i]).to_f64() } for i in 0..n]
+}
+
+/// The log of the chance of independent trials when every chance is equal to its proportion, which is the most it can be.
+fn most_log_of(ys: [Trials]) -> f64 { sum([special.split_term(y.hits, y.misses, y.hits / y.all(), y.misses / y.all()).ln() for y in ys]) }
+
+/// `columns` has a list for each predictor. `hits` and `trials` have the two numbers of each row. Needs at least 2 more rows than
+/// predictors, a trial in every row, and some hits and some misses. Fails with `.Separated` when a group, or one side of a predictor,
+/// has nothing but hits or misses, since odds ratios then have no end. Fails with `.TooFlat` when rounding hides which
+/// coefficients fit best, mostly because of a value extremely far from all others.
+pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64], spread: TrialSpread = .Measured) -> ProportionRegression fails { Error } {
+    let (ys, n) = (tried_in(hits, trials)?, hits.len())
     let (all, others) = (sum([y.hits for y in ys]), sum([y.misses for y in ys]))
     if !(all > 0.0 && others > 0.0) { fail .NoSpread }
     let level = (all / others).ln()
@@ -111,10 +119,9 @@ pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64],
         model.dispersion = dispersion
         model.df = .Some(df)
     }
-    let most = sum([special.split_term(y.hits, y.misses, y.hits / y.all(), y.misses / y.all()).ln() for y in ys])
     ProportionRegression {
         coefficients: model.coefficients.clone(), intercept: model.intercept, r_squared: model.eased(), dispersion, n, hits: all.to_u64(), trials: (all + others).to_u64(), df
-        log_likelihood: most - model.best.surprise(), level, spread, model
+        log_likelihood: most_log_of(ys) - model.best.surprise(), level, spread, model
     }
 }
 

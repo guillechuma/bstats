@@ -1,4 +1,4 @@
-/// `fit --subject`: how a number changes with others, when rows of the same subject are alike.
+/// `fit --subject`: how a number, a chance or a rate changes with others, when rows of the same subject are alike.
 namespace bstats_cli
 
 /// Slopes of more columns than this take more subjects than there mostly are.
@@ -38,8 +38,11 @@ fn FitArgs.kinds(a: FitArgs, t: Table) -> Kinds fails { Problem } {
         if a.varying.len() > 0 { fail Problem { code: "missing_option", at: "--subject", message: "say between which subjects the slope of `${a.varying[0]}` can differ", suggest: "--subject with the column that says who or what was measured" } }
         return Kinds { names: [], places: [] }
     }
-    let other = if a.event is .Some(_) { "--event" } else if a.r#is is .Some(_) { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.of is .Some(_) { "--of" } else if a.bayes { "--bayes" } else { "" }
-    if other != "" { fail Problem { code: "conflicting_options", at: "--subject", message: "--subject only works for the average of a number so far, and not with $other", suggest: if other == "--event" { "--within instead of --subject compares only inside each one" } else if other == "--bayes" { "leave out --bayes" } else { "leave out $other to compare averages, or use one row for each subject, such as its total or average" } } }
+    let other = if a.event is .Some(_) { "--event" } else if a.amounts { "--amounts" } else if a.bayes { "--bayes" } else if a.spread is .NegativeBinomial { "--spread negative-binomial" } else { "" }
+    if other != "" { fail Problem { code: "conflicting_options", at: "--subject", message: "--subject doesn't work with $other yet", suggest: if other == "--event" { "--within instead of --subject compares only inside each one" } else if other == "--amounts" { "leave out --amounts to compare averages, or use one row for each subject, such as its total" } else { "leave out $other" } } }
+    let kind = if a.r#is is .Some(_) { "--is" } else if a.counts { "--counts" } else if a.of is .Some(_) { "--of" } else { "" }
+    if kind != "" && a.subject.len() > 1 { fail Problem { code: "conflicting_options", at: "--subject", message: "with $kind there can be only one --subject so far, and there are ${a.subject.len()}", suggest: "keep the one whose rows are the most alike, mostly the one that was measured several times" } }
+    if kind != "" && a.varying.len() > 0 { fail Problem { code: "conflicting_options", at: "--varying", message: "with $kind, slopes can't differ between subjects yet", suggest: "leave out --varying. A note says when they seem to differ" } }
     for i in 0..a.subject.len() {
         let name = a.subject[i].clone()
         if name == a.y { fail Problem { code: "same_column", at: "--subject", message: "`$name` is what --y asks about", suggest: "--subject with the column that says who or what was measured" } }
@@ -104,6 +107,97 @@ priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predic
     note_curved(mut r, predictors, i, columns) { all => (try bstats.MixedRegression.fit(all, ys, kinds.with_slopes(of, varying))).ok() }
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), of: a.y.clone() } } catch { e => fail explained(e, "--at") })
+    }
+}
+
+/// How far apart odds or rates of subjects are, and what they are worked out from.
+@derive(Eq, std.Json)
+struct MixedRatioModel { says: str, column: str, count: u64, n: u64, intercept: f64, sd: f64, apart: f64, r_squared: f64, @std.Json(omit_empty) dispersion: Option<f64>, df_between: f64, df_inside: f64 }
+
+/// What a slope that seems to differ has to be above, in standard errors: chance gets this far in 1% to 6% of simulations.
+priv const SEEMS_TO_DIFFER: f64 = 1.645
+
+/// Above this, odds ratios for one subject are more than a tenth further from 1 than those for averages, as logs.
+priv const FURTHER: f64 = 0.8
+
+/// The share of the dispersion that makes one subject worth a look.
+priv const MOST_OF_IT: f64 = 0.5
+
+/// How the chance of yes, the rate or the proportion changes with the columns, with rows of the same subject taken to be alike.
+priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_rows: [u64]) fails { Problem } {
+    let who = kinds.names[0].clone()
+    let (some, n) = (bstats.sum(ys).to_u64(), ys.len())
+    let counted_events = a.counts
+    let (what, unit) = if a.r#is is .Some(yes) { ("${a.y}=$yes", "") } else if a.of is .Some(all) { ("${a.y} of $all", all.clone()) } else { (a.y.clone(), (a.per ?? "").clone()) }
+    if a.r#is is .Some(yes) {
+        if some == 0 || some == n { fail Problem { code: "no_spread", at: "--is", message: "`${a.y}` is ${if some == 0 { "never" } else { "always" }} `$yes` in the rows that are used, so there is nothing to tell apart", suggest: "check --is, or leave out the --x with most missing" } }
+        r.words.push(Words { column: a.y.clone(), n, missing: 0, distinct: 2, common: [Count { value: yes.clone(), rows: some }, Count { value: "not $yes", rows: n - some }] })
+    } else {
+        if a.of is .Some(all) { check_trials(a, all, ys, per, file_rows)? } else {
+            check_counts(a, ys, per)?
+            if some == 0 { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is 0 in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
+        }
+        if per.len() > 0 { r.numbers.push(try { summary(unit, Group { name: "", missing: 0, values: per.clone() })? } catch { e => fail explained(e, if counted_events { "--per" } else { "--of" }) }) }
+    }
+    let m = try { ratios_of(a, columns, ys, per, of)? } catch { e => fail ratios_not_alike(e, a, who, of, predictors, i, columns.len()) }
+    let ratio = if counted_events { "rate ratio" } else { "odds ratio" }
+    let says = Wording { number: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what for each 1 more of", groups: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what by", to: "against", any: "Any difference in the ${if counted_events { "rate" } else { "odds" }} of $what", of: what.clone(), ratio }
+    answer(mut r, a, m, says, predictors, i)?
+    let found = m.overall_test()
+    r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}", found: move found })
+    let measured = a.r#is is .None && a.spread is .Measured
+    let apart = if m.sd == 0.0 { "whose own ${if counted_events { "rates" } else { "odds" }} differ no more than chance would make them" } else { "whose own ${if counted_events { "rates" } else { "odds" }} differ: in half of all pairs that are alike in the --x columns, those of one are more than ${short(m.apart())} times those of the other (a standard deviation of ${short(m.sd)} as logs)" }
+    let vary = if measured { ". Rows of the same `$who` vary ${short(m.dispersion)} times as much as ${if counted_events { "independent events" } else { "with independent trials" }}" } else { "" }
+    r.mixed_ratio = .Some(MixedRatioModel { says: "${m.count} different `$who`, $apart$vary", column: who.clone(), count: m.count, n: m.n, intercept: at_zero(m.intercept, m.coefficients, predictors, i), sd: m.sd, apart: m.apart(), r_squared: m.r_squared, dispersion: if measured { .Some(m.dispersion) } else { .None }, df_between: m.df_between, df_inside: m.df_inside })
+    if !counted_events && m.sd > FURTHER { r.note("for_one_subject", "these odds ratios are for the same `$who`, or two that are alike. Between averages over every `$who` they are closer to 1, because those differ so much", "`fit` without --subject gives ratios of averages, but takes rows to be independent, so don't use its p-values") }
+    if m.sd == 0.0 { r.note("no_difference", "different `$who` differ no more than chance would make them. They are still taken into account, which gives fewer degrees of freedom", "") }
+    if m.count < FEW_SUBJECTS { r.note("few_subjects", "there are only ${m.count} different `$who`, which say little about how much they differ. For what is the same in all rows of each, p-values are too high rather than too low, and intervals are wide", "collect more of them, rather than more rows of each") }
+    let fewer = if a.of is .Some(_) { std.num.min(some, bstats.sum(per).to_u64() - some) } else if counted_events { some } else { std.num.min(some, n - some) }
+    if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only $fewer ${if counted_events { "events" } else if fewer == some { "with $what" } else { "without $what" }} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better", "use fewer --x columns") }
+    if measured && varies_less(m.dispersion, m.df_inside) { r.note("less_spread", "rows of the same `$who` vary only ${short(m.dispersion)} times as much as independent ${if counted_events { "events" } else { "trials" }} would by chance alone, which makes these p-values low. That is rare in real data, unless numbers were averaged, rounded or copied", "check where `${a.y}` comes from. --spread ${if counted_events { "poisson" } else { "binomial" }} is more careful here") }
+    let (row, share) = m.widest()
+    if measured && share > MOST_OF_IT && m.count >= FEW_SUBJECTS { r.note("one_subject", "`${names[row]}` makes ${percent(share)} of how much rows of the same `$who` vary, which makes every p-value higher and every interval wider", "check its rows, and compare with the answers without it: --where ${quoted("$who!=${names[row]}")}") }
+    let differ: Vec<str> = []
+    for p in predictors { for c in p.first..p.first + p.columns() { if (try m.slopes_differ(c)) is .Ok(.Some(z)) && z > SEEMS_TO_DIFFER && !differ.contains(p.name) { differ.push(p.name.clone()) } } }
+    if differ.len() > 0 { r.note("maybe_varying", "what ${together_in_words(differ)} ${if differ.len() == 1 { "does" } else { "do" }} seems to differ from one `$who` to the next. This takes it to be the same for all, which can make the p-value much too low and the interval too narrow", "take the p-value of ${together_in_words(differ)} to be too low${if counted_events { ". Without --counts, `fit` compares averages and can let it differ, with ${std.text.join(["--varying ${word(name)}" for name in differ], " ")}" } else { "" }}") }
+    note_not_corrected(mut r)
+    note_curved(mut r, predictors, i, columns) { all => (try ratios_of(a, all, ys, per, of)).ok() }
+    let averages: Vec<str> = []
+    for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
+        if (try m.average_at(xs)) is .Ok(x) { averages.push("${if counted_events { short(x) } else { percent(x) }} at $text") }
+        let e = try { m.middle_at(xs, a.level)? } catch { e => fail explained(e, "--at") }
+        r.predicted.push(if counted_events { Predicted { x: .None, at: text.clone(), rate: .Some(e), of: "$what${if unit != "" { " for each 1 of $unit" } else { "" }}" } } else if a.of is .Some(_) { Predicted { x: .None, at: text.clone(), proportion: .Some(e), of: what.clone() } } else { Predicted { x: .None, at: text.clone(), chance: .Some(e) } })
+    }
+    if r.predicted.len() > 0 && m.sd > 0.0 { r.note("middle_subject", "what --at gives is for the middle `$who`: half of them have a higher ${if counted_events { "rate" } else { "chance" }}. The average over all of them is ${if counted_events { "higher" } else { "closer to 50%" }}${if averages.len() > 0 { ": ${std.text.join(averages, ", ")}" } else { "" }}", "") }
+}
+
+/// The model for the outcomes that the options say.
+priv fn ratios_of(a: FitArgs, columns: [Vec<f64>], ys: [f64], per: [f64], of: [u64]) -> bstats.MixedRatioRegression fails { bstats.Error } {
+    if a.r#is is .Some(_) { return bstats.MixedRatioRegression.of_answers(columns, [y > 0.5 for y in ys], of)? }
+    let counts = [y.to_u64() for y in ys]
+    if a.counts { return bstats.MixedRatioRegression.of_counts(columns, counts, of, per.to_vec(), if a.spread is .Poisson { .Poisson } else { .Measured })? }
+    bstats.MixedRatioRegression.of_trials(columns, counts, [x.to_u64() for x in per], of, if a.spread is .Binomial { .Binomial } else { .Measured })?
+}
+
+priv fn ratios_not_alike(e: bstats.Error, a: FitArgs, who: str, of: [u64], predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
+    let most: u64 = 0
+    for s in of { most = std.num.max(most, s + 1) }
+    match e {
+        .TooFew { need: 2, got: 1 } => Problem { code: "too_few", at: "--subject", message: "`$who` is the same in all rows that are used, so there is nothing to compare between them", suggest: "leave out --subject ${word(who)}" }
+        .Separated { at } => {
+            let (mover, p) = blamed(predictors, i, at)
+            Problem { code: "separated", at: "--x", message: "some rows that these columns set apart have ${if a.counts { "no `${a.y}` at all" } else { "the same outcome without exception" }}. $mover does most of it, so its ratio would be 0 or infinite", suggest: if p.category { "join groups, or leave it out" } else { "leave it out" } }
+        }
+        .Inseparable { .. } => if most == of.len() {
+            Problem { code: "inseparable", at: "--subject", message: "every `$who` has a single row, so there is no telling how alike rows of the same one are", suggest: "leave out --subject ${word(who)}" }
+        } else if a.counts {
+            Problem { code: "inseparable", at: "--subject", message: "there are too few rows of the same `$who` to tell how much they vary", suggest: "use fewer --x columns, or --spread poisson, which takes events to be independent" }
+        } else {
+            Problem { code: "inseparable", at: "--subject", message: "no `$who` has both outcomes, or there are too few rows of each, so there is no telling how much they differ", suggest: "use one row for each `$who`, and leave out --subject" }
+        }
+        .FewSubjects { got } => Problem { code: "few_subjects", at: "--subject", message: "there are only $got different `$who`, and saying what ${together(predictors)} ${if predictors.len() == 1 { "does" } else { "do" }} takes all of them", suggest: "use fewer --x columns, or collect more of them" }
+        .NoSpread => Problem { code: "no_spread", at: "--subject", message: "rows of the same `$who` are just what these columns say, so there is nothing to judge their errors by", suggest: "check where `${a.y}` comes from. --spread ${if a.counts { "poisson" } else { "binomial" }} takes ${if a.counts { "events" } else { "trials" }} to be independent instead" }
+        _ => not_fitted(e, predictors, i, coefficients)
     }
 }
 

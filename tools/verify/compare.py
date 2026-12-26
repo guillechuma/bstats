@@ -47,7 +47,7 @@ for case in load("bstats"):
     for key, mine in zip(case["keys"], case["values"]):
         others = {l: off(mine, v) for l, v in outside[key].items()}
         # The root of a difference between two likelihoods. It counts standard errors, so close to 0 it is the distance that matters.
-        if re.match(r"(log|cnt|cox|amt|tri|lme)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
+        if re.match(r"(log|cnt|cox|amt|tri|lme|alk)\..*\.stat$", key): others = {l: abs(mine - v) if None not in (mine, v := outside[key][l]) and abs(v) < 1 else d for l, d in others.items()}
         if not others:
             alone[" ".join(kind(i, key))] += 1
             continue
@@ -79,6 +79,6 @@ if failed: print("bstats gave no answer:", dict(failed))
 for d, i, key, mine, others in sorted(wrong, key=lambda w: -w[0])[:30]: print(f"WRONG {d:.0e} {i} {key}: bstats {mine}, others {others}")
 print(f"\n{'FAILED: ' + str(len(wrong)) + ' numbers' if wrong else 'OK: every number with a firm outside answer agrees'}")
 # exact.py has checked that these really are separated (or not, when they are too flat), have too few rows, or a column that says nothing, and stops when they aren't.
-for name in ("logit separated", "counts separated", "trials separated", "hazards separated", "logit too_flat", "counts too_flat", "trials too_flat", "hazards too_flat", "hazards too_few", "hazards redundant", "mixed inseparable"): failed.pop(name, None)
+for name in ("logit separated", "counts separated", "trials separated", "alike separated", "hazards separated", "logit too_flat", "counts too_flat", "trials too_flat", "hazards too_flat", "hazards too_few", "hazards redundant", "mixed inseparable"): failed.pop(name, None)
 for name in [n for n in failed if re.match(r"lme\..* few_subjects$", n)]: failed.pop(name)
 raise SystemExit(bool(wrong or failed))

@@ -600,6 +600,58 @@ test "fit compares how many of how many" {
     }
 }
 
+test "rows that look like the same subjects are noticed under any name" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (rows, blocks): (str, str) = ("label,visit,arm,score\n", "variety,block,yield\n")
+        for i in 0..32u64 {
+            rows = "${rows}c${i / 4},${i % 4},${if i % 8 < 4 { "a" } else { "b" }},${(i * 7) % 13}\n"
+            blocks = "${blocks}v${i / 4},${i % 4},${(i * 5) % 11}\n"
+        }
+        std.sys.Fs.write("rows.csv", std.bytes.of_str(rows))?
+        assert bstats_with(["compare", "rows.csv", "--value", "score", "--by", "arm"])?.1.contains(r#""code":"maybe_subjects","message":"`label` has 8 different values in 32 rows, never twice with the same `visit`"#)
+        // Days, months and other moments look the same, and so do the groups of a block design.
+        std.sys.Fs.write("days.csv", std.bytes.of_str(rows.replace("label,visit", "day,month")))?
+        assert !bstats_with(["compare", "days.csv", "--value", "score", "--by", "arm"])?.1.contains("maybe_subjects")
+        std.sys.Fs.write("blocks.csv", std.bytes.of_str(blocks))?
+        assert !bstats_with(["compare", "blocks.csv", "--value", "yield", "--by", "variety"])?.1.contains("maybe_subjects")
+    }
+}
+
+test "fit takes yes or no, counts and proportions of the same subject together" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Ten subjects of four weeks, half of them with a drug. Subject 9 has one count that is far too high for it.
+        let text: str = "who,week,drug,better,falls,hits,seeds\n"
+        for i in 0..40u64 {
+            let (who, week) = (i / 4, i % 4)
+            let falls = [2u64, 3, 1, 4, 0, 2, 5, 3][(i * 3 + who) % 8] + who % 3 + if i == 37 { 60 } else { 0 }
+            text = "$text$who,$week,${if who % 2 == 0 { "a" } else { "b" }},${if (i * 7 + who * 5) % 11 < 4 + week { "yes" } else { "no" }},$falls,${(i * 5 + who) % 9},10\n"
+        }
+        std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
+        let answers = fit_of_who(["--y", "better", "--is", "yes", "--at", "drug=a,week=1"])?
+        assert answers.contains(r#""method":"mixed_logistic""#) && answers.contains(r#""mixed_ratio":{"says":"10 different `who`"#) && answers.contains(r#""measure":"odds_ratio""#) && answers.contains(r#""chance":{"value":"#) && !answers.contains(r#""dispersion""#)
+        assert answers.contains("The average over all of them is closer to 50%: ") || answers.contains(r#""sd":0.0"#)
+        // The drug is the same in all rows of a subject, so subjects count for it, and rows for the week.
+        assert answers.contains(r#""df":8.0"#) && answers.contains(r#""df":29.0"#)
+        let counts = fit_of_who(["--y", "falls", "--counts"])?
+        assert counts.contains(r#""method":"mixed_quasi_poisson""#) && counts.contains("one_subject") && counts.contains("who!=9") && counts.contains(r#""measure":"rate_ratio""#) && counts.contains(r#""dispersion""#)
+        assert fit_of_who(["--y", "falls", "--counts", "--spread", "poisson"])?.contains(r#""method":"mixed_poisson""#) && !fit_of_who(["--y", "falls", "--counts", "--where", "who!=9"])?.contains("one_subject")
+        let hits = fit_of_who(["--y", "hits", "--of", "seeds", "--at", "drug=b,week=0"])?
+        assert hits.contains(r#""method":"mixed_quasi_binomial""#) && hits.contains(r#""proportion":{"value":"#) && fit_of_who(["--y", "hits", "--of", "seeds", "--spread", "binomial"])?.contains(r#""method":"mixed_binomial""#)
+        for more in ["--subject=drug", "--varying=week"] { assert fit_of_who(["--y", "better", "--is", "yes", more.clone()])?.contains("conflicting_options") }
+        assert fit_of_who(["--y", "falls", "--counts", "--spread", "negative-binomial"])?.contains("--subject doesn't work with --spread negative-binomial yet")
+        // Without --subject the program says that it is missing, when a column has a name that says so.
+        std.sys.Fs.write("g.csv", std.bytes.of_str(text.replace("who,", "plate,")))?
+        assert bstats_with(["fit", "g.csv", "--y", "falls", "--counts", "--x", "week"])?.1.contains(r#""suggest":"--subject plate""#)
+    }
+}
+
+/// `fit` on f.csv with rows of each `who` together.
+priv fn fit_of_who(more: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+    let args: Vec<str> = ["fit", "f.csv", "--x", "drug", "--x", "week", "--subject", "who"]
+    for m in more { args.push(m.clone()) }
+    bstats_with(args)?.1
+}
+
 test "fit takes rows of the same subject together" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         // Subject 4 has a row less, and the slopes of `steep` differ from one to the next.
@@ -636,7 +688,7 @@ test "fit takes rows of the same subject together" {
         assert bstats_with(["fit", "f.csv", "--y", "steep", "--x", "week", "--subject", "who", "--curve", "week"])?.1.contains(r#""suggest":"--varying week""#)
         let bent = bstats_with(["fit", "f.csv", "--y", "steep", "--x", "week", "--subject", "who", "--curve", "week", "--varying", "week"])?.1
         assert !bent.contains("maybe_varying") && bent.contains(r#""slopes":[{"x":"week","sd":"#) && bent.contains(r#""knots":"#)
-        for more in [["--counts"], ["--amounts"], ["--bayes"], ["--is=3"], ["--of=steep"], ["--event=steep"]] { assert bstats_with(["fit", "f.csv", "--y", "flat", "--x", "week", "--subject", "who", more[0].clone()])?.1.contains(r#""code":"conflicting_options","at":"--subject""#) }
+        for more in [["--amounts"], ["--bayes"], ["--event=steep"]] { assert bstats_with(["fit", "f.csv", "--y", "flat", "--x", "week", "--subject", "who", more[0].clone()])?.1.contains(r#""code":"conflicting_options","at":"--subject""#) }
     }
 }
 
@@ -1111,7 +1163,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 46
+        assert ran == 48
     }
 }
 

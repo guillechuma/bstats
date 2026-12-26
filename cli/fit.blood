@@ -177,6 +177,11 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
     let ys = [y[row] ?? 0.0 for row in used]
     check_size(a.y, ys)?
     let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
+    if kinds.names.len() > 0 && (chosen is .Some(_) || a.counts || a.of is .Some(_)) {
+        if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes) } else { r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") }) }
+        alike_ratios(mut r, a, kinds, subjects_in(t, used, kinds.places[0]), predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, ["${t.cell(row, kinds.places[0])}" for row in used], [t.file_row(row) for row in used])?
+        return r
+    }
     if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes); chances(mut r, a, yes, predictors, i, columns, ys)?; return r }
     if ends is .Some(e) { hazards(mut r, a, e, predictors, i, columns, ys, [e.happened[row] ?? false for row in used], a.strata(t, used, inside))?; return r }
     r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") })
@@ -304,17 +309,22 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
     }
 }
 
-/// The proportion of trials that are hits from the columns, by binomial regression.
-priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, all: Vec<f64>, file_rows: [u64]) fails { Problem } {
+/// Hits and trials, before anything is worked out from them.
+priv fn check_trials(a: FitArgs, of: str, ys: [f64], all: [f64], file_rows: [u64]) fails { Problem } {
     for row in 0..ys.len() {
         if !is_count(ys[row]) { fail Problem { code: "not_counts", at: "--y", message: "`${a.y}` is ${given(ys[row])} in row ${file_rows[row]}, and --of needs whole numbers: how many of how many", suggest: "give how many, and not a proportion" } }
         if !is_count(all[row]) { fail Problem { code: "not_counts", at: "--of", message: "`$of` is ${given(all[row])} in row ${file_rows[row]}, and it has to say out of how many" } }
         if all[row] == 0.0 { fail Problem { code: "out_of_range", at: "--of", message: "`$of` is 0 in row ${file_rows[row]}, which says nothing about a proportion", suggest: "--where ${quoted("$of>0")} to leave such rows out" } }
         if ys[row] > all[row] { fail Problem { code: "out_of_range", at: "--y", message: "row ${file_rows[row]} has ${given(ys[row])} of ${given(all[row])}, which is more than all", suggest: "check that row, and that --y and --of are the right way around" } }
     }
+    if ys.all({ y => y == 0.0 }) || (for row in 0..ys.len() { if ys[row] < all[row] { break false } } else { true }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is ${if ys[0] == 0.0 { "0" } else { "all of `$of`" }} in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
+}
+
+/// The proportion of trials that are hits from the columns, by binomial regression.
+priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, all: Vec<f64>, file_rows: [u64]) fails { Problem } {
+    check_trials(a, of, ys, all, file_rows)?
     r.numbers.push(try { summary(of, Group { name: "", missing: 0, values: all.clone() })? } catch { e => fail explained(e, "--of") })
     let what = "${a.y} of $of"
-    if ys.all({ y => y == 0.0 }) || (for row in 0..ys.len() { if ys[row] < all[row] { break false } } else { true }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is ${if ys[0] == 0.0 { "0" } else { "all of `$of`" }} in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
     let (hits, trials) = ([y.to_u64() for y in ys], [x.to_u64() for x in all])
     let spread: bstats.TrialSpread = if a.spread is .Binomial { .Binomial } else { .Measured }
     let m = try { bstats.ProportionRegression.fit(columns, hits, trials, spread)? } catch {
@@ -556,6 +566,13 @@ impl Fitted for bstats.MixedRegression {
     fn part(m: bstats.MixedRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
     fn wider(m: bstats.MixedRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
     fn many(m: bstats.MixedRegression) -> u64 { m.coefficients.len() }
+}
+
+impl Fitted for bstats.MixedRatioRegression {
+    fn change(m: bstats.MixedRatioRegression, weights: [f64], level: f64) -> bstats.Finding fails { bstats.Error } { m.weighted_test(weights, level: level)? }
+    fn part(m: bstats.MixedRatioRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
+    fn wider(m: bstats.MixedRatioRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
+    fn many(m: bstats.MixedRatioRegression) -> u64 { m.coefficients.len() }
 }
 
 impl Fitted for bstats.LogisticRegression {

@@ -378,31 +378,113 @@ pub fn CoxRegression.steady_test(r: CoxRegression, at: [u64]) -> Steadiness fail
     let many = r.coefficients.len()
     if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
     for i in at { check_predictor(i, many)? }
-    let sets = r.model.outcomes
-    let logs = r.model.best.logs.view_of()
-    let late: Vec<f64> = [t.late for t in sets.times]
-    let columns: Vec<Vec<f64>> = [r.model.shape.across[j].clone() for j in 0..many]
-    for i in at { let length = r.model.shape.length_of(i); columns.push([x / length for x in r.model.columns[i]]) }
-    let sums = sets.sums(logs) { _ => 1.0 }
-    let up: Vec<f64> = [{
-        let c = columns[many + i].view_of()
-        let means = sets.means(sets.sums(logs) { row => c[row] }, sums)
-        let (s, e) = (Sum.new(), 0u64)
-        for k in 0..late.len() { for l in 0..sets.times[k].events { s.push_product(late[k], c[sets.times[k].first + l] - means[e]); e += 1 } }
-        s.total()
-    } for i in 0..at.len()]
-    let mixed = sets.spreads(columns, logs, late)
-    let squared = sets.spreads(columns, logs, [x * x for x in late])
-    // What the ratios themselves already account for is taken off.
-    let known: Vec<Vec<f64>> = [r.model.best.bends.solve_down([mixed[many + i][j] for j in 0..many]) for i in 0..at.len()]
-    let own: Vec<Vec<f64>> = [[squared[many + i][many + j] - dot(known[i], known[j]) for j in 0..=i] for i in 0..at.len()]
+    let added: Vec<Vec<f64>> = [{ let length = r.model.shape.length_of(i); [x / length for x in r.model.columns[i]] } for i in at]
+    // The predictors as directions that say nothing of each other in this model.
+    let across = r.model.shape.across.clone()
+    let own_ways: Vec<Vec<f64>> = mixes_of(across, { each => r.model.best.bends.solve_down(each) })
+    let first = r.over_time(own_ways, added)
     // A predictor that only differs among those waiting at one time says nothing about later. What is left is rounding, also
     // where that time counts as 0, so it is compared with what the predictor says without time too.
-    let plain = sets.spreads(columns, logs, [1.0 for _ in late])
-    for i in 0..at.len() { if !(own[i][i] > (1.0e-10 * squared[many + i][many + i]).max(1.0e-13 * plain[many + i][many + i])) { fail .NoSpread } }
-    let bends = Bends.from_matrix([[own[i][j] / (own[i][i] * own[j][j]).sqrt() for j in 0..=i] for i in 0..at.len()])
+    for i in 0..at.len() { if !(first.own[i][i] > (1.0e-10 * first.squared[i]).max(1.0e-13 * first.plain[i])) { fail .NoSpread } }
+    let bends = first.bends()
     for i in 0..at.len() { if bends.down[i][i] < 1.0e-6 { fail .Redundant { at: at[i] } } }
-    let statistic = squares(bends.solve_down([up[i] / own[i][i].sqrt() for i in 0..at.len()]))
-    let df = at.len().to_f64()
+    let up = first.along(bends, first.up)
+    if at.len() > 1 {
+        // Predictors that say almost the same lose digits in products. Any mix of them has the same answer, so this asks again about mixes that say nothing of each other.
+        let second = r.over_time(own_ways, mixes_of(added, { each => first.along(bends, each) }))
+        up = second.along(second.bends(), second.up)
+    }
+    let (statistic, df) = (squares(up), at.len().to_f64())
     Steadiness { method: .GrambschTherneau, p: dist.ChiSquared { df }.sf(statistic), statistic, df, events: r.events }
+}
+
+/// What columns that grow with time would add to the model: how steep the likelihood is along each (`up`), and what each pair says about them that the predictors
+/// don't (`own`). `squared` is that with the predictors, and `plain` without time.
+priv struct OverTime { up: Vec<f64>, own: Vec<Vec<f64>>, squared: Vec<f64>, plain: Vec<f64> }
+
+priv fn OverTime.bends(t: OverTime) -> Bends { Bends.from_matrix([[t.own[i][j] / (t.own[i][i] * t.own[j][j]).sqrt() for j in 0..=i] for i in 0..t.own.len()]) }
+
+/// One number for each column, for mixes of the columns that say nothing of each other.
+priv fn OverTime.along(t: OverTime, bends: Bends, each: [f64]) -> Vec<f64> { bends.solve_down([each[i] / t.own[i][i].sqrt() for i in 0..each.len()]) }
+
+/// Columns that are mixes of these, by what `mix` makes of each row.
+priv fn mixes_of(columns: [Vec<f64>], mix: [f64] -> Vec<f64>) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = [[] for _ in columns]
+    for row in 0..columns[0].len() {
+        let m = mix([c[row] for c in columns])
+        for i in 0..columns.len() { out[i].push(m[i]) }
+    }
+    out
+}
+
+/// Those waiting at some time: their weight, the averages of the columns and how much each pair of them varies together. Averages count from the values of the one with the
+/// most weight, `near`, because that one can have nearly all of it, and the rest is then a small number that keeps its digits. Weights are divided by `exp` of `top`.
+priv struct Crowd { top: f64, weight: f64, near: Vec<f64>, off: Vec<f64>, spread: Vec<Vec<f64>> }
+
+priv fn Crowd.empty(many: u64) -> Crowd { Crowd { top: std.f64.NEG_INFINITY, weight: 0.0, near: Vec.filled<f64>(many, 0.0), off: Vec.filled<f64>(many, 0.0), spread: [Vec.filled<f64>(i + 1, 0.0) for i in 0..many] } }
+
+priv fn Crowd.one(columns: [Vec<f64>], logs: [f64], row: u64) -> Crowd { Crowd { weight: 1.0, top: logs[row], near: [c[row] for c in columns], ..Crowd.empty(columns.len()) } }
+
+/// Both together, when those of `b` count `share` times.
+priv fn Crowd.with(a: Crowd, b: Crowd, share: f64) -> Crowd {
+    if b.weight == 0.0 || share == 0.0 { return a.clone() }
+    let (top, near) = if b.top > a.top { (b.top, b.near.clone()) } else { (a.top, a.near.clone()) }
+    let (u, v) = (if a.weight == 0.0 { 0.0 } else { (a.top - top).exp() }, share * (b.top - top).exp())
+    let (wa, wb) = (u * a.weight, v * b.weight)
+    let weight = wa + wb
+    let many = near.len()
+    let from_a: Vec<f64> = [if a.weight == 0.0 { 0.0 } else { (a.near[j] - near[j]) + a.off[j] } for j in 0..many]
+    let from_b: Vec<f64> = [(b.near[j] - near[j]) + b.off[j] for j in 0..many]
+    let gap: Vec<f64> = [from_b[j] - from_a[j] for j in 0..many]
+    let spread: Vec<Vec<f64>> = [[u * a.spread[i][j] + v * b.spread[i][j] + wa * (wb / weight) * gap[i] * gap[j] for j in 0..=i] for i in 0..many]
+    Crowd { top, weight, near, off: [(wa * from_a[j] + wb * from_b[j]) / weight for j in 0..many], spread }
+}
+
+/// How much every pair of columns varies together among those waiting, and how steep the likelihood is along each, added up over the events. Once for each of `weights`,
+/// which has a number for every time.
+priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], weights: [Vec<f64>]) -> Vec<(Vec<Vec<f64>>, Vec<f64>)> {
+    let many = columns.len()
+    let spreads: Vec<Vec<Vec<Sum>>> = [[[Sum.new() for _ in 0..=i] for i in 0..many] for _ in weights]
+    let steep: Vec<Vec<Sum>> = [[Sum.new() for _ in columns] for _ in weights]
+    let (crowd, i) = (Crowd.empty(many), logs.len())
+    for back in 0..r.times.len() {
+        let k = r.times.len() - 1 - back
+        let t = r.times[k]
+        if r.starts_group(k) { crowd = Crowd.empty(many); i = t.end }
+        while i > t.first + t.events { i -= 1; crowd = crowd.with(Crowd.one(columns, logs, i), 1.0) }
+        let tied = Crowd.empty(many)
+        while i > t.first { i -= 1; tied = tied.with(Crowd.one(columns, logs, i), 1.0) }
+        for l in 0..t.events {
+            let left = crowd.with(tied, 1.0 - l.to_f64() / t.events.to_f64())
+            for w in 0..weights.len() {
+                for a in 0..many {
+                    steep[w][a].push_product(weights[w][k], (columns[a][t.first + l] - left.near[a]) - left.off[a])
+                    for b in 0..=a { spreads[w][a][b].push_product(weights[w][k], left.spread[a][b] / left.weight) }
+                }
+            }
+        }
+        crowd = crowd.with(tied, 1.0)
+    }
+    [([[x.total() for x in line] for line in spreads[w]], [x.total() for x in steep[w]]) for w in 0..weights.len()]
+}
+
+priv fn CoxRegression.over_time(r: CoxRegression, base: [Vec<f64>], added: [Vec<f64>]) -> OverTime {
+    let many = base.len()
+    let sets = r.model.outcomes
+    let logs = r.model.best.logs.view_of()
+    let columns: Vec<Vec<f64>> = [c.clone() for c in base]
+    for a in added { columns.push(a.clone()) }
+    // Time counts from its middle, where the predictors say most. From elsewhere the answer is the same, but is what is left of larger numbers.
+    let at = sets.along_time(base, logs, [sets.evenly(), [t.late for t in sets.times]])
+    let middle = sum([at[1].0[j][j] for j in 0..many]) / sum([at[0].0[j][j] for j in 0..many])
+    let late: Vec<f64> = [t.late - middle for t in sets.times]
+    let told = sets.along_time(columns, logs, [sets.evenly(), late.clone(), [x * x for x in late]])
+    let (plain, mixed, squared) = (told[0].0.clone(), told[1].0.clone(), told[2].0.clone())
+    // What the ratios themselves already account for is taken off, with what rounding left them short of their best.
+    let bends = Bends.from_matrix([[plain[i][j] for j in 0..=i] for i in 0..many])
+    let short = bends.solve_down([told[0].1[j] for j in 0..many])
+    let known: Vec<Vec<f64>> = [bends.solve_down([mixed[many + i][j] for j in 0..many]) for i in 0..added.len()]
+    let up: Vec<f64> = [told[1].1[many + i] - dot(known[i], short) for i in 0..added.len()]
+    let own: Vec<Vec<f64>> = [[squared[many + i][many + j] - dot(known[i], known[j]) for j in 0..=i] for i in 0..added.len()]
+    OverTime { up, own, squared: [squared[many + i][many + i] for i in 0..added.len()], plain: [plain[many + i][many + i] for i in 0..added.len()] }
 }

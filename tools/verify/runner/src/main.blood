@@ -253,6 +253,36 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             let k = c.groups.len()
             if k > 1 { o.overall("lme.all", try r.overall_test()); o.overall("lme.some", try r.together_test([k - 2, k - 1])) }
         }
+        // `counts` has the subject of each row, then the outcomes, then the trials. `a` has the exposure, and `name` says which model.
+        "alike" => {
+            let made = match c.name {
+                "yes" => try bstats.MixedRatioRegression.of_answers(c.groups, [y == 1 for y in c.counts[1]], c.counts[0])
+                "counts" | "poisson" => try bstats.MixedRatioRegression.of_counts(c.groups, c.counts[1], c.counts[0], c.a, if c.name == "poisson" { .Poisson } else { .Measured })
+                _ => try bstats.MixedRatioRegression.of_trials(c.groups, c.counts[1], c.counts[2], c.counts[0], if c.name == "binomial" { .Binomial } else { .Measured })
+            }
+            let r = match made { .Ok(r) => r, .Err(e) => { o.errors.push("alike ${e.code()}"); return } }
+            o.put("alk.sd", r.sd)
+            o.put("alk.intercept", r.intercept)
+            o.put("alk.dispersion", r.dispersion)
+            if r.log_likelihood is .Some(l) { o.put("alk.ln", l) }
+            for i in 0..c.groups.len() {
+                o.put("alk.x$i.log", r.coefficients[i])
+                match (try r.ratio_test(i, t)) {
+                    .Err(e) => o.errors.push("alk.x$i ${e.code()}")
+                    .Ok(f) => for (k, v) in [("value", f.estimate.value), ("low", f.estimate.interval.low), ("high", f.estimate.interval.high), ("p", f.p), ("stat", f.statistic), ("df", f.df ?? 0.0)] { o.put("alk.x$i.$k", v) }
+                }
+            }
+            let all = r.overall_test()
+            o.put("alk.all.p", all.p)
+            o.put("alk.all.stat", all.statistic)
+            let inside: u64 = 0
+            for i in 0..c.groups.len() { if r.slopes_differ(i)? is .Some(z) { o.put("alk.differ$inside", z); inside += 1 } }
+            match (try r.average_at([0.0 for _ in c.groups])) { .Err(e) => o.errors.push("alk.average ${e.code()}"), .Ok(x) => o.put("alk.average", x) }
+            match (try r.middle_at([0.0 for _ in c.groups], c.level)) {
+                .Err(e) => o.errors.push("alk.at ${e.code()}")
+                .Ok(m) => { o.put("alk.at.value", m.value); o.put("alk.at.low", m.interval.low); o.put("alk.at.high", m.interval.high) }
+            }
+        }
         // `a` has the values and `b` the weights of a sum.
         "amounts" => {
             let r = match (try bstats.GammaRegression.fit(c.groups, c.a)) { .Ok(r) => r, .Err(e) => { o.errors.push("amounts ${e.code()}"); return } }

@@ -216,29 +216,37 @@ def climb(X, y):
     return beta, parts(X, y, beta)[0]
 
 
-def held(X, y, value):
-    """The highest log of the likelihood when the first coefficient has this value (Levenberg and Marquardt)."""
-    b, calm = np.concatenate([[L(value)], np.zeros(X.shape[1] - 1, L)]), L(1)
+def held(X, y, value, near=None):
+    """The highest log of the likelihood when the first coefficient has this value (Levenberg and Marquardt), and where that is. There is one top, so
+    `near` only says where to start."""
+    b, calm = np.concatenate([[L(value)], np.zeros(X.shape[1] - 1, L) if near is None else near[1:]]), L(1)
     now, up, bends = parts(X, y, b)
+    still = 0
     for _ in range(3000):
         step = np.concatenate([[L(0)], solve(bends[1:, 1:] + calm * np.eye(len(b) - 1), up[1:])])
         l, u, h = parts(X, y, b + step)
         if l >= now:
+            # The log of a likelihood of thousands of trials has no digits left for smaller gains.
+            still = still + 1 if l - now <= 4 * np.finfo(L).eps * abs(now) else 0
             b, now, up, bends, calm = b + step, l, u, h, calm / 10
-            if up[1:] @ step[1:] < 1e-34 and max(abs(up[1:])) < 1e-15: break
+            if up[1:] @ step[1:] < 1e-34 and max(abs(up[1:])) < 1e-15 or still >= 8: break
         else:
             calm *= 10
             if calm > 1e30: break
-    return now
+    return now, b
 
 
 def halved_end(X, y, start, best, z):
     """The same as `end` by halving, which is slow but can't miss where the likelihood has a sharp corner."""
     goal, near, far = best - L(z) ** 2 / 2, L(start), L(start) + np.sign(z)
-    while held(X, y, far) > goal: near, far = far, start + 2 * (far - start)
+    now, at = held(X, y, far)
+    while now > goal:
+        near, far = far, start + 2 * (far - start)
+        now, at = held(X, y, far, at)
     for _ in range(70):
         middle = (near + far) / 2
-        near, far = (middle, far) if held(X, y, middle) > goal else (near, middle)
+        now, at = held(X, y, middle, at)
+        near, far = (middle, far) if now > goal else (near, middle)
     return (near + far) / 2
 
 

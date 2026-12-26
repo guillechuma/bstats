@@ -1,0 +1,427 @@
+/// How chances and rates depend on several others at once, when rows of the same subject are alike.
+namespace bstats
+
+/// The chance of yes, the average count or the proportion of hits from several predictors, when there are several rows of the same subject
+/// (generalized linear mixed models). Each subject has a base of its own, and the logs of the odds or rates of those come from a normal distribution.
+///
+///     let r = bstats.MixedRatioRegression.of_answers([week], better, patient)?
+///     r.ratio_test(0)?.estimate.interval
+///
+/// Each coefficient is the change in the log of the odds, or of the rate, for 1 more of its predictor when the subject stays the same. Odds ratios
+/// like that are further from 1 than those between averages over all subjects, which [[LogisticRegression]] gives.
+///
+/// Tests and intervals compare likelihoods, each with the difference between subjects that fits it best. They use Student's t, with as many degrees of
+/// freedom as there are subjects, or rows inside them, less what the predictors take.
+@derive(Eq, Show)
+pub struct MixedRatioRegression {
+    /// Changes in the log of the odds or of the rate, one for each predictor in the order they were given.
+    pub coefficients: Vec<f64>
+    /// That log where all predictors are 0, for a subject in the middle.
+    pub intercept: f64
+    /// The standard deviation of the bases of subjects, as logs. 0 when they differ no more than chance would make them.
+    pub sd: f64
+    /// How many subjects there are.
+    pub count: u64
+    /// The share of the surprise that is left when only the subjects are known, that the predictors take away.
+    pub r_squared: f64
+    /// How many times as much rows of the same subject vary as independent events or trials would. It is 1 for yes or no, where it can't be anything else.
+    pub dispersion: f64
+    pub n: u64
+    /// The log of the chance of all the outcomes. Missing when a dispersion was measured, as there is no such chance then.
+    pub log_likelihood: Option<f64>
+    /// Degrees of freedom for what differs between subjects, and for what only changes inside them.
+    pub df_between: f64
+    pub df_inside: f64
+    /// Whether each predictor is the same in all rows of each subject.
+    priv between: Vec<bool>
+    /// The first row of the subject that adds most to the dispersion, and its share of that.
+    priv widest: (u64, f64)
+    priv level: f64
+    priv method: Method
+    priv model: Likelihood<Alike>
+}
+
+/// Rows as they count toward the likelihood: a yes or no, hits and misses, or events. The last two are parts of one when rows vary more than independent ones.
+@derive(Copy, Eq, Show)
+priv enum Told { Answered(bool), Tried(Trials), Counted(Count) }
+
+impl Outcome for Told {
+    fn row(y: Told, log: f64) -> Row { match y { .Answered(a) => a.row(log), .Tried(t) => t.row(log), .Counted(c) => c.row(log) } }
+    fn safe_bend(y: Told, log: f64) -> f64 { match y { .Answered(a) => a.safe_bend(log), .Tried(t) => t.safe_bend(log), .Counted(c) => c.safe_bend(log) } }
+    fn eased_by(y: Told, turn: f64) -> f64 { match y { .Answered(a) => a.eased_by(turn), .Tried(t) => t.eased_by(turn), .Counted(c) => c.eased_by(turn) } }
+}
+
+/// The same row with this much less weight.
+priv fn Told.thinned(y: Told, by: f64) -> Told {
+    match y {
+        .Answered(_) => y
+        .Tried(t) => .Tried(Trials { hits: t.hits / by, misses: t.misses / by })
+        .Counted(c) => .Counted(Count { events: c.events / by, log_exposure: c.log_exposure - by.ln() })
+    }
+}
+
+/// Outcomes of subjects whose bases differ with this variance.
+@derive(Eq, Show)
+priv struct Alike { rows: Each<Told>, subjects: Vec<Vec<u64>>, variance: f64 = 0.0 }
+
+/// Places where the base of a subject can be, how probable each is, and what every row says there: those of the first place, then of the next.
+priv struct Spots { by: Vec<f64>, weight: Vec<f64>, rows: Vec<Row>, surprise: f64 }
+
+/// How far the logs around the best base have to fall before the rest can be left out, and the longest step between places. The sum over evenly spaced
+/// places is right to about 14 digits because everything is smooth (the trapezoid rule). With 0.28 and 0.6, subjects with 4 to 10 events lost 4 of those.
+priv const OVER: f64 = 40.0
+priv const LONGEST: f64 = 0.2
+priv const STEP: f64 = 0.5
+
+/// Adds what the rows of a subject say when its base is `by` above the middle. How surprising all of that is, together with the base.
+priv fn Alike.see(a: Alike, who: [u64], logs: [f64], by: f64, mut rows: Vec<Row>) -> f64 {
+    let total = 0.5 * by * by / a.variance
+    for i in who { let r = a.rows.ys[i].row(logs[i] + by); total += r.surprise; rows.push(r) }
+    total
+}
+
+/// Where the base of a subject probably is, and how surprising its rows are over all of that.
+priv fn Alike.spots(a: Alike, who: [u64], logs: [f64]) -> Spots {
+    let rows: Vec<Row> = Vec.with_capacity(who.len() * 64)
+    if a.variance == 0.0 {
+        for i in who { rows.push(a.rows.ys[i].row(logs[i])) }
+        let surprise = sum([r.surprise for r in rows])
+        return Spots { by: [0.0], weight: [1.0], rows, surprise }
+    }
+    // The most probable base. The pull only gets less on the way there, so it is between 0 and where the pull at 0 leads.
+    let (at, narrow, low, high, close): (f64, f64, f64, f64, bool) = (0.0, 0.0, 0.0, 0.0, false)
+    for round in 0..300u64 {
+        let (pull, bend) = (-at / a.variance, 1.0 / a.variance)
+        for i in who { let r = a.rows.ys[i].row(logs[i] + at); pull += r.pull; bend += r.bend }
+        narrow = 1.0 / bend.sqrt()
+        if round == 0 { if pull > 0.0 { high = a.variance * pull } else { low = a.variance * pull } } else if pull > 0.0 { low = at } else { high = at }
+        let step = pull / bend
+        // It only has to be close, since the places go far to both sides of it.
+        if step.abs() <= 0.1 * narrow { close = true; break }
+        // From a rate that is far too high Newton's method only takes small steps, so later on every other one halves what is left.
+        at = if step.abs() <= 5.0 && at + step > low && at + step < high && (round < 12 || round % 2 == 0) { at + step } else { 0.5 * (low + high) }
+    }
+    let step = (STEP * narrow).min(LONGEST)
+    let best = a.see(who, logs, at, mut rows)
+    // Rates that are so high that rounding hides how surprising other places are. The search takes a shorter step then.
+    if !close || !(best < 1.0e14) || at + step == at || at - step == at { return Spots { by: [at], weight: [1.0], rows, surprise: std.f64.INFINITY } }
+    let (places, weight): (Vec<f64>, Vec<f64>) = ([at], [1.0])
+    for way in [step, -step] {
+        let by = at + way
+        // Outside of this the base alone is too surprising.
+        while (by - at).abs() <= (2.0 * OVER * a.variance).sqrt() {
+            let there = a.see(who, logs, by, mut rows)
+            if !(there - best < OVER) { rows.truncate(places.len() * who.len()); break }
+            places.push(by)
+            weight.push((best - there).exp())
+            by += way
+        }
+    }
+    let all = sum(weight)
+    for w in mut weight { w /= all }
+    Spots { by: places, weight, rows, surprise: best - (all * step / (2.0 * std.f64.PI * a.variance).sqrt()).ln() }
+}
+
+/// What the rows of a subject say on average, over all places of its base. The surprise of all of them is with the first one.
+priv fn Spots.average(s: Spots, who: [u64], mut out: Vec<Row>) {
+    let many = who.len()
+    for j in 0..many { out[who[j]] = Row { surprise: if j == 0 { s.surprise } else { 0.0 }, pull: 0.0, bend: 0.0 } }
+    for k in 0..s.weight.len() { for j in 0..many { let r = s.rows[k * many + j]; out[who[j]].pull += s.weight[k] * r.pull; out[who[j]].bend += s.weight[k] * r.bend } }
+}
+
+/// Not knowing the base takes this away from what the rows say about the coefficients.
+priv fn Spots.take_unsure(s: Spots, who: [u64], across: [Vec<f64>], rows: [Row], mut all: Vec<Vec<f64>>) {
+    let many = who.len()
+    let pulls = Vec.filled<f64>(across.len(), 0.0)
+    for k in 0..s.weight.len() {
+        for i in 0..across.len() {
+            let t: f64 = 0.0
+            for j in 0..many { t += across[i][who[j]] * (s.rows[k * many + j].pull - rows[who[j]].pull) }
+            pulls[i] = t
+            for j in 0..=i { all[i][j] -= s.weight[k] * t * pulls[j] }
+        }
+    }
+}
+
+/// What a little more variance does. It only changes how probable each place is, which goes with the square of how far that is from the middle.
+priv fn Spots.drift(s: Spots, a: Alike, who: [u64], rows: [Row], mut slope: Sum, mut bend: Sum, mut pulls: Vec<f64>) {
+    let (many, v) = (who.len(), a.variance)
+    if v == 0.0 {
+        // The first bit of it does what half the second derivative by the base says.
+        let (pull, bends) = (sum([r.pull for r in s.rows]), sum([r.bend for r in s.rows]))
+        slope.push(0.5 * (bends - pull * pull))
+        return
+    }
+    let far: f64 = 0.0
+    for k in 0..s.by.len() { far += s.weight[k] * s.by[k] * s.by[k] }
+    let wide: f64 = 0.0
+    for k in 0..s.by.len() {
+        let off = s.weight[k] * (s.by[k] * s.by[k] - far)
+        wide += off * (s.by[k] * s.by[k] - far)
+        for j in 0..many { pulls[who[j]] += off * (s.rows[k * many + j].pull - rows[who[j]].pull) / (2.0 * v * v) }
+    }
+    slope.push(0.5 * (1.0 - far / v) / v)
+    bend.push((far / v - 0.5 - 0.25 * wide / (v * v)) / (v * v))
+}
+
+priv const SILENT: Row = Row { surprise: 0.0, pull: 0.0, bend: 0.0 }
+
+impl Outcomes for Alike {
+    fn count(a: Alike) -> u64 { a.rows.ys.len() }
+    fn lead(a: Alike) -> u64 { 1 }
+    fn rows(a: Alike, logs: [f64]) -> Vec<Row> {
+        if a.variance == 0.0 { return a.rows.rows(logs) }
+        let out = Vec.filled<Row>(logs.len(), SILENT)
+        for who in a.subjects { a.spots(who, logs).average(who, mut out) }
+        out
+    }
+    fn bends(a: Alike, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
+        let all = products_of(across, [r.bend for r in rows])
+        if a.variance > 0.0 { for who in a.subjects { a.spots(who, logs).take_unsure(who, across, rows, mut all) } }
+        Bends.from_matrix(all)
+    }
+    fn safe_bends(a: Alike, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
+        if a.variance == 0.0 { return a.rows.safe_bends(across, logs, rows) }
+        let safe = Vec.filled<f64>(logs.len(), 0.0)
+        for who in a.subjects { let s = a.spots(who, logs); for i in who { for k in 0..s.by.len() { safe[i] += s.weight[k] * a.rows.ys[i].safe_bend(logs[i] + s.by[k]) } } }
+        Bends.from_rows(across, safe)
+    }
+    fn turned(a: Alike, turn: [f64]) -> Turned { a.rows.turned(turn) }
+    fn wishes(a: Alike) -> Vec<f64> { a.rows.wishes() }
+    /// From differences that hardly show in the subject with the most events to odds that differ hundreds of times. The search goes on if that isn't enough.
+    fn extras(a: Alike) -> Vec<f64> {
+        let most: f64 = 1.0
+        for who in a.subjects { most = most.max(sum([match a.rows.ys[i] { .Answered(_) => 0.5, .Tried(t) => t.hits.min(t.misses), .Counted(c) => c.events } for i in who])) }
+        let out: Vec<f64> = [0.0]
+        let at = 0.05 / most
+        while at < 30.0 { out.push(at); at *= 5.0 }
+        out
+    }
+    /// Every step takes far longer than for the other models.
+    fn patience(a: Alike) -> (u64, u64) { (80, 12) }
+    fn boundless(a: Alike) -> f64 { 400.0 }
+    fn knowing(a: Alike, extra: f64) -> Option<Alike> { if extra > 2500.0 { .None } else { .Some(Alike { variance: extra, ..a.clone() }) } }
+    fn drift(a: Alike, logs: [f64]) -> Drift {
+        let (slope, bend, pulls, rows) = (Sum.new(), Sum.new(), Vec.filled<f64>(logs.len(), 0.0), Vec.filled<Row>(logs.len(), SILENT))
+        for who in a.subjects { let s = a.spots(who, logs); s.average(who, mut rows); s.drift(a, who, rows, mut slope, mut bend, mut pulls) }
+        Drift { slope: slope.total(), bend: bend.total(), pulls }
+    }
+    fn look(a: Alike, across: [Vec<f64>], logs: [f64]) -> Look {
+        let (slope, bend, pulls, rows) = (Sum.new(), Sum.new(), Vec.filled<f64>(logs.len(), 0.0), Vec.filled<Row>(logs.len(), SILENT))
+        let unsure = [Vec.filled<f64>(i + 1, 0.0) for i in 0..across.len()]
+        for who in a.subjects {
+            let s = a.spots(who, logs)
+            s.average(who, mut rows)
+            s.take_unsure(who, across, rows, mut unsure)
+            s.drift(a, who, rows, mut slope, mut bend, mut pulls)
+        }
+        let all = products_of(across, [r.bend for r in rows])
+        for i in 0..all.len() { for j in 0..=i { all[i][j] += unsure[i][j] } }
+        Look { rows, bends: Bends.from_matrix(all), drift: Drift { slope: slope.total(), bend: bend.total(), pulls } }
+    }
+}
+
+/// The chance of yes. `subject` has a number for each row that says which subject it is of, and `columns` are as in [[LogisticRegression.fit]].
+/// Fails for the same reasons as that, with `.Inseparable` when no subject, or hardly any, has both a yes and a no, since the odds could then differ without end, and with
+/// `.FewSubjects` when there are no more of them than the predictors take.
+pub fn MixedRatioRegression.of_answers(columns: [Vec<f64>], ys: [bool], subject: [u64]) -> MixedRatioRegression fails { Error } {
+    mixed_ratios(columns, [.Answered(y) for y in ys], subject, false, .MixedLogistic, 0.0)?
+}
+
+/// The average count. `exposure` is as in [[PoissonRegression.fit]]. How much counts of the same subject vary is measured, unless `spread` says otherwise. That
+/// fails with `.NoSpread` when they are just what the predictors say.
+pub fn MixedRatioRegression.of_counts(columns: [Vec<f64>], counts: [u64], subject: [u64], exposure: Vec<f64> = [], spread: CountSpread = .Measured) -> MixedRatioRegression fails { Error } {
+    let c = counted(counts, exposure)?
+    mixed_ratios(columns, [.Counted(y) for y in c.ys], subject, spread is .Measured, if spread is .Measured { .MixedQuasiPoisson } else { .MixedPoisson }, most_log(c.ys))?
+}
+
+/// The proportion of hits, as in [[ProportionRegression.fit]]. How much proportions of the same subject vary is measured, unless `spread` says otherwise.
+pub fn MixedRatioRegression.of_trials(columns: [Vec<f64>], hits: [u64], trials: [u64], subject: [u64], spread: TrialSpread = .Measured) -> MixedRatioRegression fails { Error } {
+    let ys = tried_in(hits, trials)?
+    mixed_ratios(columns, [.Tried(y) for y in ys], subject, spread is .Measured, if spread is .Measured { .MixedQuasiBinomial } else { .MixedBinomial }, most_log_of(ys))?
+}
+
+/// `most` is the log of the chance of the outcomes when every row has just the right chance or rate.
+priv fn mixed_ratios(columns: [Vec<f64>], ys: Vec<Told>, subject: [u64], measured: bool, method: Method, most: f64) -> MixedRatioRegression fails { Error } {
+    let n = ys.len()
+    if columns.len() == 0 { fail .TooFew { need: 1, got: 0 } }
+    for c in columns { if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } }; check(c, columns.len() + 2)? }
+    if subject.len() != n { fail .UnequalLengths { left: subject.len(), right: n } }
+    let (subjects, places): (Vec<Vec<u64>>, Map<u64, u64>) = ([], Map.new())
+    for i in 0..n { if places.lookup(subject[i]) is .Some(k) { subjects[k].push(i) } else { places.insert(subject[i], subjects.len()); subjects.push([i]) } }
+    if subjects.len() < 2 { fail .TooFew { need: 2, got: subjects.len() } }
+    let level = level_of(ys)?
+    let between: Vec<bool> = [subjects.all({ who => who.all({ i => c[i] == c[who[0]] }) }) for c in columns]
+    let taken = [b for b in between if b].len()
+    let (df_between, df_inside) = (subjects.len().to_f64() - taken.to_f64() - 1.0, n.to_f64() - subjects.len().to_f64() - (columns.len() - taken).to_f64())
+    if df_inside < 1.0 { fail .Inseparable { at: 0 } }
+    if df_between < 1.0 { fail .FewSubjects { got: subjects.len() } }
+    let plain = Alike { rows: Each { ys: ys.clone() }, subjects: subjects.clone() }
+    // Without a subject that has both, or any events, nothing keeps the bases from going on for ever.
+    if !subjects.any({ who => plain.settles(who) }) { fail .Inseparable { at: 0 } }
+    let model = Likelihood.fit(columns, plain.clone(), level, 0.0)?
+    // Then the bases of most subjects are as good as endless.
+    if model.best.extra >= plain.boundless() { fail .Inseparable { at: 0 } }
+    let (dispersion, widest): (f64, (u64, f64)) = (1.0, (0, 0.0))
+    if measured {
+        let found = plain.dispersion(model.best.logs, columns.len() - taken)?
+        dispersion = found.0
+        widest = found.1
+        if dispersion != 1.0 { plain = Alike { rows: Each { ys: [y.thinned(dispersion) for y in ys] }, ..plain }; model = Likelihood.fit(columns, plain.clone(), level, 0.0)? }
+        if model.best.extra >= plain.boundless() { fail .Inseparable { at: 0 } }
+    }
+    model.alone = least_alone(plain, level)?
+    MixedRatioRegression {
+        coefficients: model.coefficients.clone(), intercept: model.intercept, sd: model.best.extra.sqrt(), count: subjects.len(), r_squared: model.eased(), dispersion, n
+        log_likelihood: if measured { .None } else { .Some(most - model.best.surprise()) }, df_between, df_inside, between, widest, level, method, model
+    }
+}
+
+/// The log of the odds or of the rate over all rows.
+priv fn level_of(ys: [Told]) -> f64 fails { Error } {
+    let (some, others) = (Sum.new(), Sum.new())
+    for y in ys { match y { .Answered(a) => if a { some.push(1.0) } else { others.push(1.0) }, .Tried(t) => { some.push(t.hits); others.push(t.misses) }, .Counted(c) => { some.push(c.events); others.push(c.log_exposure.exp()) } } }
+    if !(some.total() > 0.0 && others.total() > 0.0) { fail .NoSpread }
+    (some.total() / others.total()).ln()
+}
+
+/// Whether the outcomes of these rows are most likely for some base, and not for one without end.
+priv fn Alike.settles(a: Alike, who: [u64]) -> bool {
+    let (up, down) = (false, false)
+    for i in who { match a.rows.ys[i] { .Answered(yes) => if yes { up = true } else { down = true }, .Tried(t) => { if t.hits > 0.0 { up = true }; if t.misses > 0.0 { down = true } }, .Counted(c) => { down = true; if c.events > 0.0 { up = true } } } }
+    up && down
+}
+
+/// How much rows vary around the base that fits their own subject best, as a multiple of what independent events or trials would. How much subjects differ
+/// has no part in it, and those with nothing but hits, misses or zeros say nothing about it. It compares the sums over all rows, so rows count for as much
+/// as they say about the coefficients. In a mean of ratios (Pearson), clumps that grow with the counts would get too little weight.
+priv fn Alike.dispersion(a: Alike, logs: [f64], taken: u64) -> (f64, (u64, f64)) fails { Error } {
+    let (off, expected, df): (Sum, Sum, f64) = (Sum.new(), Sum.new(), 0.0)
+    let widest: (u64, f64) = (0, 0.0)
+    for who in a.subjects {
+        if !a.settles(who) { continue }
+        let base = a.own_base(who, logs)
+        df += who.len().to_f64() - 1.0
+        let rows: Vec<Row> = [a.rows.ys[i].row(logs[i] + base) for i in who]
+        let all = sum([r.bend for r in rows])
+        // The base takes a share of what each row varies.
+        let own: f64 = 0.0
+        for r in rows { own += r.pull * r.pull; off.push(r.pull * r.pull); expected.push(r.bend * (1.0 - r.bend / all)) }
+        if own > widest.1 { widest = (who[0], own) }
+    }
+    if df - taken.to_f64() < 1.0 { fail .Inseparable { at: 0 } }
+    // What is left when all rows are what is expected is only rounding.
+    if !(expected.total() > 0.0 && off.total() > std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + expected.total()), 2.0)) { fail .NoSpread }
+    (off.total() / expected.total() * df / (df - taken.to_f64()), (widest.0, widest.1 / off.total()))
+}
+
+/// The base that makes the rows of a subject the most likely, whatever those of others are.
+priv fn Alike.own_base(a: Alike, who: [u64], logs: [f64]) -> f64 {
+    let (at, low, high, wide): (f64, f64, f64, f64) = (0.0, std.f64.NEG_INFINITY, std.f64.INFINITY, 1.0)
+    for _ in 0..200u64 {
+        let (pull, bend): (f64, f64) = (0.0, 0.0)
+        for i in who { let r = a.rows.ys[i].row(logs[i] + at); pull += r.pull; bend += r.bend }
+        if pull == 0.0 { break }
+        if pull > 0.0 { low = at } else { high = at }
+        let next = at + (pull / bend).max(-wide).min(wide)
+        if !next.is_finite() { next = at + wide.copysign(pull) }
+        if !(next > low && next < high) { if low.is_finite() && high.is_finite() { next = 0.5 * (low + high) } }
+        if (next - at).abs() <= 1.0e-15 * at.abs().max(1.0) { break }
+        if (next - at).abs() >= wide { wide *= 2.0 }
+        at = next
+    }
+    at
+}
+
+/// The model for a question about this much more of each predictor. What differs between subjects has to be judged by how many of them there are.
+priv fn MixedRatioRegression.judging(r: MixedRatioRegression, inside: bool) -> Likelihood<Alike> { Likelihood { df: .Some(if inside { r.df_inside } else { r.df_between }), ..r.model.clone() } }
+
+/// How many times higher the odds or the rate is for 1 more of the predictor at this position, when the others and the subject stay the same. The statistic is the
+/// signed root of the likelihood ratio.
+pub fn MixedRatioRegression.ratio_test(r: MixedRatioRegression, at: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } { r.weighted_test(r.model.only(at)?, o)? }
+
+/// The same for several changes at once, as in [[LogisticRegression.weighted_test]].
+pub fn MixedRatioRegression.weighted_test(r: MixedRatioRegression, weights: [f64], o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    let inside = weights.len() != r.between.len() || ![weights[j] != 0.0 && r.between[j] for j in 0..weights.len()].contains(true)
+    r.judging(inside).ratio_test(weights, r.method, if r.is_count() { .RateRatio } else { .OddsRatio }, o)?
+}
+
+priv fn MixedRatioRegression.is_count(r: MixedRatioRegression) -> bool { r.method is .MixedPoisson | .MixedQuasiPoisson }
+
+/// Whether the chance or the rate depends on any of the predictors at all.
+pub fn MixedRatioRegression.overall_test(r: MixedRatioRegression) -> Overall { r.compared(r.model.alone, r.coefficients.len(), !r.between.any({ b => b })) }
+
+/// Whether it depends on any of the predictors at these positions, when the others stay equal. This is how to test a category with several groups as a whole.
+pub fn MixedRatioRegression.together_test(r: MixedRatioRegression, at: [u64]) -> Overall fails { Error } {
+    let (surprise, df) = r.model.without(at, r.level)?
+    r.compared(surprise, df, at.all({ j => !r.between[j] }))
+}
+
+priv fn MixedRatioRegression.compared(r: MixedRatioRegression, surprise: f64, df: u64, inside: bool) -> Overall {
+    r.judging(inside).compared(surprise, df, r.method) { x, _ => if r.method is .MixedLogistic { Effect.McFaddenRSquared(x) } else { Effect.DevianceRSquared(x) } }
+}
+
+/// How many times wider the intervals of these predictors are because they overlap with the other ones, as in [[Regression.widening]].
+pub fn MixedRatioRegression.widening(r: MixedRatioRegression, at: [u64]) -> f64 fails { Error } { r.model.widening(at)? }
+
+/// The chance of yes, the average count for an exposure of 1, or the proportion of hits, for a subject in the middle where the predictors have these values. Half of
+/// all subjects have a higher one.
+pub fn MixedRatioRegression.middle_at(r: MixedRatioRegression, xs: [f64], level: f64 = 0.95) -> Estimate fails { Error } {
+    let e = r.judging(false).log_at(xs, level)?
+    if r.is_count() { return rate_of(e)? }
+    Estimate { value: chance(e.value), error: .None, interval: Interval { low: chance(e.interval.low), high: chance(e.interval.high), level } }
+}
+
+/// The average of [[middle_at]] over all subjects. For yes or no and trials it is closer to a half, and for counts higher.
+pub fn MixedRatioRegression.average_at(r: MixedRatioRegression, xs: [f64]) -> f64 fails { Error } {
+    let middle = r.model.middle_log(xs)?
+    if r.is_count() { return check_exp(middle + 0.5 * r.sd * r.sd)? }
+    if r.sd == 0.0 { return chance(middle) }
+    // Evenly spaced places, close enough for bases that are far apart too.
+    let step = 0.25f64.min(0.5 / r.sd)
+    let (all, weights) = (Sum.new(), Sum.new())
+    let most = (9.0 / step).ceil().to_i64()
+    for i in -most..most + 1 {
+        let z = i.to_f64() * step
+        let w = (-0.5 * z * z).exp()
+        weights.push(w)
+        all.push(w * chance(middle + r.sd * z))
+    }
+    all.total() / weights.total()
+}
+
+/// The first row of the subject whose rows vary most around its base, and the share of the dispersion that it makes. The share is 0 when none was measured.
+pub fn MixedRatioRegression.widest(r: MixedRatioRegression) -> (u64, f64) { r.widest }
+
+/// How many times higher the odds or the rate of one of two random subjects is than that of the other, in half of all pairs (the median odds ratio).
+pub fn MixedRatioRegression.apart(r: MixedRatioRegression) -> f64 { (2.0f64.sqrt() * dist.Normal {}.quantile(0.75) * r.sd).exp() }
+
+/// How much what a predictor does seems to differ from subject to subject, as a number of standard errors above what chance would make it (a score test). Tests here take
+/// it to be the same for all, and p-values of predictors that change inside subjects are too low when it isn't. Above 1.64 happens by chance in at most about 5% of cases. Missing when
+/// the predictor is the same in all rows of each subject.
+pub fn MixedRatioRegression.slopes_differ(r: MixedRatioRegression, at: u64) -> Option<f64> fails { Error } {
+    check_predictor(at, r.coefficients.len())?
+    if r.between[at] { return .None }
+    let a = r.model.outcomes.knowing(r.model.best.extra) ?? return .None
+    let (all, size): (Sum, Sum) = (Sum.new(), Sum.new())
+    for who in a.subjects {
+        let s = a.spots(who, r.model.best.logs)
+        let many = who.len()
+        // Around the mean of the subject, so that a base that differs doesn't look like a slope.
+        let (weight, mean): (f64, f64) = (0.0, 0.0)
+        for k in 0..s.weight.len() { for j in 0..many { let w = s.weight[k] * s.rows[k * many + j].bend; weight += w; mean += w * r.model.columns[at][who[j]] } }
+        if !(weight > 0.0) { continue }
+        mean /= weight
+        let (more, expected, flat): (f64, f64, f64) = (0.0, 0.0, 0.0)
+        for k in 0..s.weight.len() {
+            let (pull, bend): (f64, f64) = (0.0, 0.0)
+            for j in 0..many { let (x, row) = (r.model.columns[at][who[j]] - mean, s.rows[k * many + j]); pull += x * row.pull; bend += x * x * row.bend; if a.rows.ys[who[j]] is .Answered(_) { flat += s.weight[k] * x * x * x * x * row.bend * (1.0 - 6.0 * row.bend) } }
+            more += s.weight[k] * (pull * pull - bend)
+            expected += s.weight[k] * bend
+        }
+        all.push(more)
+        // The variance of the square of a sum: that of a normal one, and what single answers add to it or take away.
+        size.push(2.0 * expected * expected + flat)
+    }
+    if size.total() > 0.0 { .Some(all.total() / size.total().sqrt()) } else { .None }
+}

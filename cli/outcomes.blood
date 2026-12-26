@@ -58,7 +58,7 @@ priv fn note_wait(mut r: Report, t: Table, name: str, by: Option<str>) {
 }
 
 /// Words for who was measured, and what can be around them in the name of a column.
-priv const WHO: [str; 25] = ["id", "subject", "patient", "participant", "person", "respondent", "student", "pupil", "child", "animal", "mouse", "user", "customer", "case", "record", "individual", "rat", "dog", "pig", "cow", "horse", "rabbit", "monkey", "plant", "player"]
+priv const WHO: [str; 41] = ["kid", "children", "baby", "infant", "twin", "adult", "volunteer", "athlete", "employee", "worker", "client", "member", "visitor", "cat", "sheep", "tree", "id", "subject", "patient", "participant", "person", "respondent", "student", "pupil", "child", "animal", "mouse", "user", "customer", "case", "record", "individual", "rat", "dog", "pig", "cow", "horse", "rabbit", "monkey", "plant", "player"]
 priv const AROUND: [str; 7] = ["id", "no", "nr", "num", "number", "code", "key"]
 
 /// Words for what rows can share, so that they are more alike than others.
@@ -104,8 +104,26 @@ fn Report.checked(move r: Report, t: Table, known: Vec<str> = []) -> Report {
         r.notes = move notes
         return r
     }
+    // Without a name that says so, what is left is how the rows look: many different ones, each in several rows that a time or an occasion tells apart.
+    for c in 0..t.names.len() {
+        let name = t.names[c].clone()
+        if known.contains(name) || has_word(name, WHEN) || has_word(name, LONG) || r.words.any({ w => w.column == name }) || r.numbers.any({ g => g.column == name }) || r.notes.any({ x => x.code == "rows_together" }) { continue }
+        let w = words(t, c)
+        if w.distinct < MANY || 2 * w.distinct > w.n || w.n < t.rows { continue }
+        if t.any_number(c) && !(for row in 0..t.rows { if number_in(t.cell(row, c)) is .Some(x) && x == x.floor() { continue }; break false } else { true }) { continue }
+        let (occasion, values) = apart_by(t, c)
+        if occasion == "" || values.len() >= w.distinct { continue }
+        r.note("maybe_subjects", "`$name` has ${w.distinct} different values in ${w.n} rows, never twice with the same `$occasion`. If those are who or what was measured, their rows are more alike than others, and counting every row by itself makes p-values too low and intervals too narrow", "if so, `bstats paired`, `bstats repeated` or `bstats fit --subject ${word(name)}`")
+        return r
+    }
     r
 }
+
+/// Words for when, which are in several rows too without being who was measured.
+priv const WHEN: [str; 16] = ["day", "days", "date", "week", "month", "year", "hour", "minute", "time", "visit", "session", "round", "wave", "trial", "period", "age"]
+
+/// Fewer different ones than this are more likely to be groups.
+priv const MANY: u64 = 6
 
 /// A column that tells the rows of each subject apart, such as the time or the kind of event, and its values.
 priv fn apart_by(t: Table, who: u64) -> (str, Vec<str>) {

@@ -7,8 +7,8 @@ To answer a question about data, follow `skills/bstats/SKILL.md`. To change the 
 blood test                                               # all tests, a few seconds. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
-uv run tools/verify/run.py                               # against R, Python and NIST, a minute. Needs Docker
-uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 3 minutes
+uv run tools/verify/run.py                               # against R, Python and NIST, 2 minutes. Needs Docker
+uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 7 minutes
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -19,7 +19,7 @@ Each file uses only those above it.
 1. `error`, `sum`, `special`, `search`: `search` finds where a function passes 0, and the area under one
 2. `dist`, `moments`, `order`, `orthogonal`: distributions, spread, sorted values, directions at right angles. `fitted` uses them, and `special`, to fit distributions to data. `curve` and `density` use `order`. `blend` has distributions that are made of others
 3. `finding`: `Estimate`, `Finding`, `TestOptions` and `judge`, which turns an estimate, its error and a distribution into an interval and p-value
-4. `relate`: correlations and lines. `posterior`: what is probable after seeing data, from a prior. `means`, `ranked`, `proportions`, `regression`, `likelihood` (the search that `logistic`, `poisson`, `clumped`, `amounts`, `trials` and `cox` share), `logistic`, `poisson`, `clumped`, `amounts`, `trials`, `mixed` (rows of the same subject), `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `simulate`, `power`, `mixture`
+4. `relate`: correlations and lines. `posterior`: what is probable after seeing data, from a prior. `means`, `ranked`, `proportions`, `regression`, `likelihood` (the search that `logistic`, `poisson`, `clumped`, `amounts`, `trials` and `cox` share), `logistic`, `poisson`, `clumped`, `amounts`, `trials`, `mixed` (rows of the same subject), `alike` (the same for yes or no, counts and trials), `waits`, `cox`, `overall`, `assumptions`, `crossed`, `repeated`, `crosstab`, `adjust`, `equivalence`, `resample`, `simulate`, `power`, `mixture`
 
 ## Rules
 

@@ -215,6 +215,39 @@ priv fn mixed_regression(mut t: std.Tape) -> bool {
         && match (try r.mean_at(weights, o.level)) { .Ok(e) => sane(e), .Err(_) => true }
 }
 
+test "mixed ratios" { verify.property(seed: 51, trials: 150) { mut t => mixed_ratios(mut t) } }
+
+test "mixed ratios, a second part" { verify.property(seed: 52, trials: 150) { mut t => mixed_ratios(mut t) } }
+
+test "mixed ratios, a third part" { verify.property(seed: 53, trials: 150) { mut t => mixed_ratios(mut t) } }
+
+test "mixed ratios, a fourth part" { verify.property(seed: 54, trials: 150) { mut t => mixed_ratios(mut t) } }
+
+priv fn mixed_ratios(mut t: std.Tape) -> bool {
+    let n = t.pick(14)
+    let (columns, o) = (table(mut t, 2, n), options(mut t))
+    let (kind, most, plain) = (t.pick(3), 1 + t.pick(5), t.bool())
+    let who = [t.uint_span(0, most) for _ in 0..n]
+    let top = [1u64, 9, 1000000, 3000000000000000][if kind == 0 { 0 } else { t.pick(4) }]
+    let ys = [t.uint_span(0, top) for _ in 0..n]
+    let others = [t.uint_span(0, top) for _ in 0..n]
+    t.show("columns", columns)
+    t.show("subjects", who)
+    t.show("outcomes", ys)
+    t.show("others", others)
+    t.show("kind", kind)
+    t.show("independent", plain)
+    t.show("options", o)
+    let made = if kind == 0 { try bstats.MixedRatioRegression.of_answers(columns, [y == 1 for y in ys], who) }
+        else if kind == 1 { try bstats.MixedRatioRegression.of_counts(columns, ys, who, [], if plain { .Poisson } else { .Measured }) }
+        else { try bstats.MixedRatioRegression.of_trials(columns, ys, [ys[i] + others[i] for i in 0..n], who, if plain { .Binomial } else { .Measured }) }
+    let r = made.ok() ?? return true
+    let weights = numbers(mut t, columns.len())
+    t.show("weights", weights)
+    r.sd >= 0.0 && r.sd.is_finite() && r.apart() >= 1.0 && r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.dispersion > 0.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
+        && match (try r.middle_at(weights, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0, .Err(_) => true }
+}
+
 test "regression of counts in clumps" {
     verify.property(seed: 37, trials: 900) { mut t =>
         let n = t.pick(12)

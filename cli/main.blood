@@ -56,6 +56,8 @@ Examples (from the repository root):
   bstats fit examples/reading.csv --y score --x month --x program --interaction month,program --subject pupil --subject class --varying month
   bstats fit examples/costs.csv --y cost --amounts --x treatment --x age --at treatment=surgery,age=60
   bstats fit examples/seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species --at extract=bean,species=O73
+  bstats fit examples/migraine.csv --y attacks --counts --x treatment --x month --subject patient --reference treatment=placebo
+  bstats fit examples/migraine.csv --y good --is yes --x treatment --x month --subject patient --reference treatment=placebo --at treatment=pill,month=6
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --at 14 --at 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --until 30
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --within smoker
@@ -270,7 +272,7 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "y is how long until something happened, and this column says if it did: 1 for yes, or what --is says (Cox regression)") pub event: Option<str>
     @cli.Command(value_name: "COLUMN", help: "With --event: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>
     @cli.Command(value_name: "TIME", help: "With --event and --at: predict the chance that it hasn't happened after this long. Can be repeated") pub after: Vec<f64>
-    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model). Repeat it for several, such as pupil and class") pub subject: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model). Also with --is, --counts and --of. Repeat it for several, such as pupil and class") pub subject: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "With --subject: let what this --x does differ from one to the next, for the first --subject (random slope). Can be repeated") pub varying: Vec<str>
     @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Let y follow this --x along a smooth curve instead of a straight line, and test whether that is needed. Can be repeated") pub curve: Vec<str>
@@ -504,7 +506,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
             let known = a.subject.clone()
             for name in a.x { known.push(name.clone()) }
             if a.within is .Some(name) { known.push(name.clone()) }
-            let average = a.event is .None && a.r#is is .None && a.of is .None && !a.counts && !a.amounts && !a.bayes
+            let average = a.event is .None && !a.amounts && !a.bayes && !(a.spread is .NegativeBinomial)
             if a.subject.len() == 0 { note_together(mut r, t, known) { name => if average { "--subject ${word(name)}" } else if a.event is .Some(_) { "--within ${word(name)}" } else { "use one row for each `$name`, such as its total or average" } } }
             r.checked(t, a.subject)
         }

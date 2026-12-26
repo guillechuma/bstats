@@ -84,14 +84,16 @@ class Model:
             with np.errstate(all="ignore"): held.append(min(optimize.minimize(there, r.normal(0, .7, self.many - 1), jac=True, method="L-BFGS-B").fun for _ in range(starts)))
         return held[1] < 1e9 and (held[0] - held[1] > 1 or held[1] < float(self.look(top, False)) + (1e-2 if top[0] < 1e-6 else -1e-4))
 
-    def fit(self, starts=None, seed=1):
+    def fit(self, starts=None, seed=1, near=None):
+        """The most likely variances. `near` has the sds of the residuals and of each kind, to climb from as well: a narrow top can be missed from everywhere else."""
         # Few rows can have a narrow top that `lme4` misses as well, and are quick to search.
         starts = starts or (200 if self.n <= 30 else 60 if self.n <= 80 else 20)
         r = np.random.default_rng(seed); best = None
         # The search has ordinary digits, and only the last steps have all of them.
         plain = self.rough()
-        for s in range(starts):
+        for s in range(starts + (near is not None)):
             free = r.normal(0, .7, self.many) if s else np.full(self.many, .3); free[0] = -abs(free[0])
+            if s == starts: free = np.array(near, float) / float(self.size); free[0] = np.log(free[0])
             with np.errstate(all="ignore"): o = optimize.minimize(plain, free, jac=True, method="BFGS", options=dict(gtol=1e-7, maxiter=300))
             if best is None or o.fun < best.fun - 1e-9: best = o
         free = best.x.astype(L)
@@ -109,10 +111,10 @@ class Model:
         return self.variances(free)[0]
 
 
-def mixed(columns, y, subjects, level=.95, tail="two_sided", weights=(), some=(), at=(), variances=None):
+def mixed(columns, y, subjects, level=.95, tail="two_sided", weights=(), some=(), at=(), variances=None, near=None):
     """All numbers of a mixed model. `variances` skips the search. `steep` is whether less than a thousandth of the largest variance is left inside
     subjects. Taking them out one by one, as lib/mixed.blood does, then loses up to that many times more digits."""
-    m = Model(columns, y, subjects); v = m.fit() if variances is None else variances; f, g, H, W, WX, C = m.look(v); T = m.turned(v); k = m.p - 1; r = range(m.many)
+    m = Model(columns, y, subjects); v = m.fit(near=near) if variances is None else variances; f, g, H, W, WX, C = m.look(v); T = m.turned(v); k = m.p - 1; r = range(m.many)
     b = C @ (WX.T @ m.y); PX = [-(WX.T @ t @ WX) for t in T]; WT = [W @ t for t in T]
     Q = [[WX.T @ T[i] @ W @ T[j] @ WX for j in r] for i in r]
     plain = np.array([(t * t.T).sum() for t in WT])

@@ -64,6 +64,7 @@ priv const CHOOSE: str = """
 | The same with gaps, uneven times, or other columns taken into account? | `fit FILE --y score --x week --x treatment --subject patient` |
 | Does the treatment change how fast it goes? | add `--interaction week,treatment --varying week`. `interaction` compares how fast, for each pair of treatments |
 | Rows belong together: pupils in a class, seeds on a plate, answers to the same question. What does a column do? | `fit FILE --y score --x method --subject class`, with `--subject` once for each such column |
+| The same for yes or no, for how often something happens, or for 7 of 20 | the same with `--is yes`, `--counts` or `--of seeds`, and one `--subject` |
 | How much of the variation is between patients, and how much inside them? | the same: `share` in `mixed` |
 | Do values look normally distributed? Do groups have the same spread? | `check FILE --value mass --by sex`, but not to choose a test |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
@@ -208,6 +209,7 @@ priv const REPORTS: str = """
 | `negative_binomial` | The same from `--spread negative-binomial`, with `clumping`: the variance of a count is its average + `clumping` × average², and the root of it is how much rates differ between rows that are alike. `dispersion` is compared with that, so around 1 it describes the counts |
 | `gamma` | From `fit --amounts`. `variation` is the standard deviation of rows that are alike in the columns, with their mean as the unit |
 | `mixed` | From `fit --subject`. `subjects` has, for each of those columns, how many there are (`count`), the standard deviation between them (`sd`), and which `share` of what the columns leave that is (intraclass correlation). `slopes` has how much what x does differs, and `with_base`, its correlation with how high they are at the mean of x. `residual_sd` is what still differs inside them. `r_squared` is for the columns alone, `r_squared_with_subjects` for both |
+| `mixed_ratio` | From `fit --subject` with `--is`, `--counts` or `--of`. How many subjects (`count`), the standard deviation of their own log odds or log rates (`sd`), and `apart`: how many times higher the odds or rate of one is than of another that is alike in the columns, in half of all pairs. `dispersion` is how many times as much rows of the same subject vary as independent events or trials would |
 | `binomial` | From `fit --of`. All `hits` and `trials`, and `dispersion`: how many times as much rows vary as they would with independent trials |
 | `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
 | `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
@@ -312,7 +314,13 @@ priv const METHODS: str = """
   person and question. Give those inside others names that are different everywhere, not 1 to 20 in each class. Only the first can have `--varying`, and a note says
   when it seems to belong to another one. With `--curve` for the same column, `--varying` lets each subject go up or down more than the curve for all. Subjects are
   taken to differ by a normal distribution. The log-likelihood is the restricted one, so R's `anova`, which fits again without it, has other numbers.
-  `--at` gives the mean over all subjects, and not a single value. There is none yet for `--is`, `--counts`, `--amounts`, `--of` or `--event`.
+  `--at` gives the mean over all subjects, and not a single value. There is none yet for `--amounts` or `--event`.
+- **fit --subject with --is, --counts or --of** is a mixed logistic, Poisson or binomial regression with a base for each subject, as in R's `glmer`, for one
+  `--subject` and without `--varying`. The likelihood is worked out in full, and not by the shortcut that `glmer` takes unless `nAGQ` is set (Laplace), so
+  numbers can differ in the third digit. Tests compare likelihoods, by Student's t and F with the subjects or rows that are left, because a z-test
+  gave p below 0.05 without a difference in up to 14% of simulations with few subjects, and this in 1% to 7%. Counts and hits of the same subject vary more than independent ones, which is
+  measured, unless `--spread poisson` or `--spread binomial` says not to. Ratios are for one subject, or for two that are alike. For yes or no
+  they are further from 1 than ratios of averages over all subjects (as from GEE). `--at` is for a subject in the middle.
 - **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
   programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
 - **fit --counts** is Poisson regression that measures how much counts vary (quasi-Poisson), with Student's t and F. It
@@ -392,6 +400,7 @@ The parts the tests are made of are there to build with:
 | `Line` | A straight line, its slope and what it predicts |
 | `Regression` | The same from several columns, with tests of one, of some, and of all |
 | `MixedRegression` | The same when rows of a subject are alike, for one or more kinds of `Subjects`, with how much those and their slopes differ |
+| `MixedRatioRegression` | The same for yes or no, counts, or hits out of trials, for one kind of subject, with odds or rate ratios for a subject. `slopes_differ` says when a ratio seems to differ between them |
 | `Curve` | Columns that let any of the regressions follow a curve, with the weights for the difference between two places |
 | `LogisticRegression` | The chance of a yes from several columns, with odds ratios and the same tests |
 | `PoissonRegression` | How often something happens from several columns, with rate ratios, an exposure and the same tests. `expected` has the average of each row |

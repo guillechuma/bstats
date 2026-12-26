@@ -81,7 +81,11 @@ struct KindCase { of: Vec<u64>, varying: Vec<u64> }
 @derive(std.Json)
 struct MixedCase { name: str, columns: Vec<Vec<f64>>, values: Vec<f64>, subjects: Vec<KindCase>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, errors: Vec<f64>, whole: Vec<f64>, differ: Vec<Vec<f64>> }
 @derive(std.Json)
-struct Answers { mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct RatiosWant { log_likelihood: Option<f64>, dispersion: f64, sd: f64, df: Vec<f64>, coefficients: Vec<f64>, intercept: f64, tests: Vec<Vec<f64>>, differ: Vec<f64>, middle: Vec<f64>, average: f64, overall: Vec<f64> }
+@derive(std.Json)
+struct RatiosCase { name: str, kind: str, columns: Vec<Vec<f64>>, ys: Vec<u64>, of: Vec<u64>, exposure: Vec<f64>, subject: Vec<u64>, measured: bool, level: f64, want: RatiosWant }
+@derive(std.Json)
+struct Answers { ratios: Vec<RatiosCase>, mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -327,6 +331,37 @@ test "regressions of amounts match a solver with more digits" {
         let got = [r.intercept, r.r_squared, r.variation, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
     }
+}
+
+test "mixed ratios match a solver with more digits" {
+    let bad: u64 = 0
+    for c in answers()?.ratios {
+        let r = match c.kind {
+            "yes" => MixedRatioRegression.of_answers(c.columns, [y == 1 for y in c.ys], c.subject)?
+            "counts" => MixedRatioRegression.of_counts(c.columns, c.ys, c.subject, c.exposure.clone(), if c.measured { .Measured } else { .Poisson })?
+            _ => MixedRatioRegression.of_trials(c.columns, c.ys, c.of, c.subject, if c.measured { .Measured } else { .Binomial })?
+        }
+        let w = c.want.clone()
+        let (got, want): (Vec<f64>, Vec<f64>) = ([r.sd, r.dispersion, r.intercept, r.df_between, r.df_inside], [w.sd, w.dispersion, w.intercept, w.df[0], w.df[1]])
+        for j in 0..c.columns.len() {
+            let f = r.ratio_test(j, level: c.level)?
+            for x in [r.coefficients[j], f.estimate.value, f.estimate.interval.low, f.estimate.interval.high, f.p, f.statistic] { got.push(x) }
+            want.push(w.coefficients[j])
+            for x in w.tests[j] { want.push(x) }
+        }
+        let m = r.middle_at([0.0 for _ in c.columns], c.level)?
+        let all = r.overall_test()
+        for x in [m.value, m.interval.low, m.interval.high, r.average_at([0.0 for _ in c.columns])?, all.p, all.statistic] { got.push(x) }
+        for x in w.middle { want.push(x) }
+        want.push(w.average)
+        for x in w.overall { want.push(x) }
+        for j in 0..c.columns.len() { if r.slopes_differ(j)? is .Some(z) { got.push(z) } }
+        for x in w.differ { want.push(x) }
+        if w.log_likelihood is .Some(_) { got.push(r.log_likelihood ?? 0.0); want.push(w.log_likelihood ?? 1.0) }
+        assert got.len() == want.len()
+        for i in 0..got.len() { if !near("${c.name} number $i", got[i], want[i]) { bad += 1 } }
+    }
+    assert bad == 0
 }
 
 test "mixed regressions match a solver with more digits" {

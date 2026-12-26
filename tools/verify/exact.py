@@ -10,6 +10,7 @@ from likelihood import binomial, clumped, gamma, logistic, poisson
 import survival, bayes
 from mixture import mixture
 import mixed as levels
+from alike import solved
 from settle import is_end
 from assumptions import shapiro, levene, change
 from scipy.optimize import linprog
@@ -46,8 +47,9 @@ def tried(c):
     split=len(Z)>0 and linprog(-Z.sum(0),A_ub=np.vstack([-Z,Z]),b_ub=np.r_[np.zeros(len(Z)),np.ones(len(Z))],A_eq=X[mixed] if mixed.any() else None,b_eq=np.zeros(mixed.sum()) if mixed.any() else None,bounds=(None,None)).fun<-1e-6
     return split,{} if split else binomial(c["groups"],*c["counts"],c["name"]!="binomial",c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def shared(c):
-    # Rows of the same subjects, on all rows at once. The search starts at up to 200 places.
-    k=len(c["groups"]); o=levels.mixed(c["groups"],c["a"],[(g,[int(v) for v in c["name"]] if j==0 else []) for j,g in enumerate(c["counts"])],c["level"],c["tail"],c["b"],[k-2,k-1] if k>1 else [],c["q"])
+    # Rows of the same subjects, on all rows at once. The search starts at up to 200 places, and where bstats ended: whichever top is higher counts.
+    b=B[c["id"]]; near=None if c["name"] else [b["lme.sd"],*(b[f"lme.s{j}.sd"] for j in range(len(c["counts"])))]
+    k=len(c["groups"]); o=levels.mixed(c["groups"],c["a"],[(g,[int(v) for v in c["name"]] if j==0 else []) for j,g in enumerate(c["counts"])],c["level"],c["tail"],c["b"],[k-2,k-1] if k>1 else [],c["q"],near=near)
     se=lambda n:n[:-5]+"se" if n.endswith(".error") else n; return {se(n):v for n,v in o.items() if k>1 or not n.startswith("all.")}
 def refused(c):
     # Why bstats gave no mixed model: every row its own subject, nothing left inside them, two kinds that say the same, variances that can't be told apart,
@@ -64,6 +66,17 @@ def refused(c):
 def vague(c,said):
     # Every test that bstats refused for having too few subjects has less than half a degree of freedom, an F below 0, or an error that is the root of a number below 0.
     o=shared(c); return all(o[f"{k}.df2" if k in("all","some") else f"{k}.df"]<.5 or not o[f"{k}.firm"] or k in("all","some") and o[f"{k}.stat"]<0 for k in (e[4:].split()[0] for e in said))
+def together(c):
+    # Rows of the same subjects with outcomes that aren't averages, with 18 digits and far more places for the base of each.
+    who,y=c["counts"][:2]; events=c["name"] in("counts","poisson"); per=c["a"] or [1.0]*len(y); rows=[(v,np.log(np.longdouble(t))) for v,t in zip(y,per)] if events else [(v,(c["counts"][2][j] if len(c["counts"])>2 else 1)-v) for j,v in enumerate(y)]
+    o=solved(c["groups"],rows,who,events,c["name"] in("counts","trials"),c["level"],c["name"]=="yes"); out={"alk.sd":o["sd"],"alk.intercept":o["intercept"],"alk.dispersion":o["dispersion"],"alk.all.p":o["overall"][0],"alk.all.stat":o["overall"][1],**({"alk.ln":o["log_likelihood"]} if "log_likelihood" in o else {})}
+    for j,t in enumerate(o["tests"]): out.update({f"alk.x{j}.log":o["coefficients"][j],f"alk.x{j}.df":o["df"][levels_inside(c["groups"][j],who)],**{f"alk.x{j}.{k}":v for k,v in zip(("value","low","high","p","stat"),t)}})
+    out["alk.average"]=o["average"]; out.update({f"alk.differ{j}":v for j,v in enumerate(o["differ"])}); out.update({f"alk.at.{k}":v for k,v in zip(("value","low","high"),o["middle"])}); return out
+def levels_inside(x,who): return int(len(set(zip(who,x)))>len(set(who)))
+def apart_already(c):
+    # The bases make no difference to whether some direction leaves every row with one outcome only.
+    d=dict(c,b=[1.0]*len(c["groups"]),q=[0.0]*len(c["groups"]))
+    return (logit(dict(d,a=[float(v) for v in c["counts"][1]])) if c["name"]=="yes" else counted(dict(d,name="poisson",counts=[c["counts"][1]])) if c["name"] in("counts","poisson") else tried(dict(d,name="binomial",counts=c["counts"][1:])))[0]
 def amounts(c): k=len(c["groups"]); return gamma(c["groups"],c["a"],c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"])
 def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
@@ -121,11 +134,13 @@ def smooth(c):
     # Silverman's rule and the sum, with 50 digits.
     x=[m.mpf(v) for v in c["a"]]; n=len(x); a=sum(x)/n; sd=m.sqrt(sum((v-a)**2 for v in x)/(n-1)); s=sorted(x); at=lambda p:(lambda h:s[int(h)]+(h-int(h))*(s[min(int(h)+1,n-1)]-s[int(h)]))(m.mpf(p)*(n-1)); i=(at(.75)-at(.25))/m.mpf("1.34"); w=m.mpf("0.9")*(min(sd,i) if i>0 else sd)*m.mpf(n)**m.mpf("-0.2")
     f=lambda u,h:sum(m.exp(-((u-v)/h)**2/2) for v in x)/(n*h*m.sqrt(2*m.pi)); return {"density.width":float(w),**{f"density.at{j}":float(f(m.mpf(u),w)) for j,u in enumerate(c["q"][:3])},**{f"density.own{j}":float(f(m.mpf(u),m.mpf(c["q"][3]))) for j,u in enumerate(c["q"][:3])}}
-several=[c for c in C.values() if c["kind"]=="logit"]; pool=ProcessPoolExecutor(6); found=pool.map(logit,several,chunksize=4)
+# The slowest first, so that the others fill the gaps.
+errors={r["id"]:r["errors"] for r in answers}; pool=ProcessPoolExecutor(8); same_ones=[c for c in C.values() if c["kind"]=="alike" and B[c["id"]]]; bases=pool.map(together,same_ones); set_apart=[c for c in C.values() if c["kind"]=="alike" and "alike separated" in errors[c["id"]]]; set_apart_why=pool.map(apart_already,set_apart)
+several=[c for c in C.values() if c["kind"]=="logit"]; found=pool.map(logit,several,chunksize=4)
 events=[c for c in C.values() if c["kind"]=="counts"]; rates=pool.map(counted,events,chunksize=4)
 costs=[c for c in C.values() if c["kind"]=="amounts" and B[c["id"]]]; sizes=pool.map(amounts,costs,chunksize=4)
 blended=[c for c in C.values() if c["kind"]=="mixture"]; mixtures=pool.map(mixed,blended)
-grouped=[c for c in C.values() if c["kind"]=="mixed" and B[c["id"]]]; leveled=pool.map(shared,grouped); errors={r["id"]:r["errors"] for r in answers}
+grouped=[c for c in C.values() if c["kind"]=="mixed" and B[c["id"]]]; leveled=pool.map(shared,grouped)
 no_model=[c for c in C.values() if c["kind"]=="mixed" and "mixed inseparable" in errors[c["id"]]]; no_model_why=pool.map(refused,no_model); unsure=[c for c in C.values() if c["kind"]=="mixed" and any(e.startswith("lme.") and e.endswith(" few_subjects") for e in errors[c["id"]])]; unsure_why=pool.map(vague,unsure,[errors[c["id"]] for c in unsure])
 drawn=[c for c in C.values() if c["kind"]=="trials"]; parted=pool.map(tried,drawn,chunksize=4)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
@@ -293,6 +308,9 @@ for c,v in [*zip(others,assumptions),*zip(watched,curves),*zip(layers,inside),*z
 for c,v in zip(costs,sizes):
     for k,x in v.items(): judge(c["id"],"amt."+k,x)
 for c,v in zip(believed,posteriors): out[c["id"]].update({"exact|belief."+k:x for k,x in v.items()})
+for c,v in zip(same_ones,bases):
+    for k,x in v.items(): judge(c["id"],k,x)
+for c,ok in zip(set_apart,set_apart_why): assert ok,f"{c['id']}: bstats says separated, and it isn't"
 for c,v in zip(grouped,leveled):
     if v.pop("steep"): out[c["id"]]["steep|"]=1
     for k,x in v.items(): judge(c["id"],"lme."+k,x)

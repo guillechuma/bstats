@@ -13,7 +13,7 @@ note: 11 rows had no `body_mass_g` or no `sex`
 
 `--where "species=Adelie"` uses only some of the rows, with any command. With `--bayes`, `compare`, `paired`, `mean`,
 `proportion`, `relate` and `fit` say how probable a difference or a relation is, and how much of that comes from the prior. `fit --subject patient`
-takes into account that rows of the same patient, class or plate are alike (mixed models). Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
+takes into account that rows of the same patient, class or plate are alike (mixed models), also for yes or no, counts and proportions. Every answer has the size of the effect, how sure it is, and what was left out. Output is text in a terminal
 and JSON when piped.
 
 | To | Run |
@@ -68,4 +68,4 @@ Results are checked against R, SciPy, statsmodels, NIST's certified data, and di
 digits. `uv run tools/verify/run.py` repeats the comparison.
 [Design notes](docs/design.md) · [Working on the code](AGENTS.md)
 
-The `examples/pain`, `examples/exam`, `examples/falls`, `examples/costs`, `examples/healing` and `examples/reading` files are made up. The two about pain hold the same data in both layouts. The seeds are from Crowder (1978), "Beta-binomial Anova for Proportions". The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).
+The `examples/pain`, `examples/exam`, `examples/falls`, `examples/costs`, `examples/healing`, `examples/migraine` and `examples/reading` files are made up. The two about pain hold the same data in both layouts. The seeds are from Crowder (1978), "Beta-binomial Anova for Proportions". The penguin data is from [palmerpenguins](https://allisonhorst.github.io/palmerpenguins/) (CC0).
