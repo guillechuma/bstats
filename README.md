@@ -57,7 +57,7 @@ bstats.bootstrap(xs) { s => my_statistic(s) }?        // an interval for anythin
 
 ## Building
 
-Needs Blood 0.0.24.
+Needs Blood 0.0.25.
 
 ```sh
 blood test
