@@ -1,0 +1,130 @@
+/// `fit --difference`: by how many percentage points a column changes a chance, averaged over the rows.
+namespace bstats_cli
+
+/// The chance of `of` if every row had `a` rather than `b` in the column `by`, with everything else as it is, and the difference between the two.
+@derive(std.Json)
+pub struct ChanceDifference { says: str, of: str, a: str, b: str, by: str, chance_a: f64, chance_b: f64, @std.Json(flatten) difference: bstats.Estimate }
+
+/// Two values of a predictor to compare, the first minus the second, with what their columns have there.
+priv struct Contrast { p: Predictor, a: str, b: str, these: Vec<f64>, those: Vec<f64> }
+
+priv fn check_difference(a: FitArgs) fails { Problem } {
+    if a.difference.len() == 0 { return }
+    if a.subject.len() > 0 { fail Problem { code: "conflicting_options", at: "--difference", message: "--difference doesn't work with --subject yet", suggest: "leave out one of them" } }
+    if a.event is .Some(_) { fail Problem { code: "conflicting_options", at: "--difference", message: "how long until something happens has no single chance to compare", suggest: "--at with --after gives the chance that it hasn't happened by then" } }
+    if a.counts || a.amounts { fail Problem { code: "conflicting_options", at: "--difference", message: "this is for chances, and ${if a.counts { "--counts" } else { "--amounts" }} compares averages by their ratio", suggest: "leave out --difference" } }
+    if a.r#is is .None && a.of is .None && a.categories_option() == "" { fail Problem { code: "missing_option", at: "--difference", message: "this is for the chance of something, and the answers for a number are differences already", suggest: "--is with the value of `${a.y}` to get the chance of, or leave out --difference" } }
+}
+
+/// Every pair of values that --difference asks about.
+priv fn contrasts(mut r: Report, a: FitArgs, predictors: [Predictor], columns: [Vec<f64>]) -> Vec<Contrast> fails { Problem } {
+    let out: Vec<Contrast> = []
+    let names: Vec<str> = [p.name.clone() for p in predictors]
+    for text in a.difference {
+        let whole = names.find_index({ n => n == text.trim() })
+        let (name, range) = if whole is .Some(_) { (text.trim(), "") } else { split_name(text, names) ?? (text.trim(), "") }
+        let which = whole ?? names.find_index({ n => n == name }) ?? fail Problem {
+            code: "unknown_column", at: "--difference", message: "`$name` is not one of the --x columns, which are ${listed(names)}"
+            suggest: { let near = closest(name, names); if near != "" { "--difference ${word(near)}" } else if a.x.len() < 12 { "add --x ${word(name)}" } else { "" } }
+        }
+        let p = predictors[which].clone()
+        let found: Vec<Contrast> = if p.category { groups_apart(p, range)? } else { [numbers_apart(mut r, p, range, columns)?] }
+        for c in found {
+            if out.any({ o => o.p.name == c.p.name && o.a == c.a && o.b == c.b }) { fail Problem { code: "repeated_option", at: "--difference", message: "`${c.p.name}` from `${c.b}` to `${c.a}` is there twice", suggest: "leave one out" } }
+            out.push(c.clone())
+        }
+    }
+    out
+}
+
+/// Both sides of `40..60`, or of names that can have dots too: the first place to cut where `is_one` knows both.
+priv fn ends_of(range: str, known: str -> bool) -> Option<(str, str)> {
+    let pieces = range.split("..")
+    for cut in 1..pieces.len() {
+        let (from, to) = (std.text.join([pieces[k].clone() for k in 0..cut], "..").trim(), std.text.join([pieces[k].clone() for k in cut..pieces.len()], "..").trim())
+        if known(from) && known(to) { return .Some((from, to)) }
+    }
+    .None
+}
+
+/// What the columns of a category have for one of its groups.
+priv fn Predictor.group_row(p: Predictor, g: u64) -> Vec<f64> { [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..p.columns()] }
+
+priv fn Predictor.group_like(p: Predictor, name: str) -> Option<u64> { p.groups.find_index({ n => alike_names(n, name) }) }
+
+/// Every group against the reference, or the two that are given.
+priv fn groups_apart(p: Predictor, range: str) -> Vec<Contrast> fails { Problem } {
+    if range == "" { return [Contrast { p: p.clone(), a: p.groups[g].clone(), b: p.groups[0].clone(), these: p.group_row(g), those: p.group_row(0) } for g in 1..p.groups.len()] }
+    let example = "--difference ${quoted("${p.name}=${p.groups[0]}..${p.groups[1]}")}"
+    let (from, to) = ends_of(range) { name => p.group_like(name) is .Some(_) } ?? {
+        let given = range.split("..")
+        if given.len() != 2 { fail Problem { code: "unreadable_option", at: "--difference", message: "`$range` is not two groups of `${p.name}` with .. between them", suggest: example } }
+        let unknown = if p.group_like(given[0].trim()) is .None { given[0].trim() } else { given[1].trim() }
+        fail Problem { code: "unknown_group", at: "--difference", message: "`${p.name}` has no group `$unknown`. It has ${listed(p.groups)}", suggest: example }
+    }
+    let (i, j) = (p.group_like(from) ?? 0, p.group_like(to) ?? 0)
+    if i == j { fail Problem { code: "repeated_option", at: "--difference", message: "`$range` is the same group twice, so there is no difference", suggest: example } }
+    [Contrast { p: p.clone(), a: p.groups[j].clone(), b: p.groups[i].clone(), these: p.group_row(j), those: p.group_row(i) }]
+}
+
+/// The upper quartile against the lower one, or the second number that is given against the first.
+priv fn numbers_apart(mut r: Report, p: Predictor, range: str, columns: [Vec<f64>]) -> Contrast fails { Problem } {
+    let middle: Vec<f64> = if p.curve is .Some(_) { p.quartiles.clone() } else { quarters(try { bstats.Sorted.from_slice(columns[p.first])? } catch { e => fail explained(e, "--x") }) }
+    let (low, high) = (middle[0], middle[middle.len() - 1])
+    let (lowest, highest) = (given_within(low, high - low), given_within(high, high - low))
+    if range == "" {
+        r.note("chosen_values", "the difference by `${p.name}` is between ${lowest} and ${highest}, ${if middle.len() == 2 && p.values.len() > 2 { "its lowest and highest value" } else if p.values.len() == 2 { "its two values" } else { "its lower and upper quartile" }}", "--difference ${word("${p.name}=${lowest}..${highest}")} with other numbers")
+        return Contrast { p: p.clone(), a: highest, b: lowest, these: p.row(high), those: p.row(low) }
+    }
+    let example = "--difference ${word("${p.name}=${lowest}..${highest}")}"
+    let (from, to) = ends_of(range) { text => number_in(text) is .Some(_) } ?? fail Problem { code: "unreadable_option", at: "--difference", message: "`$range` is not two numbers with .. between them", suggest: example }
+    let (x, y) = (number_in(from) ?? 0.0, number_in(to) ?? 0.0)
+    if x == y { fail Problem { code: "repeated_option", at: "--difference", message: "`$range` is the same number twice, so there is no difference", suggest: example } }
+    for v in [x, y] { note_outside(mut r, p.name, v) }
+    Contrast { p: p.clone(), a: given(y), b: given(x), these: p.row(y), those: p.row(x) }
+}
+
+/// The columns if every row had this for a predictor, products and all.
+priv fn if_all_had(columns: [Vec<f64>], p: Predictor, own: [f64], i: Option<Interaction>) -> Vec<Vec<f64>> {
+    let out = columns.to_vec()
+    for k in 0..own.len() { out[p.first + k] = Vec.filled<f64>(columns[0].len(), own[k]) }
+    if i is .Some(both) {
+        for row in 0..columns[0].len() {
+            let xs: Vec<f64> = [c[row] for c in out]
+            both.fill(mut xs)
+            for j in both.first..xs.len() { out[j][row] = xs[j] }
+        }
+    }
+    out
+}
+
+/// Answers for every --difference. `outcomes` are what the chances are of, and `apart` gives a difference for each.
+priv fn differences(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], outcomes: [str], apart: ([Vec<f64>], [Vec<f64>]) -> Result<Vec<bstats.AverageDifference>, bstats.Error>) fails { Problem } {
+    if a.difference.len() == 0 { return }
+    let n = columns[0].len()
+    let kind = if a.of is .Some(_) { "Proportion" } else { "Chance" }
+    for c in contrasts(mut r, a, predictors, columns)? {
+        let found = match apart(if_all_had(columns, c.p, c.these, i), if_all_had(columns, c.p, c.those, i)) {
+            .Ok(all) => all
+            // The other answers are still worth having.
+            .Err(e) => { if e is .TooFlat { .. } { r.note("no_difference", "how much the chance differs between ${c.p.name}=${c.a} and ${c.p.name}=${c.b} can't be told: ${e.message()}", ""); continue }; fail explained(e, "--difference") }
+        }
+        for k in 0..found.len() {
+            let (d, e) = (found[k], found[k].estimate)
+            let wide = width_of(e)
+            // With one predictor all rows are alike.
+            let over = if predictors.len() > 1 { ", averaged over all $n rows" } else { "" }
+            r.differences.push(ChanceDifference {
+                says: "$kind of ${outcomes[k]} by ${c.p.name}, ${c.a} minus ${c.b}$over: ${percent_within(d.these, wide)} against ${percent_within(d.those, wide)}, a difference of ${points(e.value, wide)} percentage points ${interval_text(e.interval) { x => points(x, wide) }}"
+                of: outcomes[k].clone(), a: c.a.clone(), b: c.b.clone(), by: c.p.name.clone(), chance_a: d.these, chance_b: d.those, difference: e
+            })
+        }
+        if i is .Some(both) && !r.notes.any({ n => n.code == "mixed_difference" }) && (predictors[both.a].name == c.p.name || predictors[both.b].name == c.p.name) {
+            let other = if predictors[both.a].name == c.p.name { predictors[both.b].clone() } else { predictors[both.a].clone() }
+            r.note("mixed_difference", "with --interaction, what `${c.p.name}` does depends on `${other.name}`, and the difference in chances is an average over all rows", "--at with values of all columns gives the chances for each `${other.name}`")
+        }
+    }
+}
+
+/// A share as percentage points.
+priv fn points(x: f64, width: f64) -> str { percent_within(x, width).replace("%", "") }

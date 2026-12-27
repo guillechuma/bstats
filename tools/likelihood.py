@@ -168,30 +168,41 @@ class Clumps(Counts):
     def climb(self, X): return self.best(X)[:2]
 
     def end(self, X, beta, best, z):
-        """Where the signed root is z, by the slope of the top along the first coefficient, or by halving."""
+        """Where the signed root is z, by the slope of the top along the first coefficient, or by halving. Values further out can fit again with another
+        clumping. For each clumping what fits is in one piece around its best model, so when that is further out, the search goes on from there."""
         D, quick, way, goal = X.astype(float), self.quick, float(np.sign(z)), float(best)
         def off(v, near=None):
             l, b, a = quick.search(D[:, 1:], v * D[:, 0], near)
             root = math.sqrt(max(2 * (goal - l), 0))
             return root - abs(z), abs(quick.whole(D, np.append(v, b), a, 0)[1][0]) / max(root, 1e-9), b, a
-        for near in (True, False):
-            low, far, size, last = float(beta[0]), None, 0.1, None
-            at = low + way * size
-            while far is None:
-                value, slope, b, last = off(at, last if near else None)
-                if value >= 0: far = at
-                else: low, size = at, size * 2; at = float(beta[0]) + way * size
-                if size > 1e4: return way * L("inf")
-            for _ in range(60):
-                to = at - way * value / slope
-                if not min(low, far) < to < max(low, far): to = (low + far) / 2
-                done, at = abs(to - at) < 1e-9 * max(1, abs(at)), to
-                value, slope, b, last = off(at, last if near else None)
-                if value >= 0: far = at
-                else: low = at
-                if done: break
-            # The top that was followed may not be the highest one any more.
-            if not near or abs(off(at)[0]) < 1e-7: break
+        def tops():
+            for a in quick.tries:
+                try: b = quick.known(D, a, np.zeros(len(D)), beta.astype(float)); l = quick.whole(D, b, a, 0)[0]
+                except np.linalg.LinAlgError: continue
+                if 2 * (goal - l) < z * z: yield float(b[0])
+        def reached(begin, tries=(True, False)):
+            for near in tries:
+                low, far, size, last = begin, None, 0.1, None
+                at = low + way * size
+                while far is None:
+                    value, slope, b, last = off(at, last if near else None)
+                    if value >= 0: far = at
+                    else: low, size = at, size * 2; at = begin + way * size
+                    if size > 1e4: return way * math.inf, b, last
+                for _ in range(60):
+                    to = at - way * value / slope
+                    if not min(low, far) < to < max(low, far): to = (low + far) / 2
+                    done, at = abs(to - at) < 1e-9 * max(1, abs(at)), to
+                    value, slope, b, last = off(at, last if near else None)
+                    if value >= 0: far = at
+                    else: low = at
+                    if done: break
+                # The top that was followed may not be the highest one any more.
+                if not near or abs(off(at)[0]) < 1e-7: break
+            return at, b, last
+        at, b, last = reached(float(beta[0])); others = list(tops())
+        while math.isfinite(at) and (more := [v for v in others if way * (v - at) > 1e-9 * max(1, abs(at))]): at, b, last = reached(max(more, key=lambda v: way * v), (False,))
+        if not math.isfinite(at): return L(at)
         b, a = np.append(at, b).astype(L), L(last)
         on = len(b) + (a > 0)
         for _ in range(5):

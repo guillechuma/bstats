@@ -30,7 +30,8 @@ def distance(a, b=None, against=0):
 def pieces(points): return sorted(set(points))
 
 
-NODES, WEIGHTS = np.polynomial.legendre.leggauss(24)
+# With 24, probabilities below 1e-78 have as few as 3 digits.
+NODES, WEIGHTS = np.polynomial.legendre.leggauss(100)
 
 
 def cauchy(d, width):

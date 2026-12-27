@@ -27,6 +27,23 @@ fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
 fn Out.chances(mut o: Out, k: str, all: Vec<bstats.Estimate>) {
     for i in 0..all.len() { o.put("$k.at$i.value", all[i].value); o.put("$k.at$i.low", all[i].interval.low); o.put("$k.at$i.high", all[i].interval.high) }
 }
+fn Out.apart(mut o: Out, k: str, d: bstats.AverageDifference) {
+    o.put("$k.these", d.these)
+    o.put("$k.those", d.those)
+    o.put("$k.value", d.estimate.value)
+    o.put("$k.error", d.estimate.error ?? 0.0)
+    o.put("$k.low", d.estimate.interval.low)
+    o.put("$k.high", d.estimate.interval.high)
+}
+/// All rows with the highest value of the first predictor, and with the lowest.
+fn far_apart(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for x in columns[0] { low = low.min(x); high = high.max(x) }
+    let (these, those) = (columns.to_vec(), columns.to_vec())
+    these[0] = Vec.filled<f64>(columns[0].len(), high)
+    those[0] = Vec.filled<f64>(columns[0].len(), low)
+    (these, those)
+}
 fn Out.posterior(mut o: Out, p: bstats.Posterior) {
     o.put("belief.median", p.median)
     o.put("belief.low", p.credible.low)
@@ -203,6 +220,8 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("log.at.value", m.value)
             o.put("log.at.low", m.interval.low)
             o.put("log.at.high", m.interval.high)
+            let (these, those) = far_apart(c.groups)
+            match (try r.chance_difference(these, those, c.level)) { .Ok(d) => o.apart("log.gap", d), .Err(e) => o.errors.push("log.gap ${e.code()}") }
             if c.b.len() > 0 { let at: Vec<u64> = [x.to_u64() for x in c.b]; o.overall("log.some", try r.together_test(at)) }
         }
         // `counts` has the hits and the trials, `b` the weights of a sum, and `name` how the spread is found.
@@ -223,6 +242,8 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("tri.at.value", m.value)
             o.put("tri.at.low", m.interval.low)
             o.put("tri.at.high", m.interval.high)
+            let (these, those) = far_apart(c.groups)
+            match (try r.proportion_difference(these, those, c.level)) { .Ok(d) => o.apart("tri.gap", d), .Err(e) => o.errors.push("tri.gap ${e.code()}") }
             let k = c.groups.len()
             if k > 1 { o.overall("tri.some", try r.together_test([k - 2, k - 1])) }
         }
@@ -276,6 +297,8 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
                 o.overall("ord.all", .Ok(r.overall_test()))
                 if some.len() > 0 { o.overall("ord.some", try r.together_test(some)) }
                 o.chances("ord", r.chances_at(c.q, c.level)?)
+                let (these, those) = far_apart(c.groups)
+                match (try r.chance_differences(these, those, c.level)) { .Ok(all) => for k in 0..all.len() { o.apart("ord.gap$k", all[k]) }, .Err(e) => o.errors.push("ord.gap ${e.code()}") }
             } else {
                 let r = match (try bstats.CategoryRegression.fit(c.groups, c.counts[0])) { .Ok(r) => r, .Err(e) => { o.errors.push("kinds ${e.code()}"); return } }
                 o.put("cat.r2", r.r_squared)
@@ -288,6 +311,8 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
                 o.overall("cat.all", .Ok(r.overall_test()))
                 if some.len() > 0 { o.overall("cat.some", try r.together_test(some)) }
                 o.chances("cat", r.chances_at(c.q, c.level)?)
+                let (these, those) = far_apart(c.groups)
+                match (try r.chance_differences(these, those, c.level)) { .Ok(all) => for k in 0..all.len() { o.apart("cat.gap$k", all[k]) }, .Err(e) => o.errors.push("cat.gap ${e.code()}") }
             }
         }
         "alike" => {

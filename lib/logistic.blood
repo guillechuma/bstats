@@ -98,5 +98,26 @@ pub fn LogisticRegression.chance_at(r: LogisticRegression, xs: [f64], level: f64
     Estimate { value: chance(e.value), error: .None, interval: Interval { low: chance(e.interval.low), high: chance(e.interval.high), level } }
 }
 
+/// How much higher the chance of yes is on average when the rows have these values of the predictors rather than those. Each has a list for each predictor. To
+/// compare a treatment with none and leave all else as it is in the data:
+///
+///     r.chance_difference([age, treated], [age, untreated])?.estimate.interval
+///
+/// where `treated` is all 1 and `untreated` all 0. Where only one coefficient makes the difference, the interval has 0 when that of its odds ratio has 1.
+pub fn LogisticRegression.chance_difference(r: LogisticRegression, these: [Vec<f64>], those: [Vec<f64>], level: f64 = 0.95) -> AverageDifference fails { Error } { r.model.averaged(these, those, [1], level)?[0] }
+
 /// The chance that goes with a log of odds.
 priv fn chance(odds: f64) -> f64 { if odds < 0.0 { odds.exp() / (1.0 + odds.exp()) } else { 1.0 / (1.0 + (-odds).exp()) } }
+
+/// The difference between the chances that go with two logs of odds.
+priv fn chances_apart(a: f64, b: f64) -> f64 { if a < b { -chances_apart(b, a) } else { -std.f64.expm1(b - a) * chance(a) * chance(-b) } }
+
+/// How the chance of yes changes with its log, and how that does.
+priv fn tilt_of(log: f64) -> (f64, f64) { let bend = chance(log) * chance(-log); (bend, bend * (chance(-log) - chance(log))) }
+
+priv fn tilt_of_yes(log: f64) -> Tilt { let (pull, bend) = tilt_of(log); Tilt { chance: chance(log), pull: [pull], bend: [[bend]] } }
+
+impl Chances for Each<bool> {
+    fn tilt(ys: Each<bool>, logs: [f64], of: u64, bent: bool) -> Tilt { tilt_of_yes(logs[0]) }
+    fn apart_by(ys: Each<bool>, these: [f64], those: [f64], of: u64) -> f64 { chances_apart(these[0], those[0]) }
+}

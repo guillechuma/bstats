@@ -174,3 +174,24 @@ pub fn CategoryRegression.chances_at(r: CategoryRegression, xs: [f64], level: f6
         r.model.chance_near((logs[k] - top) - all.ln(), turn, level)?
     } for k in 0..logs.len()]
 }
+
+/// How much higher the chance of each category is on average when the rows have these values of the predictors rather than those, as in
+/// [[LogisticRegression.chance_difference]]. Together the differences are 0.
+pub fn CategoryRegression.chance_differences(r: CategoryRegression, these: [Vec<f64>], those: [Vec<f64>], level: f64 = 0.95) -> Vec<AverageDifference> fails { Error } {
+    r.model.averaged(these, those, [k for k in 0..=r.starts.len()], level) catch { e => fail of_predictor(e, r.starts.len()) }
+}
+
+impl Chances for Picks {
+    fn tilt(p: Picks, logs: [f64], of: u64, bent: bool) -> Tilt {
+        let (own, rest, _) = shares_of(logs, of)
+        let c = own[of]
+        // What more of the log of category `k` does to the chance, as a share of it.
+        let turn: Vec<f64> = [if k == of { rest[k] } else { -own[k] } for k in 1..own.len()]
+        Tilt {
+            chance: c, pull: [c * t for t in turn]
+            bend: if !bent { [] } else { [[c * (turn[k] * turn[l] - own[k + 1] * (if k == l { rest[k + 1] } else { -own[l + 1] })) for l in 0..turn.len()] for k in 0..turn.len()] }
+        }
+    }
+    fn apart_by(p: Picks, these: [f64], those: [f64], of: u64) -> f64 { shares_of(these, of).0[of] - shares_of(those, of).0[of] }
+    fn apart_each(p: Picks, these: [f64], those: [f64], each: [u64]) -> Vec<f64> { let (a, b) = (shares_of(these, 0).0, shares_of(those, 0).0); [a[of] - b[of] for of in each] }
+}

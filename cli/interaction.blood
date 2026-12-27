@@ -56,8 +56,7 @@ priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predi
         if q.category { for g in 0..q.groups.len() { i.places.push(("${q.name}=${q.groups[g]}", [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..right.len()])) } } else {
             let places = typical(bstats.Sorted.from_slice(columns[q.first])?)
             let wide = places[places.len() - 1] - places[0]
-            // Quartiles of measured numbers can have 16 digits.
-            for x in places { let all = given(x); i.places.push(("${q.name}=${if all.len() > 8 && wide > 0.0 { within(x, wide) } else { all }}", [x - middle_b])) }
+            for x in places { i.places.push(("${q.name}=${given_within(x, wide)}", [x - middle_b])) }
         }
         for c in bstats.products(left, right)? { columns.push(c.clone()) }
         r.note("one_view", "the answers are about `${p.name}` for ${if q.category { "each `${q.name}`" } else { "some values of `${q.name}`" }}", "--interaction ${quoted("${q.name},${p.name}")} for the other way around")

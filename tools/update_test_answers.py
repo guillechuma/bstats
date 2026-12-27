@@ -15,11 +15,12 @@ from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
 from assumptions import change, levene, shapiro
-from likelihood import binomial, clumped, gamma, logistic, poisson
+from likelihood import Trials, binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
 from alike import solved
 from categories import categories
+from differences import differences, spread_out
 from mixed import mixed
 from scipy.optimize import brentq
 from statsmodels.api import GLM, OLS, Logit, MNLogit, NegativeBinomial, add_constant, families
@@ -477,6 +478,16 @@ data["two_ways"] = [
 ]
 
 
+def in_chances(name, columns, ys, level, ordered=None, fit=None):
+    """For each category: the average chance if all rows had the highest value of the first predictor, that with the lowest, and the difference with its error and
+    interval. `fit` gives the chances of all rows by a model of another library."""
+    these, those = spread_out(columns)
+    w = differences(columns, ys, these, those, level, ordered)
+    names = [""] if ordered is None else [str(k) for k in range(max(ys) + 1)]
+    if fit: assert np.allclose(np.atleast_1d(np.mean(fit(these), 0) - np.mean(fit(those), 0)), [w[f"{k}.value"] for k in names], rtol=1e-5, atol=1e-6), name
+    return [[w[f"{k}.{e}"] for e in ("these", "those", "value", "error", "low", "high")] for k in names]
+
+
 def yes_or_no(name, columns, effects, tail="two_sided", level=0.95, ys=None):
     """For each column the odds ratio, p, statistic, low and high. Then the whole, the last two together, and a chance."""
     middle = [sum(c) / len(c) for c in columns]
@@ -487,7 +498,8 @@ def yes_or_no(name, columns, effects, tail="two_sided", level=0.95, ys=None):
     assert np.allclose(fit.params[1:], [w[f"x{j}.log"] for j in range(k)], rtol=1e-9) and abs(fit.llf - w["log"]) < 1e-9, name
     return {"name": name, "columns": columns, "ys": [v == 1 for v in ys], "tail": tail, "level": level, "q": q,
             "each": [{"value": w[f"x{j}.value"], "p": w[f"x{j}.p"], "statistic": w[f"x{j}.stat"], "low": w[f"x{j}.low"], "high": None if math.isinf(w[f"x{j}.high"]) else w[f"x{j}.high"]} for j in range(k)],
-            "whole": [w["intercept"], w["r2"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+            "whole": [w["intercept"], w["r2"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]],
+            "apart": in_chances(name, columns, ys, level, fit=lambda c: fit.predict(add_constant(np.array(c).T - middle, has_constant="add")))}
 
 
 data["logistics"] = [
@@ -498,6 +510,8 @@ data["logistics"] = [
     # Most rows look certain well before the lower end, where the likelihood has a corner.
     yes_or_no("a corner", [[-4.0, 0.0, -0.04, -0.4, -4.0, -4.0, -400.0, -4.0, -4.0, -40.0], [-4.0, -2.0, -4.0, -3.0] + [-4.0] * 6], [], ys=[0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
     yes_or_no("a high level", [[-8.0, -8.0, 1.0, -1.0, -8.0, -8.0, 1.0, 1.0, -8.0], [-4.0, -4.0, -3.0, -2.0] + [-4.0] * 5], [], "two_sided", 0.999999, [0, 0, 0, 1, 0, 0, 1, 1, 0]),
+    # The difference in chances is all but flat at one end, and another is further.
+    yes_or_no("a flat end", [[0.03, -0.63, -0.29, 0.16, -5.67, 2.26, 0.87, 0.43, -0.16, 25.02, 0.17, 0.2, 0.6, 0.59, -0.07, 4.3, -4.8, 0.95, 20.25, -1.06, 1.89, -0.15, 0.01, 12.41, -0.55, -7.26, -1.54, -2.58, -0.43, 0.64], [0.34, -0.62, -16.23, 0.55, -0.02, 0.97, -0.3, -0.62, -0.74, 2.25, -0.94, -0.74, 0.29, 0.04, 0.87, 3.14, 0.82, 1.45, -0.48, 2.77, 1.34, -0.96, 0.24, -0.71, -1.97, -1.61, 4.79, 0.57, 0.38, 7.09]], [], ys=[0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
     # Newton's method jumps to and fro when it looks for the ends of these.
     yes_or_no("to and fro", [[-0.433, -0.308, 1.007, 2.493, 0.27, 3.2, -0.936, -0.001, 0.258, 0.49, -1.418, 18.04], [2.63, 0.828, -0.364, 5.33, -0.602, -0.736, -1.03, -1.852, -0.396, 12.91, 0.168, 0.315]], [], ys=[1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1]),
     yes_or_no("to and fro with a product", (lambda a, b: [b, a, [u * v for u, v in zip(a, b)]])([0.0, 0.017062, -0.005352, 0.0, 0.0, 0.008244, -0.004872, 0.001499, 0.020835, -0.0, 0.015201, -0.010807, 0.009527, -0.016643, 0.0, 0.0, -0.0, -0.0], [5.0, 2.0, 1.0, 1.0, 40.0, 40.0, 1.0, 0.0, 1.0, 5.0, 40.0, 40.0, 5.0, 5.0, 1.0, 2.0, 5.0, 5.0]), [], ys=[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1]),
@@ -778,6 +792,10 @@ data["clumps"] = [
     # The best one changes on the way to an end of the interval.
     in_clumps("tops that trade places", [[0.0, 1.0, 0.0, 1.0]], [], 1, 1, events=[1, 11, 0, 1]),
     in_clumps("tops that trade places again", [[0.0, 1.0] * 4], [], 1, 1, events=[0, 0, 5, 1, 3, 0, 0, 0]),
+    # Values past an end fit again, without clumps.
+    in_clumps("two stretches that fit", [[4.0, 6.0, 5.0, 0.0, 2.0, 3.0, 6.0, 5.0, 3.0, 4.0, 5.0, 2.0], [3.29, 5.82, 4.91, -0.01, 1.94, 2.85, 5.32, 5.04, 3.21, 4.34, 4.78, 1.61], [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 3.0, 2.0, 2.0, 2.0, 3.0, 0.0, 5.0, 1.0, 6.0, 4.0, 6.0], [4.0, 4.0, 4.0, 2.0, 6.0, 1.0, 2.0, 5.0, 4.0, 0.0, 2.0, 0.0]], [], 1, 1, events=[40, 4, 0, 0, 0, 0, 9, 0, 14, 0, 1, 0], level=0.8),
+    # Its two tops are close to each other.
+    in_clumps("two stretches and near tops", [[4.0, 6.0, 5.0, 0.0, 2.0, 3.0, 6.0, 5.0, 3.0, 4.0, 5.0, 2.0], [3.29, 5.82, 4.91, -0.01, 1.94, 2.85, 5.32, 5.04, 3.21, 4.34, 4.78, 1.61], [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 3.0, 2.0, 2.0, 2.0, 3.0, 0.0, 5.0, 1.0, 6.0, 4.0, 6.0], [4.0, 4.0, 4.0, 2.0, 6.0, 1.0, 2.0, 5.0, 4.0, 0.0, 2.0, 0.0]], [], 1, 1, events=[0, 1, 0, 10, 0, 14, 4, 0, 40, 0, 0, 9]),
     in_clumps("clumps only at the ends", [[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]], [], 1, 1, events=[2, 0, 1, 0, 0, 2, 1, 0]),
 ]
 
@@ -820,7 +838,8 @@ def in_trials(name, columns, effects, odds, trials, rho=0.0, spread="measured", 
     assert abs(1 - fit.deviance / fit.null_deviance - w["r2"]) < 1e-8 and abs(stats.binom.logpmf(hits, trials, fit.mu).sum() / w["log"] - 1) < 1e-7, name
     return {"name": name, "columns": columns, "hits": hits, "trials": trials, "spread": spread, "tail": tail, "level": level, "q": q, "weights": weights, "together": together,
             "each": [of(w, f"x{j}") for j in range(k)], "sum": of(w, "sum"),
-            "whole": [w["intercept"], w["r2"], w["dispersion"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]]}
+            "whole": [w["intercept"], w["r2"], w["dispersion"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]], "at": [w["at.value"], w["at.low"], w["at.high"]],
+            "apart": in_chances(name, columns, Trials(hits, trials, spread == "measured"), level, fit=lambda c: fit.predict(add_constant(np.array(c).T - middle, has_constant="add")))}
 
 
 seeds = pd.read_csv(ROOT / "examples" / "seeds.csv")
@@ -833,6 +852,10 @@ data["trials"] = [
     in_trials("nearly all are hits", [draw(40, 0, 1)], [0.5], 7, [r.randint(500, 20000) for _ in range(40)], spread="binomial"),
     # Some rows are more than 10 times as far from the model as it expects.
     in_trials("rows far away", [[6.0, 1.0, 1.0, 6.0, 6.0, 5.0, 5.0, 3.0, 1.0, 3.0, 2.0, 6.0], [6.098, 0.94744, -0.17393, 5.708, 5.8625, 4.9605, 5.0495, 3.0958, 1.4534, 2.9368, 2.7495, 6.1679], [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]], [], 0, [5, 7, 2, 6, 4, 8, 7, 8, 1, 2, 4, 7], hits=[3, 7, 2, 5, 4, 8, 7, 5, 1, 2, 4, 7]),
+    # With one trial for each row the average is all but flat far from the best model.
+    in_trials("one trial each", [[-0.365, -0.188, 1.087, 1.405, 0.846, -0.04], [0.989, -0.478, 1.591, 1.217, 0.354, -0.983]], [], 0, [1, 1, 1, 1, 1, 1], hits=[1, 0, 0, 0, 1, 1]),
+    # The furthest end of the difference is one that a search from the edge of what fits goes past.
+    in_trials("an end inside", [[2.517, 0.214, -0.025, -0.643, 1.648, 0.374, -0.714, -0.492, -0.601], [0.293, -0.506, -1.386, -1.149, 0.075, -0.579, -0.899, -0.512, 1.998]], [], 0, [1, 1, 1, 1, 1, 1, 1, 1, 1], spread="binomial", level=0.9, hits=[0, 0, 1, 0, 1, 1, 0, 0, 0]),
     in_trials("few rows", [[1.0, 2.0, 3.0, 4.0, 5.0]], [], 0, [3, 20, 1, 9, 12], hits=[1, 4, 0, 6, 11], level=0.8),
 ]
 
@@ -916,7 +939,8 @@ data["mixed"] = [
 # Each takes up to 15 seconds.
 def ratios_case(name, kind, columns, effects, subjects, sd, measured=True, level=0.95, exposure=(), of=(), clumps=0.0):
     """Outcomes of subjects whose bases differ, and what a calculation with 18 digits and more places for each base says about them."""
-    n = len(columns[0]); base = [dice.gauss(0, sd) for _ in range(max(subjects) + 1)]; logs = [effects[0] + sum(e * c[i] for e, c in zip(effects[1:], columns)) + base[subjects[i]] + dice.gauss(0, clumps) for i in range(n)]
+    # From its own seed, because these run side by side in any order.
+    dice = random.Random(name); n = len(columns[0]); base = [dice.gauss(0, sd) for _ in range(max(subjects) + 1)]; logs = [effects[0] + sum(e * c[i] for e, c in zip(effects[1:], columns)) + base[subjects[i]] + dice.gauss(0, clumps) for i in range(n)]
     chance = [1 / (1 + math.exp(-x)) for x in logs]
     def events(mean):
         count, left = 0, math.exp(-mean) / dice.random()
@@ -955,7 +979,8 @@ def picked(name, columns, ys, ordered, weights, tail="two_sided", level=0.95, pa
     assert np.allclose(found, [w[f"{n}.log"] for n in names], rtol=1e-5, atol=1e-7) and abs(fit.llf - w["log"]) < 1e-7, name
     return {"name": name, "ordered": ordered, "columns": columns, "ys": ys, "tail": tail, "level": level, "q": q, "weights": weights, "pair": list(pair), "some": some,
             "each": [of(w, n) for n in names], "sum": of(w, "sum"), "starts": [w[f"start{k}"] for k in range(max(ys))], "whole": [w["r2"], w["log"], w["all.stat"], w["all.p"], w["some.stat"], w["some.p"]],
-            "at": [[w[f"at{k}.{e}"] for e in ("value", "low", "high")] for k in range(max(ys) + 1)], "concordance": w.get("concordance"), "steady": [[w[f"steady{j}.stat"], w[f"steady{j}.p"]] for j in [*range(p), "all"]] if ordered else []}
+            "at": [[w[f"at{k}.{e}"] for e in ("value", "low", "high")] for k in range(max(ys) + 1)], "concordance": w.get("concordance"), "steady": [[w[f"steady{j}.stat"], w[f"steady{j}.p"]] for j in [*range(p), "all"]] if ordered else [],
+            "apart": in_chances(name, columns, ys, level, ordered, fit=lambda c: fit.predict((np.array(c).T - middle) / X.std(0) if ordered else add_constant((np.array(c).T - middle) / X.std(0), has_constant="add")))}
 
 
 pick = random.Random(7)
@@ -978,6 +1003,8 @@ picks = [
     (("grades far from 0", [[1e5 + v for v in dose], sex], graded([dose, sex], [1.0, 0.0], [-1.0, 0.5, 2.5]), True, [0.5, 0.5]), {"tail": "less", "level": 0.99}),
     # Every row but one has the same grade or the one next to it.
     (("few of most grades", [[1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0, 7.0, 9.0]], [0, 0, 1, 0, 0, 2, 0, 1, 0, 3], True, [2.0]), {"level": 0.8}),
+    # The chance of the middle grade goes up and down again, and has several ends.
+    (("grades with rows far away", [[-4.1, -0.9, -19.1, -1.0, -3.7, 0.0, 30.8, -0.0, 1.1, 0.1, 8.1, 5.9, 0.8, 1.5, 0.0, -0.2, -2.3, -0.0, -1.8, 7.4, -9.3, -0.6, -0.5, 0.4, -14.4, 0.5, 0.4, -0.7, -0.2, -1.2, -15.2, 7.7, -0.6, 0.5, 0.2, -1.9, 1.2, 1.7, -0.8, 1.4, -0.4, -0.1, 5.0, 0.8, 0.2, 0.2, -0.0, -40.5, 0.1, -11.8, 1.0, 1.2, 0.9, -10.5, 1.0, -4.4, -1.6, -0.2, -0.6, -12.7], [-4.2, -1.0, -19.7, -1.1, -3.5, 0.0, 30.8, -0.1, 0.6, 0.8, 8.1, 5.9, 0.7, 0.9, -0.3, -0.3, -2.3, -0.2, -1.8, 7.7, -9.3, -0.6, -0.4, 0.8, -14.5, 0.1, 0.5, -1.7, -0.5, -0.7, -14.8, 8.0, -0.4, 0.3, 0.2, -1.9, 0.6, 1.6, -1.1, 1.2, -0.4, 0.1, 4.9, 1.1, -0.9, -0.3, -0.7, -40.3, 0.2, -11.7, 1.8, 0.7, 0.8, -10.5, 0.6, -4.7, -1.9, -0.1, -0.7, -12.8], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]], [2, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 2, 1, 1, 0, 1, 1, 2, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2, 0, 2, 2, 1, 1, 1, 1, 2, 1, 1, 0, 1, 1], True, [1.0, 1.0, 0.0]), {"level": 0.9}),
     (("three kinds", [dose, sex], chosen([dose, sex], [[0.2, 0.8, 0.0], [-0.5, -0.6, 1.0]]), False, [1.0, -1.0]), {}),
     (("five kinds", [dose, sex, age], chosen([dose, sex, age], [[0.5, 1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0.02], [0, -1, 0.5, 0]]), False, [1.0, 1.0, 0.0]), {"tail": "greater", "level": 0.9, "pair": (4, 2)}),
     (("kinds far from 0", [[1e5 + v for v in dose]], chosen([dose], [[0, 1.0], [0, 2.0]]), False, [0.5]), {"tail": "less", "level": 0.99, "pair": (0, 2)}),

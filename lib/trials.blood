@@ -161,3 +161,12 @@ pub fn ProportionRegression.proportion_at(r: ProportionRegression, xs: [f64], le
     let e = r.model.log_at(xs, level)?
     Estimate { value: chance(e.value), error: .None, interval: Interval { low: chance(e.interval.low), high: chance(e.interval.high), level } }
 }
+
+/// How much higher the proportion is on average when the rows have these values of the predictors rather than those, as in [[LogisticRegression.chance_difference]].
+/// Every row counts the same, however many trials it has.
+pub fn ProportionRegression.proportion_difference(r: ProportionRegression, these: [Vec<f64>], those: [Vec<f64>], level: f64 = 0.95) -> AverageDifference fails { Error } { r.model.averaged(these, those, [1], level)?[0] }
+
+impl Chances for Each<Trials> {
+    fn tilt(ys: Each<Trials>, logs: [f64], of: u64, bent: bool) -> Tilt { tilt_of_yes(logs[0]) }
+    fn apart_by(ys: Each<Trials>, these: [f64], those: [f64], of: u64) -> f64 { chances_apart(these[0], those[0]) }
+}

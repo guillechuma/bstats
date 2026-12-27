@@ -24,7 +24,7 @@ struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
 @derive(std.Json)
 struct RepeatedCase { name: str, times: Vec<Vec<f64>>, anova: Vec<f64>, ranks: Vec<f64> }
 @derive(std.Json)
-struct LogisticCase { name: str, columns: Vec<Vec<f64>>, ys: Vec<bool>, tail: dist.Tail, level: f64, q: Vec<f64>, each: Vec<Want>, whole: Vec<f64>, at: Vec<f64> }
+struct LogisticCase { name: str, columns: Vec<Vec<f64>>, ys: Vec<bool>, tail: dist.Tail, level: f64, q: Vec<f64>, each: Vec<Want>, whole: Vec<f64>, at: Vec<f64>, apart: Vec<Vec<f64>> }
 @derive(std.Json)
 struct CountedCase { name: str, columns: Vec<Vec<f64>>, counts: Vec<u64>, exposure: Vec<f64>, spread: CountSpread, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
@@ -32,7 +32,7 @@ struct ClumpsCase { name: str, columns: Vec<Vec<f64>>, counts: Vec<u64>, exposur
 @derive(std.Json)
 struct AmountsCase { name: str, columns: Vec<Vec<f64>>, values: Vec<f64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
-struct TrialsCase { name: str, columns: Vec<Vec<f64>>, hits: Vec<u64>, trials: Vec<u64>, spread: TrialSpread, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64> }
+struct TrialsCase { name: str, columns: Vec<Vec<f64>>, hits: Vec<u64>, trials: Vec<u64>, spread: TrialSpread, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, together: Vec<u64>, each: Vec<Want>, sum: Want, whole: Vec<f64>, at: Vec<f64>, apart: Vec<Vec<f64>> }
 /// Each group has its share, mean and standard deviation, and `at` says how probable each is for the first value.
 @derive(std.Json)
 struct MixtureCase { name: str, xs: Vec<f64>, same: bool, ln: f64, groups: Vec<Vec<f64>>, borders: Vec<f64>, mixed_up: f64, at: Vec<f64> }
@@ -85,7 +85,7 @@ struct RatiosWant { log_likelihood: Option<f64>, dispersion: f64, sd: f64, df: V
 @derive(std.Json)
 struct RatiosCase { name: str, kind: str, columns: Vec<Vec<f64>>, ys: Vec<u64>, of: Vec<u64>, exposure: Vec<f64>, subject: Vec<u64>, measured: bool, level: f64, want: RatiosWant }
 @derive(std.Json)
-struct PicksCase { name: str, ordered: bool, columns: Vec<Vec<f64>>, ys: Vec<u64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, pair: Vec<u64>, some: Vec<u64>, each: Vec<Want>, sum: Want, starts: Vec<f64>, whole: Vec<f64>, at: Vec<Vec<f64>>, concordance: Option<f64>, steady: Vec<Vec<f64>> }
+struct PicksCase { name: str, ordered: bool, columns: Vec<Vec<f64>>, ys: Vec<u64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, pair: Vec<u64>, some: Vec<u64>, each: Vec<Want>, sum: Want, starts: Vec<f64>, whole: Vec<f64>, at: Vec<Vec<f64>>, apart: Vec<Vec<f64>>, concordance: Option<f64>, steady: Vec<Vec<f64>> }
 @derive(std.Json)
 struct Answers { picks: Vec<PicksCase>, ratios: Vec<RatiosCase>, mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
@@ -295,6 +295,8 @@ test "logistic regressions match a solver with more digits" {
         let (all, some, at) = (r.overall_test(), r.together_test([k - 2, k - 1])?, r.chance_at(c.q, c.level)?)
         let got = [r.intercept, r.r_squared, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 4 || i == 6 { " p" } else { "" }}", got[i], if i < 7 { c.whole[i] } else { c.at[i - 7] }) }
+        let (these, those) = far_apart(c.columns)
+        assert in_chances(c.name, [r.chance_difference(these, those, c.level)?], c.apart)
     }
 }
 
@@ -306,6 +308,8 @@ test "regressions of ordered categories match a solver with more digits" {
         for i in 0..many { assert matches("${c.name} predictor $i", r.odds_ratio_test(i, o)?, c.each[i]) }
         assert matches("${c.name} sum", r.weighted_test(c.weights, o)?, c.sum) && near("${c.name} concordance", r.concordance, c.concordance ?? 0.0)
         assert picks_whole(c, r.starts, [r.r_squared, r.log_likelihood], r.overall_test(), r.together_test(c.some)?, r.chances_at(c.q, c.level)?)
+        let (these, those) = far_apart(c.columns)
+        assert in_chances(c.name, r.chance_differences(these, those, c.level)?, c.apart)
         for i in 0..=many {
             let at: Vec<u64> = if i < many { [i] } else { [j for j in 0..many] }
             let s = r.steady_test(at)?
@@ -322,7 +326,30 @@ test "regressions of categories without an order match a solver with more digits
         for i in 0..c.each.len() { assert matches("${c.name} number $i", r.odds_ratio_test(i % m + 1, 0, i / m, o)?, c.each[i]) }
         assert matches("${c.name} sum", r.weighted_test(c.pair[0], c.pair[1], c.weights, o)?, c.sum)
         assert picks_whole(c, r.starts, [r.r_squared, r.log_likelihood], r.overall_test(), r.together_test(c.some)?, r.chances_at(c.q, c.level)?)
+        let (these, those) = far_apart(c.columns)
+        assert in_chances(c.name, r.chance_differences(these, those, c.level)?, c.apart)
     }
+}
+
+/// All rows with the highest value of the first predictor, and with the lowest.
+priv fn far_apart(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let (these, those) = (columns.to_vec(), columns.to_vec())
+    let (low, high) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+    for x in columns[0] { low = low.min(x); high = high.max(x) }
+    these[0] = Vec.filled<f64>(columns[0].len(), high)
+    those[0] = Vec.filled<f64>(columns[0].len(), low)
+    (these, those)
+}
+
+priv fn in_chances(name: str, found: Vec<AverageDifference>, want: [Vec<f64>]) -> bool {
+    let ok = found.len() == want.len()
+    for k in 0..found.len() {
+        let (d, e) = (found[k], found[k].estimate)
+        let got: Vec<f64> = [d.these, d.those, e.value, e.error ?? 0.0, e.interval.low, e.interval.high]
+        // A difference has as many digits after the point as the chances it is between.
+        for i in 0..got.len() { ok = ((i > 1 && (got[i] - want[k][i]).abs() <= 1.0e-11 * d.these.max(d.those)) || near("$name difference $k number $i", got[i], want[k][i])) && ok }
+    }
+    ok
 }
 
 /// What both kinds of regression for several categories have.
@@ -437,6 +464,8 @@ test "regressions of proportions match a solver with more digits" {
         let (all, some, at) = (r.overall_test()?, r.together_test(c.together)?, r.proportion_at(c.q, c.level)?)
         let got = [r.intercept, r.r_squared, r.dispersion, r.log_likelihood, all.statistic, all.p, some.statistic, some.p, at.value, at.interval.low, at.interval.high]
         for i in 0..got.len() { assert near("${c.name} number $i${if i == 5 || i == 7 { " p" } else { "" }}", got[i], if i < 8 { c.whole[i] } else { c.at[i - 8] }) }
+        let (these, those) = far_apart(c.columns)
+        assert in_chances(c.name, [r.proportion_difference(these, those, c.level)?], c.apart)
     }
 }
 

@@ -9,6 +9,11 @@ run <- function(c) { o <- list(); lib <- "R"
   k <- c$kind; t <- alt[[c$tail]]; lv <- c$level; a <- n1(c$a); b <- n1(c$b); q <- n1(c$q)
   tt <- function(p, r, value) { put_(p, value=value, p=r$p.value, stat=r$statistic, df=r$parameter, low=r$conf.int[1], high=r$conf.int[2], se=r$stderr) }
   put_ <- function(.pre, ...) { v <- list(...); for (k in names(v)) o[[paste0(lib, "|", .pre, ".", k)]] <<- as.numeric(v[[k]])[1] }
+  # Averages of what R predicts with the first predictor at its highest and at its lowest for every row, and the error by its own covariances (delta method).
+  ways <- function(d, x="x1") lapply(c(max, min), function(f) { d[[x]] <- f(d[[x]]); d })
+  gap <- function(pre, m, d) { w <- ways(d); u <- sapply(w, function(d) mean(predict(m, d, type="response"))); g <- lapply(w, function(d) { e <- predict(m, d, type="link"); colMeans(dlogis(e)*cbind(1, as.matrix(d[names(coef(m))[-1]]))) }); g <- g[[1]]-g[[2]]
+    put_(pre, these=u[1], those=u[2], value=u[1]-u[2], error=sqrt(sum(g*(vcov(m) %*% g)))) }
+  gaps <- function(pre, m, d) { u <- sapply(ways(d), function(d) colMeans(predict(m, d, type="probs"))); for (i in seq_len(nrow(u))) put_(paste0(pre, i-1), these=u[i,1], those=u[i,2], value=u[i,1]-u[i,2]) }
   # When leaving out one more pair gives exactly the level asked for, R's quantile stops a pair early, which is also valid but wider.
   ends <- function(pairs, below, ci) { q <- (1-lv)/(if (t=="two.sided") 2 else 1); k <- which(abs(below(0:(length(pairs)-1)) - q) < 1e-12); if (length(k)) ifelse(is.finite(ci), c(pairs[k[1]], rev(pairs)[k[1]]), ci) else ci }
   dec <- if (length(a)) max(abs(a - round(a, 6))) == 0 else FALSE
@@ -38,7 +43,7 @@ run <- function(c) { o <- list(); lib <- "R"
   if (k=="props") { m <- matrix(n1(c$counts), 2, byrow=TRUE); r <- prop.test(m[,1], m[,2], alternative=t, correct=FALSE); put_("props", value=r$estimate[1]-r$estimate[2], p=r$p.value)
     lib <- "DescTools"; r <- DescTools::BinomDiffCI(m[1,1], m[1,2], m[2,1], m[2,2], conf.level=lv, sides=c(two.sided="two.sided", less="right", greater="left")[[t]], method="score"); put_("props", low=r[2], high=r[3]) }
   if (k=="logit" && length(X[[c$id]])) { x <- sapply(c$groups, n1); p <- ncol(x); colnames(x) <- paste0("x", seq_len(p)); d <- data.frame(y=a, x); fine <- glm.control(epsilon=1e-15, maxit=100); m <- glm(y ~ ., binomial, d, control=fine); nd <- as.data.frame(t(q)); names(nd) <- colnames(x)
-    put_("log", intercept=coef(m)[1], log=as.numeric(logLik(m))); put_("log.at", value=predict(m, nd, type="response")); z <- drop1(m, test="LRT")
+    put_("log", intercept=coef(m)[1], log=as.numeric(logLik(m))); put_("log.at", value=predict(m, nd, type="response")); gap("log.gap", m, d); z <- drop1(m, test="LRT")
     for (i in seq_len(p)) { s <- sign(coef(m)[[i+1]])*sqrt(max(z$LRT[i+1], 0)); put_(paste0("log.x", i-1), log=coef(m)[[i+1]], value=exp(coef(m)[[i+1]]), stat=s, p=switch(t, two.sided=z[i+1,5], less=pnorm(s), greater=pnorm(s, lower.tail=FALSE))) }
     u <- anova(glm(y ~ 1, binomial, d), m, test="LRT"); put_("log.all", stat=u$Deviance[2], p=u[2,5], df=u$Df[2])
     if (length(b)) go("some", { y <- a; rest <- x[, -(b+1), drop=FALSE]; u <- anova(if (ncol(rest)) glm(y ~ rest, family=binomial, control=fine) else glm(y ~ 1, family=binomial), m, test="LRT"); put_("log.some", stat=u$Deviance[2], p=u[2,5], df=u$Df[2]) })
@@ -61,7 +66,7 @@ run <- function(c) { o <- list(); lib <- "R"
   }
   if (k=="trials" && length(X[[c$id]])) go("trials", { h <- n1(c$counts[[1]]); n <- n1(c$counts[[2]]); x <- sapply(c$groups, n1); p <- ncol(x); colnames(x) <- paste0("x", seq_len(p)); d <- data.frame(h=h, m=n-h, x); bin <- c$name=="binomial"; fam <- if (bin) binomial else quasibinomial; T <- if (bin) "Chisq" else "F"
     fine <- glm.control(epsilon=1e-15, maxit=100); fit <- function(on) glm(as.formula(paste("cbind(h, m) ~", paste(c("1", on), collapse="+"))), fam, d, control=fine); m <- fit(colnames(x)); nd <- data.frame(t(q)); names(nd) <- colnames(x); left <- m$df.residual
-    put_("tri", intercept=coef(m)[1], r2=1-m$deviance/m$null.deviance, dispersion=sum(residuals(m, "pearson")^2)/left, log=sum(dbinom(h, n, fitted(m), log=TRUE))); put_("tri.at", value=predict(m, nd, type="response"))
+    put_("tri", intercept=coef(m)[1], r2=1-m$deviance/m$null.deviance, dispersion=sum(residuals(m, "pearson")^2)/left, log=sum(dbinom(h, n, fitted(m), log=TRUE))); put_("tri.at", value=predict(m, nd, type="response")); gap("tri.gap", m, d)
     drop <- function(out) { u <- anova(fit(setdiff(colnames(x), out)), m, test=T); if (bin) c(u$Deviance[2], u[2,5]) else c(u$F[2], u[2,6]) }
     for (i in seq_len(p)) { z <- drop(paste0("x", i)); s <- sign(coef(m)[[i+1]])*sqrt(max(z[1], 0)); side <- function(low) if (bin) pnorm(s, lower.tail=low) else pt(s, left, lower.tail=low); put_(paste0("tri.x", i-1), log=coef(m)[[i+1]], value=exp(coef(m)[[i+1]]), stat=s, p=switch(t, two.sided=z[2], less=side(TRUE), greater=side(FALSE))) }
     z <- drop(colnames(x)); put_("tri.all", stat=z[1], p=z[2], df=p); if (!bin) put_("tri.all", df2=left); if (p > 1) { z <- drop(paste0("x", p-1:0)); put_("tri.some", stat=z[1], p=z[2], df=2) } })
@@ -78,10 +83,10 @@ run <- function(c) { o <- list(); lib <- "R"
     m <- fit(colnames(x)); put_("alk", intercept=fixef(m)[1], sd=attr(VarCorr(m)$g, "stddev")); for (i in seq_len(p)) put_(paste0("alk.x", i-1), log=fixef(m)[[i+1]], value=exp(fixef(m)[[i+1]]), stat=sign(fixef(m)[[i+1]])*sqrt(max(0, 2*as.numeric(logLik(m)-logLik(fit(setdiff(colnames(x), paste0("x", i))))))))
     put_("alk.all", stat=2*as.numeric(logLik(m)-logLik(fit(NULL)))/p) })
   if (k=="picks" && length(X[[c$id]])) { x <- sapply(c$groups, n1); p <- ncol(x); at <- colMeans(x); s <- apply(x, 2, sd); z <- scale(x); colnames(z) <- paste0("x", seq_len(p)); d <- data.frame(y=factor(n1(c$counts[[1]])), z); nd <- as.data.frame(t((q-at)/s)); names(nd) <- colnames(z)
-    if (c$name=="ordered") go("polr", { lib <- "MASS (search)"; fit <- function(on) MASS::polr(reformulate(c("1", on), "y"), d, control=list(reltol=1e-16, maxit=2000)); m <- fit(colnames(z)); l <- as.numeric(logLik(m)); put_("ord", log=l); pr <- predict(m, nd, type="probs"); for (i in seq_along(pr)) put_(paste0("ord.at", i-1), value=pr[i])
+    if (c$name=="ordered") go("polr", { lib <- "MASS (search)"; fit <- function(on) MASS::polr(reformulate(c("1", on), "y"), d, control=list(reltol=1e-16, maxit=2000)); m <- fit(colnames(z)); l <- as.numeric(logLik(m)); put_("ord", log=l); pr <- predict(m, nd, type="probs"); for (i in seq_along(pr)) put_(paste0("ord.at", i-1), value=pr[i]); gaps("ord.gap", m, d)
       for (i in seq_len(p)) { b <- coef(m)[[i]]; w <- 2*(l-as.numeric(logLik(fit(setdiff(colnames(z), paste0("x", i)))))); put_(paste0("ord.x", i-1), log=b/s[i], value=exp(b/s[i]), stat=sign(b)*sqrt(max(0, w))) }; w <- 2*(l-as.numeric(logLik(fit(NULL)))); put_("ord.all", stat=w, p=pchisq(w, p, lower.tail=FALSE), df=p) })
     else go("multinom", { lib <- "nnet (search)"; fit <- function(on) nnet::multinom(reformulate(c("1", on), "y"), d, trace=FALSE, reltol=1e-16, abstol=1e-12, maxit=5000); m <- fit(colnames(z)); l <- as.numeric(logLik(m)); put_("cat", log=l); b <- coef(m); for (i in seq_len(p)) for (j in seq_len(nrow(b))) put_(paste0("cat.x", i-1, ".", j), log=b[j, i+1]/s[i], value=exp(b[j, i+1]/s[i]))
-      pr <- predict(m, nd, type="probs"); for (i in seq_along(pr)) put_(paste0("cat.at", i-1), value=pr[i]); w <- 2*(l-as.numeric(logLik(fit(NULL)))); put_("cat.all", stat=w, p=pchisq(w, p*nrow(b), lower.tail=FALSE), df=p*nrow(b)) }) }
+      pr <- predict(m, nd, type="probs"); for (i in seq_along(pr)) put_(paste0("cat.at", i-1), value=pr[i]); gaps("cat.gap", m, d); w <- 2*(l-as.numeric(logLik(fit(NULL)))); put_("cat.all", stat=w, p=pchisq(w, p*nrow(b), lower.tail=FALSE), df=p*nrow(b)) }) }
   if (k=="amounts" && length(X[[c$id]])) go("gamma", { x <- sapply(c$groups, n1); p <- ncol(x); colnames(x) <- paste0("x", seq_len(p)); d <- data.frame(y=a, x)
     # Fisher's scoring takes even steps here and stops by the deviance, which is flat at the top.
     fine <- glm.control(epsilon=1e-15, maxit=500); fit <- function(on) glm(reformulate(c("1", on), "y"), Gamma("log"), d, control=fine); m <- fit(colnames(x)); nd <- data.frame(t(q)); names(nd) <- colnames(x); left <- m$df.residual; lib <- "R (search)"

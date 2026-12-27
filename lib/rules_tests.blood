@@ -584,6 +584,8 @@ test "mixed regression says when subjects say too little" {
     assert (try MixedRegression.fit(columns, [-4.36150429, -5.9819452, -7.48138235, -3.12338704, -3.67581154, -3.54954981, -9.0409064, -5.06161708, -3.87077428, -6.87617719], [Subjects { of: [0, 1, 1, 2, 2, 2, 3, 4, 4, 4] }, Subjects { of: [0, 5, 0, 0, 3, 5, 1, 3, 2, 0] }])) is .Err(.Inseparable)
     // With less and less left inside subjects it gets more likely without end.
     assert (try MixedRegression.fit([[0.537, -0.162, 0.516, -0.478, -0.446, 1.112], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]], [0.328, 0.205, 1.593, -0.782, -0.751, 0.616], [Subjects { of: [0, 0, 0, 1, 1, 2], varying: [0] }])) is .Err(.Inseparable)
+    // Only a base and a slope that all but cancel out leave nothing inside subjects here.
+    assert (try MixedRegression.fit([[0.591, -0.313, -0.595, 0.716, 0.354, 0.568], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], [1.168, 0.192, 1.0, 0.753, 1.404, -0.301], [Subjects { of: [0, 0, 0, 1, 2, 2], varying: [0] }])) is .Err(.Inseparable)
     // Kinds inside each other, where rounding far from the answer once made nothing left look best. The numbers are from `tools/mixed.py`.
     let inside = MixedRegression.fit([[-0.074, 0.064, -0.934, -0.008, -0.403, -0.967, -0.355, 1.299, 0.299, 0.668, 0.208, 1.516, 0.442, 0.459, 0.161, -2.038, 0.621, -0.75, 0.835, -0.433]], [-1.028, 27.977, 87.359, 34.354, -59.494, 2.389, 28.065, 72.466, 46.343, -52.177, -20.914, 38.924, 113.291, 46.663, -56.67, -16.797, 32.687, 89.795, 31.832, -66.537], [Subjects { of: [i % 5 for i in 0..20u64] }, Subjects { of: [(i % 5) / 3 for i in 0..20u64] }])?
     assert close(inside.residual_sd, 10.724556336374906) && close(inside.intercept, 18.887927274350314) && close(inside.coefficients[0], 1.2614008409732578)
@@ -755,6 +757,54 @@ test "logistic regression says the same as counts, and stops at a perfect split"
     assert (try LogisticRegression.fit([up.clone()], [false, true, false, true, false, true])) is .Ok(_)
     assert (try LogisticRegression.fit([up.clone()], [true, true, true, true, true, true])) is .Err(.NoSpread) && (try LogisticRegression.fit([up.clone(), up.clone()], [false, true, false, true, false, true])) is .Err(.Redundant { at: 1 })
     assert (try LogisticRegression.fit([], [true])) is .Err(.TooFew) && (try LogisticRegression.fit([up.clone()], [true, false])) is .Err(.UnequalLengths)
+}
+
+/// Whether one difference is the other from the other side.
+priv fn turned_over(a: AverageDifference, b: AverageDifference) -> bool { close(a.these, b.those) && close(a.those, b.these) && as_much_less(a, b) }
+
+priv fn as_much_less(a: AverageDifference, b: AverageDifference) -> bool {
+    let (i, j) = (a.estimate.interval, b.estimate.interval)
+    close(a.estimate.value, -b.estimate.value) && close(a.estimate.error ?? 0.0, b.estimate.error ?? 1.0) && close(i.low, -j.high) && close(i.high, -j.low)
+}
+
+test "a difference in chances is that of two proportions, and turns over with them" (seed: u64) {
+    // With one group for each row, the averages are the proportions themselves.
+    let (x, y): (Vec<f64>, Vec<bool>) = ([], [])
+    for (group, yes, rows) in [(1.0f64, true, 12u64), (1.0, false, 5), (0.0, true, 9), (0.0, false, 20)] { for _ in 0..rows { x.push(group); y.push(yes) } }
+    let r = LogisticRegression.fit([x.clone()], y)?
+    let d = r.chance_difference([[1.0]], [[0.0]])?
+    let (p, q) = (12.0f64 / 17.0, 9.0f64 / 29.0)
+    assert close(d.these, p) && close(d.those, q) && close(d.estimate.value, p - q) && close(d.estimate.error ?? 0.0, (p * (1.0 - p) / 17.0 + q * (1.0 - q) / 29.0).sqrt())
+    // It leaves out 0 exactly when the odds ratio leaves out 1.
+    let edge = r.chance_difference([[1.0]], [[0.0]], 1.0 - r.odds_ratio_test(0)?.p)?
+    assert edge.estimate.interval.low.abs() < 1.0e-9 && edge.estimate.interval.high > d.estimate.interval.high
+    // How many rows there are to average over makes no difference when they are the same.
+    assert close(r.chance_difference([[1.0, 1.0, 1.0]], [[0.0, 0.0, 0.0]])?.estimate.interval.low, d.estimate.interval.low)
+    assert turned_over(d, r.chance_difference([[0.0]], [[1.0]])?)
+    // Rows of several trials say the same as a row for each.
+    let other = ProportionRegression.fit([[1.0, 1.0, 0.0]], [5, 7, 9], [9, 8, 29], .Binomial)?.proportion_difference([[1.0]], [[0.0]])?
+    assert close(other.estimate.value, d.estimate.value) && close(other.estimate.interval.low, d.estimate.interval.low) && close(other.estimate.interval.high, d.estimate.interval.high)
+
+    // With another predictor, and with yes and no the other way around.
+    let (columns, ys) = some_grades(seed)
+    let (up, down) = ([Vec.filled<f64>(80, 1.0), columns[1].clone()], [Vec.filled<f64>(80, -0.5), columns[1].clone()])
+    let (yes, no) = (LogisticRegression.fit(columns, [v > 1 for v in ys])?, LogisticRegression.fit(columns, [v <= 1 for v in ys])?)
+    assert as_much_less(yes.chance_difference(up, down)?, no.chance_difference(up, down)?)
+    // Between categories the chances only move, and an order can be turned around.
+    let (graded, sorted) = (OrderedRegression.fit(columns, ys)?, CategoryRegression.fit(columns, ys)?)
+    let (a, b) = (graded.chance_differences(up, down)?, sorted.chance_differences(up, down)?)
+    assert sum([v.estimate.value for v in a]).abs() < 1.0e-12 && sum([v.estimate.value for v in b]).abs() < 1.0e-12
+    let from_high = OrderedRegression.fit(columns, [3 - v for v in ys])?.chance_differences(down, up)?
+    for k in 0..4 { assert turned_over(a[k], from_high[3 - k]) }
+    let new_place: [u64; 4] = [1, 2, 0, 3]
+    let moved = CategoryRegression.fit(columns, [new_place[v] for v in ys])?.chance_differences(down, up)?
+    for k in 0..4 { assert turned_over(b[k], moved[new_place[k]]) }
+
+    // Nothing to compare, or not the same rows.
+    assert code_of(try yes.chance_difference(up, up)) == "no_spread" && code_of(try graded.chance_differences(up, up)) == "no_spread"
+    assert code_of(try yes.chance_difference(up, [down[0].clone()])) == "unequal_lengths" && code_of(try yes.chance_difference(up, [[1.0], [2.0]])) == "unequal_lengths"
+    assert code_of(try yes.chance_difference([[], []], [[], []])) == "too_few" && code_of(try yes.chance_difference(up, down, 95.0)) == "out_of_range"
+    assert code_of(try yes.chance_difference([Vec.filled<f64>(80, std.f64.NAN), columns[1].clone()], down)) == "not_finite"
 }
 
 /// Two predictors, and a category from 0 up to 3 that depends on the first.

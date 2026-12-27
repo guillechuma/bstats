@@ -1,12 +1,13 @@
 """The exact answer for the cases where libraries lose digits: fractions, and integrals with 30 digits or more."""
 # Many processes with one thread each, and not many with many.
 import os; os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
-import json, collections, math
+import json, collections, math, zlib
 from fractions import Fraction as F
 from concurrent.futures import ProcessPoolExecutor
 import mpmath as m, numpy as np, sys, os
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),".."))
-from likelihood import binomial, clumped, gamma, logistic, poisson
+from likelihood import Trials, binomial, clumped, gamma, logistic, poisson
+from differences import differences, spread_out
 import survival, bayes
 from mixture import mixture
 import mixed as levels
@@ -76,6 +77,18 @@ def together(c):
 def picked(c):
     y,pair=c["counts"]; k=len(c["groups"]); ordered=c["name"]=="ordered"; split=separated(c["groups"],y,ordered)
     return split,{} if split else categories(c["groups"],y,ordered,c["level"],c["tail"],c["q"],[k-2,k-1] if k>1 else [],c["b"],pair)
+GAPS={"logit":"log.gap","trials":"tri.gap"}
+def gap_of(c): return GAPS.get(c["kind"]) or ("ord.gap" if c["name"]=="ordered" else "cat.gap")
+def gaps(c):
+    # Averages of chances can have several ends. When this and bstats differ, it looks again from many more places, and the furthest end counts.
+    name=gap_of(c); mine={k[len(name):]:v for k,v in B[c["id"]].items() if k.startswith(name)}; y=[int(v>.5) for v in c["a"]] if c["kind"]=="logit" else Trials(*c["counts"],c["name"]!="binomial") if c["kind"]=="trials" else c["counts"][0]
+    # Some ends are where 1 of 200 starts leads. Those that bstats has further out than this get the longest look.
+    for starts in (None,60,300 if c["kind"]=="picks" else 2000):
+        # An end where the average is all but flat only has ordinary digits.
+        found={k.replace(".rough",""):mine[k[:-6]] if k.endswith(".rough") and abs(mine[k[:-6]]-v)<1e-6 else v for k,v in differences(c["groups"],y,*spread_out(c["groups"]),c["level"],c["name"]=="ordered" if c["kind"]=="picks" else None,starts).items()}
+        if all(abs(mine[k]-v)<=max(1e-13,1e-9*abs(v)) for k,v in found.items()): break
+        if starts and not any((v-mine[k])*(1 if k.endswith(".low") else -1)>1e-13 for k,v in found.items() if k.endswith((".low",".high"))): break
+    return {name+k:v for k,v in found.items()}
 def levels_inside(x,who): return int(len(set(zip(who,x)))>len(set(who)))
 def apart_already(c):
     # The bases make no difference to whether some direction leaves every row with one outcome only.
@@ -85,8 +98,14 @@ def amounts(c): k=len(c["groups"]); return gamma(c["groups"],c["a"],c["level"],c
 def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
     if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
-    if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); return dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}
+    if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); p=welch(c["groups"]); return {**(dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}),**({"welch.p":p} if p is not None else {})}
     return {"change."+k:v for k,v in change(*c["counts"][0],c["tail"],c["level"]).items()}
+def welch(groups):
+    # For the numbers as they are stored. On NIST's hardest sets the libraries have no digit of it.
+    G=[[F(v) for v in g] for g in groups]; k=len(G); n=[len(g) for g in G]; a=[sum(g)/len(g) for g in G]; s=[sum((v-q)**2 for v in g)/(len(g)-1) if len(g)>1 else 0 for g,q in zip(G,a)]
+    if not all(s): return None
+    w=[p/q for p,q in zip(n,s)]; W=sum(w); mid=sum(p*q for p,q in zip(w,a))/W; lost=sum((1-p/W)**2/(q-1) for p,q in zip(w,n)); f=sum(p*(q-mid)**2 for p,q in zip(w,a))/(k-1)/(1+F(2*(k-2),k*k-1)*lost); df=(k*k-1)/(3*lost)
+    real=lambda v:m.mpf(v.numerator)/v.denominator; return float(m.betainc(real(df)/2,m.mpf(k-1)/2,0,real(df/(df+(k-1)*f)),regularized=True))
 def belief(c):
     v={k[7:]:x for k,x in B[c["id"]].items() if k.startswith("belief.")}; q,lv=c["q"],c["level"]
     if not v: return {}
@@ -148,6 +167,8 @@ blended=[c for c in C.values() if c["kind"]=="mixture"]; mixtures=pool.map(mixed
 grouped=[c for c in C.values() if c["kind"]=="mixed" and B[c["id"]]]; leveled=pool.map(shared,grouped)
 no_model=[c for c in C.values() if c["kind"]=="mixed" and "mixed inseparable" in errors[c["id"]]]; no_model_why=pool.map(refused,no_model); unsure=[c for c in C.values() if c["kind"]=="mixed" and any(e.startswith("lme.") and e.endswith(" few_subjects") for e in errors[c["id"]])]; unsure_why=pool.map(vague,unsure,[errors[c["id"]] for c in unsure])
 drawn=[c for c in C.values() if c["kind"]=="trials"]; parted=pool.map(tried,drawn,chunksize=4)
+# A search with several categories takes up to a minute, so a third of those, always the same ones.
+moved=[c for c in C.values() if c["kind"] in("logit","trials","picks") and any(k.startswith(gap_of(c)) for k in B[c["id"]]) and (c["kind"]!="picks" or zlib.crc32(c["id"].encode())%3==0)]; moves=pool.map(gaps,moved)
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
 believed=[c for c in C.values() if c["kind"] in("beliefs","parts","relations","slopes","rates")]; posteriors=pool.map(belief,believed,chunksize=2)
@@ -292,6 +313,8 @@ for i,c in C.items():
     if c["kind"]=="times" and len(c["groups"])>2:
         g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep); judge(i,"rm.df2",(k-1)*(n-1)*ep)
         if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
+for c,v in zip(moved,moves):
+    for k,x in v.items(): judge(c["id"],k,x)
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]
 for c,(split,v),name in [(c,v,"log.") for c,v in zip(several,found)]+[(c,v,"cnt.") for c,v in zip(events,rates)]+[(c,v,"cox.") for c,v in zip(hazards,orders)]+[(c,v,"tri.") for c,v in zip(drawn,parted)]+[(c,v,"ord." if c["name"]=="ordered" else "cat.") for c,v in zip(sorted_out,sorts)]:
     i=c["id"]

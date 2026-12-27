@@ -673,6 +673,58 @@ test "fit takes outcomes with several categories" {
     }
 }
 
+test "fit gives the difference in chances" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let text: str = "arm,age,well,relief,hits,all,who\n"
+        for i in 0..60u64 {
+            let arm = ["placebo", "drug", "new..er"][i % 3]
+            let much = (i * 7 + i / 9) % 10 + i % 3
+            text = "$text$arm,${30 + (i * 13) % 40},${if much > 6 { "yes" } else { "no" }},${if much < 4 { "none" } else if much < 8 { "some" } else { "full" }},${much},${12 + i % 5},${i / 4}\n"
+        }
+        std.sys.Fs.write("d.csv", std.bytes.of_str(text))?
+        // Every group against the reference, and the quartiles of a number, which a note names.
+        let (code, out) = bstats_with(by_arm(["--y", "well", "--is", "yes", "--difference", "arm", "--difference", "age"]))?
+        assert code == 0 && out.contains(r#""of":"well=yes","a":"drug","b":"placebo","by":"arm","chance_a":0."#) && out.contains(r#""a":"new..er","b":"placebo""#) && out.contains("averaged over all 60 rows") && out.contains("percentage points (95% interval ")
+        assert out.contains(r#""code":"chosen_values""#) && out.contains("its lower and upper quartile")
+        // Two groups the other way around, also with dots in a name, and two numbers.
+        let (_, given) = bstats_with(by_arm(["--y", "well", "--is", "yes", "--difference", "arm=new..er..drug", "--difference", "age=40..90"]))?
+        assert given.contains(r#""a":"drug","b":"new..er""#) && given.contains(r#""a":"90","b":"40","by":"age""#) && given.contains(r#""code":"outside_data""#) && !given.contains("chosen_values")
+        // One for each category, and proportions.
+        let (_, grades) = bstats_with(by_arm(["--y", "relief", "--ordered", "none,some,full", "--difference", "arm=placebo..drug", "--curve", "age"]))?
+        for k in ["none", "some", "full"] { assert grades.contains("\"of\":\"relief=$k\",\"a\":\"drug\"") }
+        assert bstats_with(by_arm(["--y", "relief", "--several", "--difference", "arm=placebo..drug"]))?.1.contains("Chance of relief=full by arm, drug minus placebo")
+        assert bstats_with(by_arm(["--y", "hits", "--of", "all", "--difference", "arm=placebo..drug"]))?.1.contains("Proportion of hits of all by arm, drug minus placebo")
+        let (_, both) = bstats_with(by_arm(["--y", "well", "--is", "yes", "--difference", "arm", "--interaction", "arm,age"]))?
+        assert both.contains("mixed_difference") && both.contains("what `arm` does depends on `age`")
+        // With one column there is nothing to average over.
+        assert !bstats_with(["fit", "d.csv", "--x", "arm", "--y", "well", "--is", "yes", "--difference", "arm"])?.1.contains("averaged")
+        let wrong: Vec<(Vec<str>, str, str)> = [
+            (["--y", "well", "--is", "yes", "--difference", "sex"], "unknown_column", "add --x sex")
+            (["--y", "well", "--is", "yes", "--difference", "arn"], "unknown_column", "--difference arm")
+            (["--y", "well", "--is", "yes", "--difference", "arm=placebo..pill"], "unknown_group", "no group `pill`")
+            (["--y", "well", "--is", "yes", "--difference", "arm=drug"], "unreadable_option", "with .. between them")
+            (["--y", "well", "--is", "yes", "--difference", "arm=drug..drug"], "repeated_option", "no difference")
+            (["--y", "well", "--is", "yes", "--difference", "age=young..old"], "unreadable_option", "not two numbers")
+            (["--y", "well", "--is", "yes", "--difference", "age=40..40.0"], "repeated_option", "no difference")
+            (["--y", "well", "--is", "yes", "--difference", "arm", "--difference", "arm=placebo..drug"], "repeated_option", "twice")
+            (["--y", "hits", "--difference", "arm"], "missing_option", "--is with")
+            (["--y", "hits", "--counts", "--difference", "arm"], "conflicting_options", "--counts compares")
+            (["--y", "well", "--is", "yes", "--subject", "who", "--difference", "arm"], "conflicting_options", "yet")
+        ]
+        for (args, code, more) in wrong {
+            let (exit, said) = bstats_with(by_arm(args))?
+            assert exit != 0 && said.contains("\"code\":\"$code\"") && said.contains(more)
+        }
+    }
+}
+
+/// A `fit` of `d.csv` by arm and age, with these options too.
+priv fn by_arm(more: [str]) -> Vec<str> {
+    let all: Vec<str> = ["fit", "d.csv", "--x", "arm", "--x", "age"]
+    for m in more { all.push(m.clone()) }
+    all
+}
+
 test "fit takes yes or no, counts and proportions of the same subject together" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         // Ten subjects of four weeks, half of them with a drug. Subject 9 has one count that is far too high for it.
@@ -1224,7 +1276,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 50
+        assert ran == 51
     }
 }
 

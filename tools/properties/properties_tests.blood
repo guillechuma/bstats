@@ -125,7 +125,7 @@ test "logistic regression" {
         let r = (try bstats.LogisticRegression.fit(columns, ys)).ok() ?? return true
         let at = numbers(mut t, columns.len())
         t.show("at", at)
-        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && agreeing(try r.odds_ratio_test(0, o)) && match (try r.chance_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && agreeing(try r.odds_ratio_test(0, o)) && match (try r.chance_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true } && { let (these, those) = two_ways(mut t, columns); one_apart(try r.chance_difference(these, those, o.level)) }
     }
 }
 
@@ -140,7 +140,7 @@ test "regression of ordered categories" {
         let r = (try bstats.OrderedRegression.fit(columns, ys)).ok() ?? return true
         let at = numbers(mut t, columns.len())
         t.show("at", at)
-        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(0, o)) && all_chances(try r.chances_at(at, o.level))
+        r.concordance >= 0.0 && r.concordance <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(0, o)) && all_chances(try r.chances_at(at, o.level)) && { let (these, those) = two_ways(mut t, columns); all_apart(try r.chance_differences(these, those, o.level)) }
             && match (try r.steady_test([0])) { .Ok(s) => s.p >= 0.0 && s.p <= 1.0 && s.statistic >= 0.0 && s.statistic.is_finite(), .Err(_) => true }
     }
 }
@@ -156,7 +156,7 @@ test "regression of categories without an order" {
         let r = (try bstats.CategoryRegression.fit(columns, ys)).ok() ?? return true
         let at = numbers(mut t, columns.len())
         t.show("at", at)
-        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(1, 0, 0, o)) && agreeing(try r.odds_ratio_test(2, 1, 0, o)) && all_chances(try r.chances_at(at, o.level))
+        r.r_squared >= 0.0 && r.r_squared <= 1.0 && overall(.Ok(r.overall_test())) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(1, 0, 0, o)) && agreeing(try r.odds_ratio_test(2, 1, 0, o)) && all_chances(try r.chances_at(at, o.level)) && { let (these, those) = two_ways(mut t, columns); all_apart(try r.chance_differences(these, those, o.level)) }
     }
 }
 
@@ -165,6 +165,27 @@ fn grades(mut t: std.Tape, n: u64) -> Vec<u64> { let most = 2 + t.pick(2); [if i
 
 fn all_chances(r: Result<Vec<bstats.Estimate>, bstats.Error>) -> bool {
     match r { .Ok(all) => all.all({ e => sane(e) && e.value >= 0.0 && e.value <= 1.0 }) && (bstats.sum([e.value for e in all]) - 1.0).abs() < 1.0e-9, .Err(_) => true }
+}
+
+/// The same rows with one value of the first predictor, and with another.
+fn two_ways(mut t: std.Tape, columns: Vec<Vec<f64>>) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let (these, those, ends) = (columns.clone(), columns.clone(), numbers(mut t, 2))
+    t.show("from and to", ends)
+    these[0] = Vec.filled<f64>(columns[0].len(), ends[0])
+    those[0] = Vec.filled<f64>(columns[0].len(), ends[1])
+    (these, those)
+}
+
+fn one_apart(r: Result<bstats.AverageDifference, bstats.Error>) -> bool { match r { .Ok(d) => apart_well(d), .Err(_) => true } }
+
+fn apart_well(d: bstats.AverageDifference) -> bool {
+    let i = d.estimate.interval
+    sane(d.estimate) && d.these >= 0.0 && d.these <= 1.0 && d.those >= 0.0 && d.those <= 1.0 && i.low >= -1.0 && i.high <= 1.0 && (d.these - d.those - d.estimate.value).abs() < 1.0e-9
+}
+
+/// What one category gets, others lose.
+fn all_apart(r: Result<Vec<bstats.AverageDifference>, bstats.Error>) -> bool {
+    match r { .Ok(all) => all.all({ d => apart_well(d) }) && bstats.sum([d.estimate.value for d in all]).abs() < 1.0e-9, .Err(_) => true }
 }
 
 test "regression of counts" {
@@ -206,6 +227,7 @@ test "regression of proportions" {
         t.show("weights", weights)
         r.r_squared >= 0.0 && r.r_squared <= 1.0 && r.dispersion >= 0.0 && overall(try r.overall_test()) && overall(try r.together_test([0])) && agreeing(try r.odds_ratio_test(0, o)) && agreeing(try r.weighted_test(weights, o))
             && match (try r.proportion_at(at, o.level)) { .Ok(e) => sane(e) && e.value >= 0.0 && e.value <= 1.0, .Err(_) => true }
+            && { let (these, those) = two_ways(mut t, columns); one_apart(try r.proportion_difference(these, those, o.level)) }
     }
 }
 

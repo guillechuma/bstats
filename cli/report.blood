@@ -307,6 +307,8 @@ pub struct Report {
     @std.Json(omit_empty) categories: Vec<CategoryAnswer>
     @std.Json(omit_empty) curves: Vec<CurveAnswer> = []
     @std.Json(omit_empty) answers: Vec<Answer>
+    /// From `fit --difference`.
+    @std.Json(omit_empty) differences: Vec<ChanceDifference> = []
     /// From `--bayes`, instead of answers.
     @std.Json(omit_empty) posteriors: Vec<Belief> = []
     @std.Json(omit_empty) line: Option<LineModel>
@@ -361,6 +363,9 @@ priv fn share(x: f64) -> str { within(x, 1.0 - x) }
 
 /// A number as it was given.
 priv fn given(x: f64) -> str { let out = ""; std.text.push_f64_shortest_compact(mut out, x); out }
+
+/// The same for a number from the data, such as a quartile, which can have 16 digits when it was measured. `width` is how wide the data are.
+priv fn given_within(x: f64, width: f64) -> str { let all = given(x); if all.len() > 8 && width > 0.0 { within(x, width) } else { all } }
 
 /// How wide the interval is, or would be if both ends were closed.
 priv fn width_of(e: bstats.Estimate) -> f64 {
@@ -552,6 +557,7 @@ fn Report.to_text(r: Report) -> str {
     for c in r.categories { parts.push(c.says.clone()) }
     for c in r.curves { parts.push(c.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }
+    for d in r.differences { parts.push(d.says.clone()) }
     for b in r.posteriors {
         parts.push(b.says.clone())
         // With many comparisons this would bury the answers, and the notes say which ones to look at.

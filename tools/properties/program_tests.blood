@@ -3,7 +3,7 @@ namespace properties
 
 priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
 
-priv const COMMANDS: [str; 81] = [
+priv const COMMANDS: [str; 86] = [
     "fit f.csv --y b --ordered x,y,z --x a --x g --at a=1,g=x", "fit f.csv --y c --ordered 0,1,2,3 --x a --x b --interaction a,b", "fit f.csv --y b --several --x a --x c --reference b=y --at a=1,c=2", "fit f.csv --y g --several --x b"
     "fit f.csv --y a --x c --subject b", "fit f.csv --y a --x c --x g --subject b --varying c --at c=1,g=x", "fit f.csv --y a --x g --subject b --subject d", "fit f.csv --y a --x c --x g --interaction c,g --curve c --subject b"
     "fit f.csv --y b --is x --x a --x c --subject g --at a=1,c=2", "fit f.csv --y c --counts --x a --subject b --at 1", "fit f.csv --y c --counts --per a --x g --subject b --spread poisson", "fit f.csv --y a --of c --x g --subject b --at x",
@@ -24,6 +24,8 @@ priv const COMMANDS: [str; 81] = [
     "describe f.csv --where a>1", "compare f.csv --value a --by g --where b!=NA --where c<=3", "mean f.csv --value a --where g=x", "describe f.csv --density", "describe f.csv --by g --density --width 0.5", "power survival --hazard-ratio 1.5 --happens 0.5"
     "resemble f.csv --value a", "resemble f.csv --value a --counts", "fit f.csv --x a --x g --y b --counts --spread negative-binomial --at a=1,g=yes"
     "fit f.csv --y a --amounts --x b --at 2", "fit f.csv --y a --amounts --x g --x b --interaction g,b"
+    "fit f.csv --y b --is x --x a --x g --difference g --difference a=1..2 --interaction a,g", "fit f.csv --y b --ordered x,y,z --x a --x g --difference a --curve a", "fit f.csv --y b --several --x a --x g --difference g --difference a",
+    "fit f.csv --y a --of b --x g --x c --difference g=yes..no --difference c", "fit f.csv --y b --is 1 --x c --category c --difference c=1..2",
     "fit f.csv --y a --of b --x g", "fit f.csv --y a --of b --x c --spread binomial --at 2"
     "mixture f.csv --value a --at 2", "mixture f.csv --value b --groups 2 --spread own"
 ]

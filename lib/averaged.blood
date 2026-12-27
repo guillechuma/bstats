@@ -1,0 +1,439 @@
+/// How much higher a chance is when every row has one thing rather than another, averaged over the rows.
+namespace bstats
+
+/// The average chance in one situation, in another, and how much higher the first is.
+///
+/// An odds ratio is the same for everyone, but what it does to a chance depends on what that was: with an odds ratio of 2, 50% becomes 67%, and 1%
+/// becomes 2%. So this works out the chance of every row twice, with all else as it is in the data, and averages the differences.
+@derive(Copy, Eq, Show, std.Json)
+pub struct AverageDifference {
+    pub these: f64
+    pub those: f64
+    /// `these - those`, from -1 to 1. The interval has every difference that some model gives which fits nearly as well as the best one, by the same
+    /// measure as for odds ratios. It takes the rows as they are, and not as a sample of others that could have been there.
+    pub estimate: Estimate
+}
+
+/// A chance, how it changes with each log of its row, and how those changes do.
+priv struct Tilt { chance: f64, pull: Vec<f64>, bend: Vec<Vec<f64>> }
+
+/// Outcomes that say how probable something is from the logs of a row. `of` is the category, for those that have several.
+priv trait Chances {
+    /// `bent` is false when nobody asks how the changes change, which then can stay empty.
+    fn tilt(ys: Self, logs: [f64], of: u64, bent: bool) -> Tilt;
+    /// The chance with these logs minus the one with those, with all its digits where that is little.
+    fn apart_by(ys: Self, these: [f64], those: [f64], of: u64) -> f64;
+    /// The same for several of them.
+    fn apart_each(ys: Self, these: [f64], those: [f64], each: [u64]) -> Vec<f64> { [ys.apart_by(these, those, of) for of in each] }
+}
+
+/// The average difference at one place, how it changes along each direction, and how that does.
+priv struct Averaged { value: f64, up: Vec<f64>, bend: Vec<Vec<f64>> }
+
+/// Both situations. Every row has a 1 and then the distance of each predictor from its mean. `turns` has what those are in the directions that the search goes in:
+/// a list for each log, with one direction for each number of a row. So sums over the rows are about a few numbers, however many directions there are.
+priv struct Situations { these: Vec<Vec<f64>>, those: Vec<Vec<f64>>, turns: Vec<Vec<Vec<f64>>> }
+
+/// What to weigh the numbers of a row by, for each log.
+priv fn Situations.weights(s: Situations, along: [f64]) -> Vec<Vec<f64>> { [[dot(d, along) for d in turn] for turn in s.turns] }
+
+/// The average difference, how it changes, and when `bent` is true also how that does.
+priv fn Situations.at<O: Chances>(s: Situations, outcomes: O, along: [f64], of: u64, bent: bool) -> Averaged {
+    let (n, many, logs, wide) = (s.these.len(), along.len(), s.turns.len(), s.these[0].len())
+    let weights = s.weights(along)
+    let value = Sum.new()
+    let part = 1.0 / n.to_f64()
+    // For each log, or each pair of them, the numbers of the rows by how much it matters there.
+    let pulls: Vec<Vec<f64>> = [Vec.filled<f64>(wide, 0.0) for _ in 0..logs]
+    let pairs: Vec<Vec<f64>> = if bent { [Vec.filled<f64>(wide * wide, 0.0) for _ in 0..logs * logs] } else { [] }
+    for i in 0..n {
+        let (here, there): (Vec<f64>, Vec<f64>) = ([dot(w, s.these[i]) for w in weights], [dot(w, s.those[i]) for w in weights])
+        value.push(outcomes.apart_by(here, there, of))
+        for side in 0..2u64 {
+            let (t, sign) = if side == 0 { (outcomes.tilt(here, of, bent), part) } else { (outcomes.tilt(there, of, bent), -part) }
+            let row = if side == 0 { s.these[i].view_of() } else { s.those[i].view_of() }
+            for k in 0..logs {
+                if t.pull[k] != 0.0 { for a in 0..wide { pulls[k][a] += sign * t.pull[k] * row[a] } }
+                if !bent { continue }
+                for l in 0..=k {
+                    let b = sign * t.bend[k][l]
+                    if b != 0.0 { for a in 0..wide { let x = b * row[a]; for c in 0..wide { pairs[k * logs + l][a * wide + c] += x * row[c] } } }
+                }
+            }
+        }
+    }
+    let up = Vec.filled<f64>(many, 0.0)
+    for k in 0..logs { for a in 0..wide { for j in 0..many { up[j] += pulls[k][a] * s.turns[k][a][j] } } }
+    let bend: Vec<Vec<f64>> = [Vec.filled<f64>(many, 0.0) for _ in 0..many]
+    if bent {
+        for k in 0..logs { for l in 0..=k { for a in 0..wide {
+            let mixed = Vec.filled<f64>(many, 0.0)
+            for c in 0..wide { let x = pairs[k * logs + l][a * wide + c]; if x != 0.0 { for j in 0..many { mixed[j] += x * s.turns[l][c][j] } } }
+            // Each pair of different logs is there once, and counts both ways.
+            for i in 0..many { let x = s.turns[k][a][i]; if x != 0.0 { for j in 0..many { bend[i][j] += x * mixed[j]; if l < k { bend[j][i] += x * mixed[j] } } } }
+        } } }
+    }
+    Averaged { value: value.total() * part, up, bend }
+}
+
+/// Only the average difference.
+priv fn Situations.value<O: Chances>(s: Situations, outcomes: O, along: [f64], of: u64) -> f64 {
+    let weights = s.weights(along)
+    sum([outcomes.apart_by([dot(w, s.these[i]) for w in weights], [dot(w, s.those[i]) for w in weights], of) for i in 0..s.these.len()]) / s.these.len().to_f64()
+}
+
+priv fn Situations.looked_at<O: Chances>(s: Situations, outcomes: O, move rows: Vec<Vec<Vec<f64>>>, each: [u64]) -> Places { Places { values: [[s.values(outcomes, at, each) for at in row] for row in rows], rows } }
+
+/// The same for each of these categories.
+priv fn Situations.values<O: Chances>(s: Situations, outcomes: O, along: [f64], each: [u64]) -> Vec<f64> {
+    let weights = s.weights(along)
+    let sums: Vec<Sum> = [Sum.new() for _ in each]
+    for i in 0..s.these.len() {
+        let all = outcomes.apart_each([dot(w, s.these[i]) for w in weights], [dot(w, s.those[i]) for w in weights], each)
+        for k in 0..each.len() { sums[k].push(all[k]) }
+    }
+    [x.total() / s.these.len().to_f64() for x in sums]
+}
+
+/// The average chance in one of the situations.
+priv fn Situations.average<O: Chances>(s: Situations, outcomes: O, rows: [Vec<f64>], along: [f64], of: u64) -> f64 {
+    let weights = s.weights(along)
+    sum([outcomes.tilt([dot(w, row) for w in weights], of, false).chance for row in rows]) / rows.len().to_f64()
+}
+
+/// The average chances of these categories with these values of the predictors, rather than those. Each has a list for each predictor, with a value for every row
+/// that is averaged over. Fails with `.NoSpread` when the two are the same in every row.
+fn Likelihood.averaged<O: Outcomes + Chances>(r: Likelihood<O>, these: [Vec<f64>], those: [Vec<f64>], each: [u64], level: f64) -> Vec<AverageDifference> fails { Error } {
+    let many = r.means.len()
+    check_share("level", level)?
+    for side in [these, those] {
+        if side.len() != many { fail .UnequalLengths { left: side.len(), right: many } }
+        for c in side { if c.len() != these[0].len() { fail .UnequalLengths { left: c.len(), right: these[0].len() } } }
+    }
+    let n = these[0].len()
+    if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    if !(r.dispersion > 0.0) || these.to_vec() == those.to_vec() { fail .NoSpread }
+    for side in [these, those] { for c in side { check_to_square(c, 1)? } }
+    let (lead, wide) = (r.outcomes.lead(), r.coefficients.len())
+    let s = Situations {
+        these: [r.distances_at(these, i) for i in 0..n], those: [r.distances_at(those, i) for i in 0..n]
+        // One coefficient for each predictor, or one for each of the logs.
+        turns: [[r.place_of([if a == 0 && j == k { 1.0 } else { 0.0 } for j in 0..lead], [if a > 0 && j == (if wide == many { a - 1 } else { (a - 1) * lead + k }) { 1.0 } else { 0.0 } for j in 0..wide]) for a in 0..=many] for k in 0..lead]
+    }
+    let edge = r.edge((1.0 - level) / 2.0)
+    let around = s.looked_at(r.outcomes, r.places_around(s, edge), each)
+    let ends: Vec<(u64, f64, Averaged, End, bool)> = []
+    for which in 0..each.len() {
+        let of = each[which]
+        let best = s.at(r.outcomes, r.best.along, of, false)
+        if !(dot(best.up, r.best.bends.solve(best.up)) > 0.0) { fail .NoSpread }
+        let straight = around.straight(which, best, r.best.along, edge * squares(r.best.bends.solve_down(best.up)).sqrt())
+        for e in [-edge, edge] { ends.push((of, e, best.clone(), r.furthest(s, of, r.staged(s, of, best, e), e, around, which, straight), straight)) }
+    }
+    // Where one category is as likely as it gets, another can be too.
+    if each.len() > 1 {
+        let places = s.looked_at(r.outcomes, [[x.3.along.clone()] for x in ends], each)
+        for i in 0..ends.len() { if !ends[i].4 { ends[i].3 = r.furthest(s, ends[i].0, ends[i].3.clone(), ends[i].1, places, i / 2, false) } }
+    }
+    let sides: Vec<f64> = []
+    for (_, _, best, end, _) in ends {
+        // An end that isn't as far as another place that fits is not the one.
+        if !end.reached { fail .TooFlat { at: mover(r.shape, r.best.bends.solve(best.up), r.outcomes.lead()) } }
+        sides.push(end.value)
+    }
+    [{
+        let best = ends[2 * i].2.clone()
+        let error = squares(r.best.bends.solve_down(best.up)).sqrt() * r.dispersion.sqrt()
+        AverageDifference {
+            these: s.average(r.outcomes, s.these, r.best.along, each[i]), those: s.average(r.outcomes, s.those, r.best.along, each[i])
+            estimate: Estimate { value: best.value, error: .Some(error), interval: Interval { low: sides[2 * i], high: sides[2 * i + 1], level } }
+        }
+    } for i in 0..each.len()]
+}
+
+/// A 1, and the distance of each predictor from its mean.
+priv fn Likelihood.distances_at<O: Outcomes>(r: Likelihood<O>, columns: [Vec<f64>], row: u64) -> Vec<f64> {
+    let out: Vec<f64> = [1.0]
+    for j in 0..columns.len() { out.push(columns[j][row] - r.means[j]) }
+    out
+}
+
+/// Places to go on from, in rows where each is next to the one before, with the average difference of every category there.
+priv struct Places { rows: Vec<Vec<Vec<f64>>>, values: Vec<Vec<Vec<f64>>> }
+
+/// Whether the average goes up all but evenly everywhere, as it does with many rows. `reach` is how far it would get if it did. All places that fit are in one
+/// piece without dents, so it only has one top then.
+priv fn Places.straight(p: Places, which: u64, best: Averaged, middle: [f64], reach: f64) -> bool {
+    for k in 0..p.rows.len() { for i in 0..p.rows[k].len() {
+        let even = sum([best.up[j] * (p.rows[k][i][j] - middle[j]) for j in 0..middle.len()])
+        if !((p.values[k][i][which] - best.value - even).abs() <= 0.1 * reach.abs()) { return false }
+    } }
+    true
+}
+
+/// The furthest place that a search knows of, and whether it is an end: there, the data fit just well enough and the average gets no further nearby.
+priv struct End { along: Vec<f64>, value: f64, reached: bool }
+
+/// The highest average that a model gives whose signed root of the likelihood ratio is `edge`, or with that below 0 the lowest one. There the surprise and the
+/// average pull in opposite directions (Venzon and Moolgavkar), and Newton's method finds such a place in a few steps. An average that goes up and down again
+/// has several, and unless it is `straight` the search goes on from all the places `around` too, because the furthest end can be the one that the fewest lead to.
+priv fn Likelihood.furthest<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, move known: End, edge: f64, around: Places, which: u64, straight: bool) -> End {
+    let side = if edge > 0.0 { 1.0 } else { -1.0 }
+    let out = known
+    let starts: Vec<(f64, Vec<f64>)> = []
+    for k in 0..around.rows.len() {
+        let row = around.rows[k].view_of()
+        let values: Vec<f64> = [side * x[which] for x in around.values[k]]
+        // Only where it is as far as it gets in its row.
+        for i in 0..row.len() { if (i == 0 || values[i] >= values[i - 1]) && (i + 1 == row.len() || values[i] > values[i + 1]) { starts.push((-values[i], row[i].clone())) } }
+    }
+    starts.sort_by_key({ x => x.0 })
+    let climbed: Vec<f64> = [out.value]
+    for (_, start) in starts {
+        let (at, value) = r.climbed_from(s, of, start, edge, 10, 22, 1.0e-7)
+        // The same end again, unless it is a little further.
+        if (value - out.value) * side <= 1.0e-10 && climbed.any({ x => (x - value).abs() < 1.0e-6 }) { if straight && out.reached { break }; continue }
+        climbed.push(value)
+        let found = r.pulled(s, of, at, r.force_at(s, of, at), edge)
+        if found is .None && (value - out.value) * side > 0.0 {
+            // Where the average is all but flat, Newton's method only works from close by.
+            let (nearer, best) = r.climbed_from(s, of, at, edge, 0, 200, 1.0e-13)
+            found = r.pulled(s, of, nearer, r.force_at(s, of, nearer), edge)
+            if found is .None && (best - out.value) * side > 1.0e-9 { out = End { along: nearer, value: best, reached: false } }
+        }
+        if found is .Some(end) && (end.value - out.value) * side > (if out.reached { 0.0 } else { -1.0e-9 }) { out = end }
+    }
+    out
+}
+
+/// The end that is reached from the best model without a jump.
+priv fn Likelihood.staged<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, best: Averaged, edge: f64) -> End {
+    let toward = r.best.bends.solve(best.up)
+    let size = dot(best.up, toward).sqrt()
+    let stages: u64 = 1
+    while stages <= 64 {
+        // The place, and how strongly the average pulls there.
+        let (at, force) = (End { along: r.best.along.clone(), value: best.value, reached: false }, 0.0f64)
+        for k in 1..=stages {
+            let (now, last) = (edge * k.to_f64() / stages.to_f64(), edge * (k - 1).to_f64() / stages.to_f64())
+            // The first stage starts as if nothing bent any differently, and the others go on from the one before.
+            let start: Vec<f64> = if k == 1 { [at.along[j] + now / size * toward[j] for j in 0..toward.len()] } else { [r.best.along[j] + now / last * (at.along[j] - r.best.along[j]) for j in 0..toward.len()] }
+            force = if k == 1 { now / size } else { r.force_at(s, of, start) }
+            match r.pulled(s, of, start, force, now) { .Some(found) => { at = found }, .None => { at.reached = false; break } }
+        }
+        if at.reached && (at.value - best.value) * edge > 0.0 { return at }
+        stages *= 2
+    }
+    End { along: r.best.along.clone(), value: best.value, reached: false }
+}
+
+/// Rows of places to look at, each next to the one before, that all fit well enough. One goes around the best model in the directions that change an average
+/// most: what sets the two situations apart, and all logs going up together. Others go through it, with one number of the model at a time as low and as high
+/// as it gets. Then come rows past where
+/// the two situations are the same, with ever smaller steps, since an average that goes up and down does so near there. The last ones are single places in all
+/// directions and at several distances, always the same ones, for ends that none of the others lead to.
+priv fn Likelihood.places_around<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, edge: f64) -> Vec<Vec<Vec<f64>>> {
+    let many = r.best.along.len()
+    // What sets the situations apart in each log.
+    let apart: Vec<Vec<f64>> = []
+    let level = Vec.filled<f64>(many, 0.0)
+    for turn in s.turns {
+        let one = Vec.filled<f64>(many, 0.0)
+        for a in 0..turn.len() {
+            let (these, those) = (sum([row[a] for row in s.these]), sum([row[a] for row in s.those]))
+            for j in 0..many { one[j] += (these - those) * turn[a][j]; level[j] += (these + those) * turn[a][j] }
+        }
+        if !apart.any({ x => x == one }) { apart.push(move one) }
+    }
+    let contrast: Vec<f64> = [sum([x[j] for x in apart]) for j in 0..many]
+    let ways: Vec<Vec<f64>> = [w.clone() for w in [r.as_far_as(edge, contrast), r.as_far_as(edge, level)] if w.len() > 0]
+    let (ring, half): (Vec<Vec<f64>>, Vec<Vec<f64>>) = ([], [])
+    // Every log getting closer to 0, where chances are least extreme. The shape at the best model says little about that when its chances are near 0 or 1.
+    let full = r.edge_toward([-x for x in r.best.along], edge)
+    let shrunk: Vec<f64> = [full[j] - r.best.along[j] for j in 0..many]
+    for k in 0..AROUND {
+        let turn = std.f64.TAU * k.to_f64() / AROUND.to_f64()
+        let far = r.edge_toward([{ let x: f64 = 0.0; for w in 0..ways.len() { x += (if w == 0 { turn.cos() } else { turn.sin() }) * ways[w][j] }; x } for j in 0..many], edge)
+        half.push([0.5 * (r.best.along[j] + far[j]) for j in 0..many])
+        ring.push(move far)
+    }
+    let out: Vec<Vec<Vec<f64>>> = [ring, half]
+    for way in ways {
+        out.push([{
+            let turn = std.f64.TAU * k.to_f64() / AROUND.to_f64()
+            r.edge_toward([turn.cos() * shrunk[j] + turn.sin() * way[j] for j in 0..many], edge)
+        } for k in 0..AROUND])
+    }
+    for j in 0..many {
+        let one = Vec.filled<f64>(many, 0.0)
+        one[j] = 1.0
+        let way = r.as_far_as(edge, one)
+        if way.len() == 0 { continue }
+        out.push([r.edge_toward([-x for x in way], edge), r.edge_toward(way, edge)])
+    }
+    for one in apart {
+        let way = r.as_far_as(edge, one)
+        if way.len() == 0 { continue }
+        let (low, high) = (r.edge_toward([-x for x in way], edge), r.edge_toward(way, edge))
+        let (from, to, slope) = (dot(one, low), dot(one, high), dot(one, way))
+        let (steps, step): (Vec<f64>, f64) = ([], to - from)
+        for _ in 0..HALVINGS { steps.push(step); steps.push(-step); step *= 0.5 }
+        steps.sort()
+        let now = dot(one, r.best.along)
+        out.push([[r.best.along[j] + (x - now) / slope * way[j] for j in 0..many] for x in steps if x > from && x < to])
+    }
+    let rand = std.rand.seeded(1)
+    for k in 0..SCATTERED {
+        let one: Vec<f64> = [rand.normal() for _ in 0..many]
+        let part = (k % 4 + 1).to_f64() / 5.0
+        // As the numbers of the model go, and as the data lets them.
+        for way in [one.clone(), r.as_far_as(edge, one)] {
+            if way.len() == 0 { continue }
+            let far = r.edge_toward(way, edge)
+            out.push([[r.best.along[j] + part * (far[j] - r.best.along[j]) for j in 0..many]])
+        }
+    }
+    out
+}
+
+/// How far the edge should be in this direction, with everything else as it fits best. Nothing when it is no direction.
+priv fn Likelihood.as_far_as<O: Outcomes>(r: Likelihood<O>, edge: f64, toward: [f64]) -> Vec<f64> {
+    let step = r.best.bends.solve(toward)
+    let size = dot(toward, step).max(0.0).sqrt()
+    if size > 0.0 { [edge.abs() * x / size for x in step] } else { [] }
+}
+
+/// In how many directions around the best model those lie, and how often the steps get half as long.
+priv const AROUND: u64 = 12
+priv const HALVINGS: u64 = 12
+
+/// How many directions the scattered places have, each in two ways.
+priv const SCATTERED: u64 = 20
+
+/// How much more surprising the outcomes are here than at best.
+priv fn Likelihood.risen_at<O: Outcomes>(r: Likelihood<O>, along: [f64]) -> f64 {
+    let rows = r.outcomes.rows(logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart()))
+    let s = Sum.new()
+    for i in 0..rows.len() { s.push(rows[i].surprise); s.push(-r.best.each[i]) }
+    let total = s.total()
+    if total.is_finite() { total.max(0.0) } else { std.f64.INFINITY }
+}
+
+/// The last place on the way from the best model through where the edge should be that fits well enough, and never one beyond.
+priv fn Likelihood.edge_toward<O: Outcomes>(r: Likelihood<O>, way: [f64], edge: f64) -> Vec<f64> {
+    let want = edge.abs()
+    let (low, high, part): (f64, Option<f64>, f64) = (0.0, .None, 1.0)
+    for _ in 0..60u64 {
+        let root = (2.0 * r.risen_at([r.best.along[j] + part * way[j] for j in 0..way.len()])).sqrt()
+        if root <= want { low = part; if root >= 0.99 * want { break } } else { high = .Some(part) }
+        // The root is nearly a straight line.
+        let next = part * 0.997 * want / root
+        part = if high is .Some(h) { if root.is_finite() && next > low && next < h { next } else { 0.5 * (low + h) } } else if root > 0.0 { next.min(4.0 * part) } else { 4.0 * part }
+    }
+    [r.best.along[j] + low * way[j] for j in 0..way.len()]
+}
+
+/// A place that fits well enough where the average is further than at this one, as far as a few steps get.
+priv fn Likelihood.climbed_from<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, start: [f64], edge: f64, safe: u64, steps: u64, least: f64) -> (Vec<f64>, f64) {
+    let at = start.to_vec()
+    let value = s.value(r.outcomes, at, of)
+    let side = if edge > 0.0 { 1.0 } else { -1.0 }
+    for step in 0..steps {
+        // Where the average would be furthest if it went on as it does here. All that is between two places that fit does too.
+        let pull = s.at(r.outcomes, at, of, false).up
+        let logs = logs_of(r.shape.across, at, r.outcomes.count(), r.outcomes.apart())
+        let rows = r.outcomes.rows(logs)
+        // Where chances are near 0 or 1 the shape is all but flat, and a step by it goes far past the nearest top. So the first steps go by one that never is.
+        let bends = if step < safe { r.outcomes.safe_bends(r.shape.across, logs, rows) } else { r.outcomes.bends(r.shape.across, logs, rows) }
+        // Up the average as far as the surprise allows, by how that changes and bends here.
+        let (toward, back) = (bends.solve(pull), bends.solve(along_each(r.shape.across, [x.pull for x in rows])))
+        let size = dot(pull, toward)
+        let room = edge * edge - 2.0 * r.risen_at(at) + dot(along_each(r.shape.across, [x.pull for x in rows]), back)
+        if !(size > 0.0) || !size.is_finite() { break }
+        let force = side * (room.max(0.0) / size).sqrt()
+        let far = r.edge_toward([at[j] + force * toward[j] + back[j] - r.best.along[j] for j in 0..at.len()], edge)
+        let (part, before) = (1.0f64, value)
+        for _ in 0..8u64 {
+            let next: Vec<f64> = [at[j] + part * (far[j] - at[j]) for j in 0..at.len()]
+            let there = s.value(r.outcomes, next, of)
+            if (there - value) * side > 0.0 { at = next; value = there; break }
+            part *= 0.4
+        }
+        if (value - before).abs() < least { break }
+    }
+    (at, value)
+}
+
+/// How strongly the average has to pull to come closest to holding the surprise here.
+priv fn Likelihood.force_at<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, along: [f64]) -> f64 {
+    let rows = r.outcomes.rows(logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart()))
+    let (up, pull) = (along_each(r.shape.across, [x.pull for x in rows]), s.at(r.outcomes, along, of, false).up)
+    let across = r.best.bends.solve(pull)
+    -dot(up, across) / dot(pull, across)
+}
+
+/// Where the surprise is `edge * edge / 2` above the least, and `force` times the average pulls against it as much. Nothing when the search leads away.
+priv fn Likelihood.pulled<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, start: Vec<f64>, pull: f64, edge: f64) -> Option<End> {
+    let (along, force, many) = (start.clone(), pull, start.len())
+    let last = std.f64.INFINITY
+    for _ in 0..40u64 {
+        let logs = logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart())
+        let rows = r.outcomes.rows(logs)
+        let gone = Sum.new()
+        for i in 0..rows.len() { gone.push(rows[i].surprise); gone.push(-r.best.each[i]) }
+        if !gone.total().is_finite() { return .None }
+        let by = logs_of(r.shape.across, [along[j] - r.best.along[j] for j in 0..many], r.outcomes.count(), r.outcomes.apart())
+        let risen = r.outcomes.risen(r.best.logs, by) ?? gone.total()
+        let up = along_each(r.shape.across, [x.pull for x in rows])
+        let bends = r.outcomes.bends(r.shape.across, logs, rows)
+        let here = s.at(r.outcomes, along, of, true)
+        let table: Vec<Vec<f64>> = [[dot(bends.down[std.num.max(i, j)][..=std.num.min(i, j)], bends.down[std.num.min(i, j)]) - force * here.bend[i][j] for j in 0..many] for i in 0..many]
+        for i in 0..many { table[i].push(-here.up[i]); table[i].push(up[i] + force * here.up[i]) }
+        let line: Vec<f64> = [-x for x in up]
+        line.push(0.0)
+        line.push(0.5 * edge * edge - risen)
+        table.push(move line)
+        let step = eliminated(table) ?? return .None
+        // In errors, so that it doesn't depend on how large anything is.
+        let long = squares([sum([bends.down[k][i] * step[k] for k in i..many]) for i in 0..many]).sqrt()
+        if !long.is_finite() { return .None }
+        // A step much longer than the whole way is no better than a guess.
+        let part = (2.0 * edge.abs() / long).min(1.0)
+        for j in 0..many { along[j] += part * step[j] }
+        force += part * step[many]
+        if long <= 1.0e-9 * edge.abs() && (long >= 0.1 * last || long <= 1.0e-14 * edge.abs()) {
+            // Where the average is all but flat, a step can be short far from the edge.
+            return if force * edge > 0.0 && (2.0 * risen / (edge * edge) - 1.0).abs() < 1.0e-6 { .Some(End { value: s.value(r.outcomes, along, of), along, reached: true }) } else { .None }
+        }
+        last = long
+    }
+    .None
+}
+
+/// The solution of as many equations as there are unknowns, each a row that ends with what it comes to (Gauss, with the largest number first).
+priv fn eliminated(move table: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+    let n = table.len()
+    // Each row by its largest number, because one can be about something much larger than another.
+    for i in 0..n {
+        let most: f64 = 0.0
+        for j in 0..n { most = most.max(table[i][j].abs()) }
+        if !(most > 0.0) || !most.is_finite() { return .None }
+        for j in 0..=n { table[i][j] /= most }
+    }
+    for k in 0..n {
+        let top = k
+        for i in k + 1..n { if table[i][k].abs() > table[top][k].abs() { top = i } }
+        if table[top][k] == 0.0 { return .None }
+        if top != k { let (a, b) = (table[k].clone(), table[top].clone()); table[k] = b; table[top] = a }
+        for i in k + 1..n {
+            let by = table[i][k] / table[k][k]
+            if by != 0.0 { for j in k..=n { table[i][j] -= by * table[k][j] } }
+        }
+    }
+    let out = Vec.filled<f64>(n, 0.0)
+    for back in 0..n {
+        let i = n - 1 - back
+        out[i] = (table[i][n] - dot(table[i][i + 1..n], out[i + 1..])) / table[i][i]
+    }
+    .Some(out)
+}

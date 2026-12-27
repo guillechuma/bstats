@@ -219,6 +219,10 @@ pub fn OrderedRegression.chances_at(r: OrderedRegression, xs: [f64], level: f64 
     } for k in 0..=steps]
 }
 
+/// How much higher the chance of each category is on average, from the lowest up, when the rows have these values of the predictors rather than those, as in
+/// [[LogisticRegression.chance_difference]]. Together the differences are 0.
+pub fn OrderedRegression.chance_differences(r: OrderedRegression, these: [Vec<f64>], those: [Vec<f64>], level: f64 = 0.95) -> Vec<AverageDifference> fails { Error } { r.model.averaged(these, those, [k for k in 0..=r.starts.len()], level)? }
+
 /// Minus the log of the chance of yes, from the log of its odds.
 priv fn surprise_of_yes(log: f64) -> f64 { true.row(log).surprise }
 
@@ -257,4 +261,18 @@ pub fn OrderedRegression.steady_test(r: OrderedRegression, at: [u64]) -> StepSte
     }
     let (statistic, df) = (squares(up.view_of()[before..]), (at.len() * (steps - 1)).to_f64())
     StepSteadiness { method: .PetersonHarrell, p: dist.ChiSquared { df }.sf(statistic), statistic, df, n: r.n }
+}
+
+impl Chances for Steps {
+    /// The chance of being above the step below a category, without that of being above the next.
+    fn tilt(s: Steps, logs: [f64], of: u64, bent: bool) -> Tilt {
+        let pull = Vec.filled<f64>(s.steps, 0.0)
+        let bend: Vec<Vec<f64>> = if bent { [Vec.filled<f64>(s.steps, 0.0) for _ in 0..s.steps] } else { [] }
+        if of > 0 { let (p, b) = tilt_of(logs[of - 1]); pull[of - 1] = p; if bent { bend[of - 1][of - 1] = b } }
+        if of < s.steps { let (p, b) = tilt_of(logs[of]); pull[of] = -p; if bent { bend[of][of] = -b } }
+        Tilt { chance: if of == 0 { chance(-logs[0]) } else if of == s.steps { chance(logs[of - 1]) } else { chances_apart(logs[of - 1], logs[of]) }, pull, bend }
+    }
+    fn apart_by(s: Steps, these: [f64], those: [f64], of: u64) -> f64 {
+        (if of > 0 { chances_apart(these[of - 1], those[of - 1]) } else { 0.0 }) - (if of < s.steps { chances_apart(these[of], those[of]) } else { 0.0 })
+    }
 }

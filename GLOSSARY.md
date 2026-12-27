@@ -260,6 +260,10 @@ _Avoid_: Using it for a chance
 The odds in one case divided by those in another, such as between the rows of a table or for 1 more of a predictor. 1 is no difference.
 _Avoid_: Relative risk, which divides proportions
 
+**Difference in chances**:
+How much higher a chance is in one case than in another, in percentage points, averaged over all rows with everything else about them as it is. From 10% to 15% is 5 points, and not 50%. The same odds ratio is a small difference where a chance is near 0% or 100%, and a large one near 50%.
+_Avoid_: Risk difference, marginal effect
+
 **Count**:
 How many times something happened, as one value of an observation: 0, 1, 2 and on. The things that are counted are **events**.
 _Avoid_: Frequency

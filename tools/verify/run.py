@@ -30,7 +30,7 @@ PROGRAM = [
     "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp", "relate air.csv --column Ozone --column Solar.R --column Wind --column Temp --method spearman",
     "describe cars.csv --column mpg --by cyl --quantile 0.05 --quantile 0.95 --level 0.9 --geometric",
     "compare tooth.csv --value len --by supp --by dose", "compare tooth.csv --value len --by supp --by dose --group dose=2 --group dose=0.5 --method pooled",
-    "fit cars.csv --y vs --is 1 --x mpg --x am --category am --at mpg=20,am=0",
+    "fit cars.csv --y vs --is 1 --x mpg --x am --category am --at mpg=20,am=0 --difference am=0..1 --difference mpg=15..25",
     "check air.csv --value Ozone --by Month", "paired pairs.csv --before am --after vs --is 1",
     "fit tooth.csv --y len --x supp --x dose --interaction supp,dose --at supp=VC,dose=1.5",
     "fit tooth.csv --y len --x dose --x supp --category dose --interaction dose,supp",

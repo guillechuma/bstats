@@ -33,6 +33,7 @@ priv fn fit(t: Table, a: FitArgs) -> Report fails { Problem } {
         if a.category.contains(name) || !t.any_number(t.find(name, "--curve")?) { fail Problem { code: "conflicting_options", at: "--curve", message: "`$name` has names of groups, and a curve needs numbers", suggest: "leave out --curve ${word(name)}" } }
     }
     check_several(a)?
+    check_difference(a)?
     if a.r#is is .Some(_) && a.counts { fail Problem { code: "conflicting_options", at: "--counts", message: "--is is about a yes or no, and --counts about how often something happened", suggest: "leave out one of them" } }
     if a.of is .Some(of) {
         let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
@@ -275,6 +276,7 @@ priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i:
     if fewer < ROWS_EACH * m.coefficients.len() { r.note("few_rows", "there are only $fewer rows ${if hits * 2 <= n { "with" } else { "without" }} $what for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns") }
     note_not_corrected(mut r)
     note_curved(mut r, predictors, i, columns) { all => (try bstats.LogisticRegression.fit(all, [y > 0.5 for y in ys])).ok() }
+    differences(mut r, a, predictors, i, columns, [what]) { these, those => match (try m.chance_difference(these, those, a.level)) { .Ok(d) => .Ok([d]), .Err(e) => .Err(e) } }?
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), chance: .Some(m.chance_at(xs, a.level)?) } } catch { e => fail explained(e, "--at") })
     }
@@ -360,6 +362,7 @@ priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor],
     if m.n >= 10 && m.dispersion > 1.5 && off[most] > 0.5 * bstats.sum(off) { r.note("one_row", "row ${file_rows[most]} alone makes most of the dispersion: it has ${given(ys[most])} of ${given(all[most])}, and the model gives ${percent(chances[most])}", "check that row. If it is right, a straight relation may not fit") }
     note_not_corrected(mut r)
     note_curved(mut r, predictors, i, columns) { more => (try bstats.ProportionRegression.fit(more, hits, trials, spread)).ok() }
+    differences(mut r, a, predictors, i, columns, [what]) { these, those => match (try m.proportion_difference(these, those, a.level)) { .Ok(d) => .Ok([d]), .Err(e) => .Err(e) } }?
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), proportion: .Some(m.proportion_at(xs, a.level)?), of: "${a.y} of $of" } } catch { e => fail explained(e, "--at") })
     }

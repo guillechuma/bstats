@@ -485,6 +485,11 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
     if l.fits_all() {
         // Nothing left inside subjects can suit the data even better, or as well. Then there is no telling chance from the rest.
         caught.push((surprise, top.at.clone()))
+        // That can take a base and slopes that all but cancel out, which no start from the net leads to. So others have them go together in all ways.
+        if l.own > 1 {
+            let rand = std.rand.seeded(1)
+            for _ in 0..(if l.tall <= CLOSELY { TOGETHER } else { TOGETHER / 5 }) { caught.push((0.0, [rand.normal() for _ in 0..many])) }
+        }
         for (_, start) in caught {
             let (so, t) = l.climbed(inside_of(start, FEW_DIGITS), b, true)
             if l.weighed(l.variances(t.at), none, 1).left < 1.001 * open {
@@ -498,6 +503,9 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
     }
     top.variances
 }
+
+/// From how many places with a base and slopes that go together the search for nothing left inside subjects starts.
+priv const TOGETHER: u64 = 40
 
 /// A variance inside subjects as small as this next to that of the data goes on to 0. Smaller ones leave too few digits to compare.
 priv const NOTHING: f64 = 1.0e-14

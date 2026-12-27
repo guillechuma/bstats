@@ -191,6 +191,7 @@ priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: 
     }
     if unknown.len() > 0 { r.note("steady_unknown", "there is too little data to tell if the odds ratio of ${listed(unknown)} is the same at every step of `${a.y}`, which --ordered takes for granted", "") }
     note_curved(mut r, predictors, i, columns) { all => (try bstats.OrderedRegression.fit(all, s.of)).ok() }
+    differences(mut r, a, predictors, i, columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?
     sorts_at(mut r, a, s, predictors, i, m.coefficients.len()) { xs => try m.chances_at(xs, a.level) }?
 }
 
@@ -231,6 +232,7 @@ priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor],
     note_curved(mut r, predictors, .None, columns) { all => match (try bstats.CategoryRegression.fit(all, s.of)) { .Ok(whole) => .Some(Rather { m: whole, of: 1 }), .Err(_) => .None } }
     // Curves don't work here yet.
     for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--is with one of the categories instead of --several takes --curve" } }
+    differences(mut r, a, predictors, .None, columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?
     sorts_at(mut r, a, s, predictors, .None, columns.len()) { xs => try m.chances_at(xs, a.level) }?
 }
 

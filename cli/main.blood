@@ -51,6 +51,7 @@ Examples (from the repository root):
   bstats fit examples/penguins.csv --y sex --is male --x bill_depth_mm --x species --at bill_depth_mm=18,species=Adelie
   bstats fit examples/penguins.csv --y body_mass_g --x sex --x flipper_length_mm --interaction sex,flipper_length_mm
   bstats fit examples/relief.csv --y relief --ordered none,some,full --x treatment --x age --reference treatment=placebo --at treatment=tablet,age=50
+  bstats fit examples/relief.csv --y relief --is full --x treatment --x age --reference treatment=placebo --difference treatment --difference age=40..60
   bstats fit examples/penguins.csv --y species --several --x flipper_length_mm --x bill_length_mm --reference species=Chinstrap --at flipper_length_mm=200,bill_length_mm=45
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no --spread negative-binomial
@@ -284,6 +285,7 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
     @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one, also of y with --several. The first in the data unless given") pub reference: Vec<str>
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>
+    @cli.Command(value_name: "COLUMN[=FROM..TO]", help: "For a chance: by how many percentage points this --x changes it, averaged over all rows, such as treatment, treatment=placebo..tablet or age=40..60. Can be repeated") pub difference: Vec<str>
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(value_name: "NUMBER", help: "With --bayes, for a line: give the probability of a change no larger than this for 1 more of x, either way, which is the largest that doesn't matter") pub margin: Option<f64>
     @cli.Command(help: "For a line with one --x, or with --counts for the rates of groups: say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
