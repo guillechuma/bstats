@@ -161,6 +161,7 @@ priv fn Given.whole(mut a: Given, x: Option<u64>, option: str, most: u64) -> u64
 }
 
 priv fn look_up(a: DistArgs, json: bool) -> str fails { Problem } {
+    if a.random is .Some(n) { if n > MOST_RANDOM { fail Problem { code: "out_of_range", at: "--random", message: "$n has to be at most $MOST_RANDOM", suggest: "`draw` in the library has no limit. See `bstats guide library`" } } }
     let q = Given { shown: [], options: [] }
     let found = match a.name {
         .Normal => ask(bstats.dist.Normal { mean: q.take(a.mean, "--mean", .Some(0.0))?, sd: q.above_zero(a.sd, "--sd", .Some(1.0))? }, a)?
@@ -219,10 +220,9 @@ priv fn name_of(d: DistName) -> str {
 priv fn started(mean: Option<f64>, variance: Option<f64>, a: DistArgs) -> LookedUp fails { Problem } {
     if a.p is .Some(p) { if !(p >= 0.0 && p <= 1.0) { fail Problem { code: "out_of_range", at: "--p", message: "${given(p)} has to be from 0 to 1" } } }
     if a.at is .Some(x) { if !x.is_finite() { fail Problem { code: "out_of_range", at: "--at", message: "$x is not a finite number" } } }
-    if a.random is .Some(n) { if n > MOST_RANDOM { fail Problem { code: "out_of_range", at: "--random", message: "$n has to be at most $MOST_RANDOM", suggest: "`draw` in the library has no limit. See `bstats guide library`" } } }
     let out = LookedUp { distribution: "", parameters: [], x: a.at, p: a.p }
     if mean is .Some(m) && m.is_finite() { out.mean = .Some(m) } else { out.notes.push(Problem { code: "no_mean", message: "the tails are so long that there is no finite mean" }) }
-    if variance is .Some(v) && v.is_finite() { out.sd = .Some(v.sqrt()) } else { out.notes.push(Problem { code: "no_sd", message: "the tails are so long that there is no finite standard deviation" }) }
+    if variance is .Some(v) && v.is_finite() { out.sd = .Some(v.sqrt()) } else { out.notes.push(Problem { code: "no_sd", message: if variance is .Some(_) && !(a.name is .T | .F) { "the standard deviation squared is too large for a number" } else { "the tails are so long that there is no finite standard deviation" } }) }
     if a.random is .Some(_) { out.seed = .Some(a.seed ?? 1) }
     out
 }
@@ -230,7 +230,7 @@ priv fn started(mean: Option<f64>, variance: Option<f64>, a: DistArgs) -> Looked
 /// A quantile or a random value that is there but too large for a number.
 priv fn LookedUp.checked(move out: LookedUp) -> LookedUp fails { Problem } {
     if out.density is .Some(d) && !d.is_finite() { out.density = .None; out.notes.push(Problem { code: "no_density", message: "the density is infinite here" }) }
-    if out.quantile is .Some(q) && !q.is_finite() { out.quantile = .None; out.notes.push(Problem { code: "no_quantile", message: "there is no finite value with this probability below it" }) }
+    if out.quantile is .Some(q) && !q.is_finite() { out.quantile = .None; out.notes.push(Problem { code: "no_quantile", message: "the value with this probability below it is infinite, or too large for a number" }) }
     if !out.random.all({ x => x.is_finite() }) { fail Problem { code: "extreme", at: "--random", message: "some of the values are too large for a number" } }
     out
 }

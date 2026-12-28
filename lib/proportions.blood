@@ -3,6 +3,7 @@ namespace bstats
 
 priv fn check_hits(hits: u64, n: u64) fails { Error } {
     if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    check_many(n)?
     if hits > n { fail .OutOfRange { name: "hits", value: hits.to_f64(), low: 0.0, high: n.to_f64() } }
 }
 
@@ -66,6 +67,7 @@ priv fn as_unlikely(d: dist.Binomial, k: u64) -> f64 {
 /// p-value takes the proportions to be equal, so `against` has to stay 0.
 pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
+    check_many(n_b)?
     let a = wilson_interval(hits_a, n_a, o)?
     let (na, nb) = (n_a.to_f64(), n_b.to_f64())
     let (pa, pb) = (hits_a.to_f64() / na, hits_b.to_f64() / nb)
@@ -92,6 +94,7 @@ pub fn proportion_change_test(gained: u64, lost: u64, n: u64, o: TestOptions = T
     check_share("level", o.level)?
     if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
     if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    check_many(n)?
     if gained > n || lost > n - gained { fail .OutOfRange { name: "gained + lost", value: gained.to_f64() + lost.to_f64(), low: 0.0, high: n.to_f64() } }
     let changed = gained + lost
     // Without a difference, everyone who changed was as likely to go either way.

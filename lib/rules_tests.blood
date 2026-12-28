@@ -1508,3 +1508,16 @@ test "mixtures that aren't there say so" {
     let two: Vec<f64> = [if i % 2 == 0 { 1.0 } else { 2.0 } for i in 0..20u64]
     assert (try dist.Mixture.fit(two, 2)) is .Err(.NotApart) && (try dist.Mixture.fit(two, 2, .Same)) is .Err(.NotApart) && dist.mixtures(two)?.len() == 1
 }
+
+test "counts that no number can hold are refused" {
+    let most = 18446744073709551615u64
+    assert (try proportion_test(1, most, 0.5)) is .Err(.Extreme) && (try proportion_difference_test(most, most, most, most)) is .Err(.Extreme) && (try proportion_difference_test(1, 2, most, most)) is .Err(.Extreme)
+    assert (try proportion_change_test(1, 2, most)) is .Err(.Extreme) && (try fisher_test(TwoByTwo { a: most, b: most, c: 1, d: 1 })) is .Err(.Extreme)
+    assert (try Crosstab.from_counts([[most, 1], [1, most]])) is .Err(.Extreme) && (try Crosstab.from_counts([[1, 1], [1, 1000000000000000]])) is .Err(.Extreme)
+    assert (try proportion_difference_posterior(most, most, most, most)) is .Err(.Extreme) && (try proportion_difference_posterior(1, 2, 2, most)) is .Err(.Extreme)
+}
+
+test "a range says when it doesn't hold its own end" {
+    let says = Error.OutOfRange { name: "level", value: 1.0, low: 0.0, high: 1.0 }.message()
+    assert says.contains("without 1.0 itself") && !Error.OutOfRange { name: "level", value: 2.0, low: 0.0, high: 1.0 }.message().contains("itself")
+}

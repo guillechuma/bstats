@@ -424,12 +424,27 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let i: u64 = 1
         while std.sys.Env.arg(i) is .Some(word) { if word == "--json" { json = true }; i += 1 }
         if json { std.sys.Stdio.write_out("${std.json.encode(Failure { errors: [p] })}\n")? } else {
-            std.sys.Stdio.eprintln(problem_text("error", p))
+            std.sys.Stdio.eprintln(harmless(problem_text("error", p)))
             std.sys.Stdio.eprintln("`bstats guide choose` lists the commands with examples.")
         }
         return code
     } }
     run(args)?
+}
+
+/// Text without what a terminal would obey instead of show: names and cells come from files, which anyone can have written.
+priv fn harmless(text: str) -> str {
+    let out = std.text.Builder.new()
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let code = c.c
+        // Control codes other than a new line, and marks that turn the direction of the text around.
+        let obeyed = (code < 32 && code != 10) || (code >= 127 && code < 160) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+        out.push_str(if obeyed { "\u{FFFD}" } else { text[at..at + c.len] })
+        at += c.len
+    }
+    out.finish()
 }
 
 /// Runs one command. Returns the exit code.
@@ -455,11 +470,11 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     }
     let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
         if json { (std.json.encode(Failure { errors: [p.clone()] }), 1) } else {
-            std.sys.Stdio.eprintln(problem_text("error", p))
+            std.sys.Stdio.eprintln(harmless(problem_text("error", p)))
             return 1
         }
     } }
-    std.sys.Stdio.write_out("$text\n")?
+    std.sys.Stdio.write_out("${if json { text } else { harmless(text) }}\n")?
     code
 }
 
@@ -527,6 +542,11 @@ priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
 priv fn load(path: str, conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let data = try {
         if path == "-" { std.sys.Stdio.read_all_bytes(1 << 32)?.view_of().to_vec() } else { std.sys.Fs.read(path)? }
-    } catch { _ => fail Problem { code: "cannot_read", message: "can't read `$path`", suggest: "check the path and its permissions" } }
+    } catch { e => fail match e.kind {
+        .NotFound | .NotDir => Problem { code: "cannot_read", message: "there is no file `$path`", suggest: "check the path" }
+        .IsDir => Problem { code: "cannot_read", message: "`$path` is a folder", suggest: "give a file in it" }
+        .Denied | .NotPermitted => Problem { code: "cannot_read", message: "there is no permission to read `$path`", suggest: "check its permissions" }
+        _ => Problem { code: "cannot_read", message: "can't read `$path`. It may be too large, or not a file", suggest: "check that it is a file of less than 4 GB" }
+    } }
     Table.parse(data)?.only(conditions)?
 }

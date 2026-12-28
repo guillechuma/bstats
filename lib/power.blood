@@ -51,7 +51,7 @@ pub fn groups_power(means: [f64], sd: f64, n: u64, level: f64 = 0.95) -> f64 fai
     let m = Moments.from_slice(means)?
     let effect = (m.m2 / sd / sd).sqrt()
     if !(effect <= LARGEST) { fail .OutOfRange { name: "effect", value: effect, low: 0.0, high: LARGEST } }
-    let (df1, df2) = ((means.len() - 1).to_f64(), (means.len() * (n - 1)).to_f64())
+    let (df1, df2) = ((means.len() - 1).to_f64(), means.len().to_f64() * (n - 1).to_f64())
     let limit = dist.FisherF { df1, df2 }.upper_quantile(1.0 - level)
     dist.NoncentralF { df1, df2, shift: effect * effect * n.to_f64() }.sf(limit).min(1.0)
 }

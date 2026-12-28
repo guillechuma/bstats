@@ -74,9 +74,17 @@ priv fn check_for_bayes(a: FitArgs) fails { Problem } {
 }
 
 /// Counts and what they are for, before anything is worked out from them.
+/// Above this, a number can't hold every count.
+priv const MOST_COUNTED: f64 = 1.0e15
+
 priv fn check_counts(a: FitArgs, ys: [f64], per: [f64]) fails { Problem } {
-    for y in ys { if !is_count(y) { fail Problem { code: "not_counts", at: "--counts", message: "`${a.y}` has ${given(y)}, and counts are whole numbers from 0", suggest: "leave out --counts. For a rate, give the count as --y and what it is for as --per" } } }
+    for y in ys { if !is_count(y) { fail Problem { code: "not_counts", at: "--counts", message: "`${a.y}` has ${given(y)}, and counts are whole numbers from 0", suggest: "leave out --counts. For a rate, give the count as --y and what it is for as --per" } }; if y > MOST_COUNTED { fail explained(.Extreme { low: 0.0, high: y }, "--y") } }
     for x in per { if x <= 0.0 { fail Problem { code: "out_of_range", at: "--per", message: "`${a.per ?? ""}` has ${given(x)}, and a count needs a time or an amount above 0", suggest: "empty those cells to leave the rows out" } } }
+}
+
+/// The problem that nothing is left over to judge by.
+priv fn gives_exactly(y: str, what: str, check: str) -> Problem {
+    Problem { code: "no_spread", at: "--x", message: "$what, so there is nothing to judge their errors by", suggest: "check that $check `$y` in another form" }
 }
 
 /// One number: a straight line.
@@ -89,6 +97,7 @@ priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
     note_kind(mut r, a.y, b.y)
     note_wait(mut r, t, a.y, .None)
     let l = try { bstats.Line.fit(b.x, b.y)? } catch { e => fail explained(e, "--x") }
+    if l.residual_sd <= 0.0 { fail if b.y.all({ v => v == b.y[0] }) { Problem { code: "no_spread", at: "--y", message: "`${a.y}` is ${given(b.y[0])} in every row that is used, so there is nothing to predict", suggest: "check that this is the right column" } } else { gives_exactly(a.y, "`$x` gives `${a.y}` exactly", "it isn't") } }
     let f = try { l.slope_test(level: if a.bayes { 0.95 } else { a.level })? } catch { e => fail explained(e, "--y") }
     r.line = .Some(LineModel { slope: l.slope, intercept: l.intercept, residual_sd: l.residual_sd, r_squared: l.r_squared, n: l.n, mean_x: l.mean_x, mean_y: l.mean_y, sum_of_squares_x: l.sum_of_squares_x })
     if a.bayes { believed_slope(mut r, a, l, x)? } else { r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: tested(f), p_adjusted: .None }) }
@@ -205,7 +214,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
     let m = try { bstats.Regression.fit(columns, ys)? } catch {
         e => fail not_fitted(e, predictors, i, columns.len())
     }
-    if m.residual_sd <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    if m.residual_sd <= 0.0 { fail gives_exactly(a.y, "these columns give `${a.y}` exactly", "none of them is") }
     let says = Wording { number: "Change in ${a.y} for each 1 of", groups: "Difference in ${a.y} by", to: "minus", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "" }
     answer(mut r, a, m, says, predictors, i)?
     if m.coefficients.len() > 1 {
@@ -306,7 +315,7 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
     } else {
         let spread: bstats.CountSpread = if a.spread is .Poisson { .Poisson } else { .Measured }
         let m = try { bstats.PoissonRegression.fit(ask.columns, counts, per, spread)? } catch { e => fail no_rates(e, a, ask) }
-        if a.spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+        if a.spread is .Measured && m.dispersion <= 0.0 { fail gives_exactly(a.y, "these columns give `${a.y}` exactly", "none of them is") }
         rates_from(mut r, a, m, ask)?
         r.poisson = .Some(PoissonModel { events: m.events, n: m.n, per: ask.unit.clone(), intercept: at_zero(m.intercept, m.coefficients, ask.predictors, ask.i), r_squared: m.r_squared, dispersion: m.dispersion, df: m.df })
         if a.spread is .Measured && varies_less(m.dispersion, m.df) { r.note("less_spread", "counts vary only ${short(m.dispersion)} times as much as independent events would by chance alone, which makes these p-values low. That is rare in real data, unless counts were averaged, rounded or copied", "check where `${a.y}` comes from. --spread poisson is more careful here") }
@@ -342,7 +351,7 @@ priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor],
         e => fail not_fitted(e, predictors, i, columns.len())
     }
     if spread is .Measured && (for row in 0..ys.len() { if ys[row] * all[0] != ys[0] * all[row] { break false } } else { true }) { fail Problem { code: "no_spread", at: "--y", message: "$what is ${percent(ys[0] / all[0])} in every row, so there is nothing to compare", suggest: "check that these are the right columns" } }
-    if spread is .Measured && m.dispersion <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give the proportion exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    if spread is .Measured && m.dispersion <= 0.0 { fail gives_exactly(a.y, "these columns give the proportion exactly", "none of them is") }
     let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "Any difference in the odds of $what", of: what.clone(), ratio: "odds ratio" }
     answer(mut r, a, m, says, predictors, i)?
     let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
@@ -373,7 +382,7 @@ priv fn amounts(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<In
     let low = ys.filter({ y => y <= 0.0 })
     if low.len() > 0 { fail Problem { code: "not_amounts", at: "--amounts", message: "`${a.y}` is ${if low.contains(0.0f64) { "0" } else { given(low[0]) }} ${if low.len() == 1 { "in 1 row" } else { "or below in ${low.len()} rows" }}, and nothing is a number of times higher than that", suggest: if low.all({ y => y == 0.0 }) { "--where ${quoted("${a.y}>0")} for how high it is when there is any, and --is 0 instead of --amounts for how often there is none" } else { "leave out --amounts" } } }
     let m = try { bstats.GammaRegression.fit(columns, ys)? } catch { e => fail not_fitted(e, predictors, i, columns.len()) }
-    if m.variation <= 0.0 { fail Problem { code: "no_spread", at: "--x", message: "these columns give `${a.y}` exactly, so there is nothing to judge their errors by", suggest: "check that none of them is `${a.y}` in another form" } }
+    if m.variation <= 0.0 { fail gives_exactly(a.y, "these columns give `${a.y}` exactly", "none of them is") }
     let says = Wording { number: "Mean ratio of ${a.y} for each 1 more of", groups: "Mean ratio of ${a.y} by", to: "against", any: "Any difference in the mean of ${a.y}", of: a.y.clone(), ratio: "mean ratio" }
     answer(mut r, a, m, says, predictors, i)?
     let found = try { m.overall_test()? } catch { e => fail explained(e, "--x") }
@@ -771,8 +780,6 @@ priv fn parted(text: str, predictors: [Predictor]) -> Vec<str> {
     out
 }
 
-/// What each `--at` asks for: the values in `age=40,sex=f`, one for each coefficient. A piece without `=` belongs to the one before it, for
-/// groups with a comma in their name.
 /// The different values, in order.
 priv fn different(xs: [f64]) -> Vec<f64> {
     let s = (try bstats.Sorted.from_slice(xs)).ok() ?? return []

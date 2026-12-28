@@ -324,7 +324,7 @@ priv fn RatePrior.after(p: RatePrior, events: u64, exposure: f64) -> dist.Gamma 
 ///     bstats.rate_posterior(12, 340.0, against: .Some(0.05))?.sides
 pub fn rate_posterior(events: u64, exposure: f64, options: RateBeliefs = RateBeliefs {}) -> Posterior fails { Error } {
     let o = options.checked([exposure])?
-    if events > MOST_EVENTS { fail .Extreme { low: 0.0, high: events.to_f64() } }
+    check_many(events)?
     let known = o.prior.after(events, exposure)
     let factor: Option<BayesFactor> = if o.against is .Some(r) && o.prior.exposure > 0.0 { .Some(factor_of(o.prior.after(0, 0.0).ln_density(r) - known.ln_density(r))) } else { .None }
     posterior(known, 0.0, .Rate, .Rate(o.prior), events.to_f64() / exposure, o.level, o.against, .None, factor, events)?
@@ -337,7 +337,7 @@ pub fn rate_posterior(events: u64, exposure: f64, options: RateBeliefs = RateBel
 pub fn rate_ratio_posterior(events_a: u64, exposure_a: f64, events_b: u64, exposure_b: f64, options: RateBeliefs = RateBeliefs {}) -> Posterior fails { Error } {
     let o = options.checked([exposure_a, exposure_b])?
     if o.against is .Some(r) { fail .OutOfRange { name: "against", value: r, low: 1.0, high: 1.0 } }
-    for e in [events_a, events_b] { if e > MOST_EVENTS { fail .Extreme { low: 0.0, high: e.to_f64() } } }
+    for e in [events_a, events_b] { check_many(e)? }
     let (a, b) = (o.prior.after(events_a, exposure_a), o.prior.after(events_b, exposure_b))
     let factor: Option<BayesFactor> = if o.prior.exposure > 0.0 {
         let both = o.prior.after(events_a + events_b, exposure_a + exposure_b)

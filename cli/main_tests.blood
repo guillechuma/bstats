@@ -1413,3 +1413,47 @@ test "a prior that only just moves the interval is no other conclusion" {
         assert bstats_with(ask.split(" "))?.1.contains("The data is 17.26 times as probable with")
     }
 }
+
+test "a file can't send commands to the terminal" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("e.csv", std.bytes.of_str("v,g\n1,\u{1B}[31mred\n2,\u{1B}[31mred\n3,b\u{202E}\n5,b\u{202E}\n"))?
+        std.sys.Stdio.Capture.set_tty(true)
+        let (_, text) = bstats_with(["compare", "e.csv", "--value", "v", "--by", "g"])?
+        assert text.contains("\u{FFFD}[31mred minus b\u{FFFD}") && !text.contains("\u{1B}") && !text.contains("\u{202E}")
+        let _ = bstats_with(["compare", "e.csv", "--value", "\u{1B}[2J", "--by", "g"])?
+        assert !std.sys.Stdio.Capture.stderr_text()?.contains("\u{1B}")
+        // JSON keeps the name as it is, and escapes it.
+        std.sys.Stdio.Capture.set_tty(false)
+        assert bstats_with(["compare", "e.csv", "--value", "v", "--by", "g"])?.1.contains(r"\u001b[31mred")
+    }
+}
+
+test "a p-value and an interval that disagree say so" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("p.csv", std.bytes.of_str("v\n1\n1\n1\n1\n1\n0\n0\n0\n"))?
+        let cells = "g,o\n"
+        for (row, n) in [("a,x", 5u64), ("a,y", 8), ("b,x", 9), ("b,y", 2)] { for _ in 0..n { cells.push("$row\n") } }
+        std.sys.Fs.write("f.csv", std.bytes.of_str(cells))?
+        assert bstats_with("proportion p.csv --value v --is 1 --against 0.3".split(" "))?.1.contains("p_and_interval_differ")
+        assert !bstats_with("proportion p.csv --value v --is 1 --against 0.5".split(" "))?.1.contains("p_and_interval_differ")
+        assert bstats_with("crosstab f.csv --rows g --columns o --method fisher".split(" "))?.1.contains("p_and_interval_differ")
+    }
+}
+
+test "a refusal gives the real reason" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("l.csv", std.bytes.of_str("x,y,k,c\n1,2,5,1000000000000000000\n2,4,5,2\n3,6,5,3\n4,8,5,4\n"))?
+        std.sys.Fs.write("cr.csv", std.bytes.of_str("a,b\r1,2\r"))?
+        std.sys.Fs.write("none.csv", std.bytes.of_str("a,,\n1,2,3\n"))?
+        for (ask, want) in [
+            ("power compare --difference 1 --sd 1 --n 18446744073709551615", "has to be at most 1000000000000"), ("power compare --mean 1 --mean 2 --mean 3 --sd 1 --n 9223372036854775808", "has to be at most")
+            ("power compare --difference 1e-9 --sd 1", "takes more than 1000000000000"), ("power compare --difference 1 --sd 1 --tail less", "--tail points the other way"), ("power compare --difference 0 --sd 1", "no difference to find")
+            ("dist hypergeometric --marked 5 --others 5 --taken 5 --random 18446744073709551615", "has to be at most 100000"), ("fit l.csv --x x --y y", "`x` gives `y` exactly"), ("fit l.csv --x x --y k", "`k` is 5 in every row")
+            ("fit l.csv --x x --y c --counts", r#""at":"--y""#), ("describe cr.csv", "carriage return"), ("describe none.csv", "columns 2 and 3 have no name"), ("describe other.csv", "there is no file")
+        ] {
+            let (code, out) = bstats_with(ask.split(" "))?
+            assert code == 1 && out.contains(want)
+        }
+        assert bstats_with("dist normal --sd 1e160".split(" "))?.1.contains("squared is too large")
+    }
+}

@@ -16,6 +16,8 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
         let wide = data.len() > 1 && ((data[0] == 0xff && data[1] == 0xfe) || (data[0] == 0xfe && data[1] == 0xff))
         fail Problem { code: "not_utf8", message: if wide { "the file is UTF-16, and this reads UTF-8" } else { "line $line has letters that are not UTF-8" }, suggest: "save it as UTF-8, or: iconv -f ${if wide { "UTF-16" } else { "WINDOWS-1252" }} -t UTF-8 FILE | bstats COMMAND -" }
     } }
+    // Old programs for the Mac end lines like this, which would make all of the file its header.
+    if std.bytes.find_byte_opt(data, '\n') is .None && std.bytes.find_byte_opt(data, '\r') is .Some(_) { fail Problem { code: "unreadable_data", message: "the lines end in a carriage return without a line feed", suggest: "tr '\\r' '\\n' < FILE | bstats COMMAND -" } }
     let options = csv.Options { delimiter: delimiter_of(data) }
     let cursor = csv.Cursor.new(csv.bom_len(data), 1)
     let spans: Vec<csv.FieldSpan> = []
@@ -27,9 +29,14 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
         if table.names.len() == 0 {
             blank = 0
             table.names = [text_of(data, s) for s in spans]
-            for i in 0..table.names.len() { for j in 0..i { if table.names[i] == table.names[j] {
-                fail Problem { code: "duplicate_column", message: "two columns are called `${table.names[i]}`", suggest: "rename one of them" }
-            } } }
+            let first: Map<str, u64> = Map.new()
+            for i in 0..table.names.len() {
+                let name = table.names[i].clone()
+                if first.lookup(name) is .Some(j) {
+                    fail Problem { code: "duplicate_column", message: if name == "" { "columns ${j + 1} and ${i + 1} have no name in the first line" } else { "columns ${j + 1} and ${i + 1} are both called `$name`" }, suggest: if name == "" { "give them names" } else { "rename one of them" } }
+                }
+                first.insert(name, i)
+            }
             continue
         }
         if table.names.len() == 1 { for _ in 0..blank { table.cells.push(""); table.rows += 1 } }

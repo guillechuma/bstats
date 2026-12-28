@@ -229,6 +229,9 @@ pub fn beta_tails(a: f64, b: f64, x: f64, y: f64) -> Tails requires a > 0.0 && b
     }
 }
 
+/// The lower part of [[beta_tails]] for an x so close to 0 that only its log fits in a number.
+fn beta_far_below(a: f64, b: f64, ln_x: f64) -> f64 requires a > 0.0 && b > 0.0 { (a * ln_x - a.ln() - ln_beta(a, b)).exp().min(1.0) }
+
 /// From here on the series below would need very many terms, and Temme's expansion needs very few.
 priv const ALMOST_NORMAL: f64 = 1.0e9
 

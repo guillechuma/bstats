@@ -95,7 +95,7 @@ fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
         if x <= 0.0 { fail .OutOfRange { name: "exposure", value: x, low: 0.0, high: TO_SQUARE } }
         if x < 1.0 / TO_SQUARE { fail .Extreme { low: x, high: x } }
     }
-    for c in counts { if c > MOST_EVENTS { fail .Extreme { low: 0.0, high: c.to_f64() } } }
+    for c in counts { check_many(c)? }
     let ys: Vec<Count> = [Count { events: counts[i].to_f64(), log_exposure: if exposure.len() > 0 { exposure[i].ln() } else { 0.0 } } for i in 0..n]
     let events = sum([y.events for y in ys])
     if !(events > 0.0) { fail .NoSpread }
@@ -104,9 +104,6 @@ fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
 
 /// The log of the chance of independent events when every average is equal to its count, which is the most it can be.
 fn most_log(ys: [Count]) -> f64 { sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) }
-
-/// Above this, a number can't hold every count.
-const MOST_EVENTS: u64 = 1000000000000000
 
 priv fn PoissonRegression.method(r: PoissonRegression) -> Method { if r.spread is .Measured { .QuasiPoisson } else { .Poisson } }
 

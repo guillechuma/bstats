@@ -125,7 +125,7 @@ pub struct Told {
 }
 
 priv fn tested(f: bstats.Finding) -> Told {
-    Told { method: f.method, measure: f.measure, estimate: f.estimate, p: .Some(f.p), against: .Some(f.against), tail: .Some(f.tail), statistic: .Some(f.statistic), df: f.df, effect: f.effect, n: f.n }
+    Told { method: f.method, measure: f.measure, estimate: f.estimate, p: .Some(f.p), against: .Some(f.against), tail: .Some(f.tail), statistic: if f.statistic.is_finite() { .Some(f.statistic) } else { .None }, df: f.df, effect: f.effect, n: f.n }
 }
 
 priv fn only_estimated(f: bstats.Finding) -> Told {

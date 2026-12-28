@@ -74,7 +74,8 @@ priv fn survival(t: Table, a: SurvivalArgs) -> Report fails { Problem } {
             if found.df < (all.len() - 1).to_f64() { r.note("not_all_compared", "some groups were never waiting at the same event as another one${if inside != "" { " of the same `${a.within ?? ""}`" } else { "" }}, so the p-value for all at once is not about them", "") }
             if few.len() > 0 { r.note("few_events", "the p-value for all groups at once is rough, because fewer than ${given(EVENTS_EACH)} events were to be expected in ${listed(few)}", "") }
         }
-        .Err(_) => r.note("no_overall", "the groups can't be compared, because at every event only one of them was still waiting", "")
+        .Err(.NoSpread) => r.note("no_overall", "the groups can't be compared all at once, because at every event only one of them was still waiting, or everyone who still was had it at the same time", "")
+        .Err(e) => fail explained(e, "--by")
     }
     pairs_of_waits(mut r, a, e.what, groups, all)?
     r

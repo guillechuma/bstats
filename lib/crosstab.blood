@@ -22,9 +22,11 @@ pub fn Crosstab.from_counts(move counts: Vec<Vec<u64>>) -> Crosstab fails { Erro
     for row in counts {
         if row.len() != wide { fail .UnequalLengths { left: wide, right: row.len() } }
         let total: u64 = 0
+        for x in row { check_many(x)? }
         for c in 0..wide { total += row[c]; column_totals[c] += row[c] }
         row_totals.push(total)
         n += total
+        check_many(n)?
     }
     if row_totals.contains(0) || column_totals.contains(0) { fail .NoSpread }
     Crosstab { counts: move counts, row_totals: move row_totals, column_totals: move column_totals, n }
@@ -76,6 +78,7 @@ pub struct TwoByTwo { pub a: u64, pub b: u64, pub c: u64, pub d: u64 }
 pub fn fisher_test(t: TwoByTwo, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
     check_share("level", o.level)?
     if o.against != 0.0 && o.against != 1.0 { fail .OutOfRange { name: "against", value: o.against, low: 1.0, high: 1.0 } }
+    for x in [t.a, t.b, t.c, t.d] { check_many(x)? }
     if t.a + t.b == 0 || t.c + t.d == 0 || t.a + t.c == 0 || t.b + t.d == 0 { fail .NoSpread }
     let d = dist.Hypergeometric { marked: t.a + t.b, others: t.c + t.d, draws: t.a + t.c }
     let (low, high) = d.range()

@@ -1,11 +1,11 @@
 /// The program on messy files: it answers or explains, in JSON that can be read, and never crashes.
 namespace properties
 
-priv const CELLS: [str; 24] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x"]
+priv const CELLS: [str; 26] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x", "\u{1B}[31mred", "tab\tbed"]
 
 priv const COMMANDS: [str; 86] = [
     "fit f.csv --y b --ordered x,y,z --x a --x g --at a=1,g=x", "fit f.csv --y c --ordered 0,1,2,3 --x a --x b --interaction a,b", "fit f.csv --y b --several --x a --x c --reference b=y --at a=1,c=2", "fit f.csv --y g --several --x b"
-    "fit f.csv --y a --x c --subject b", "fit f.csv --y a --x c --x g --subject b --varying c --at c=1,g=x", "fit f.csv --y a --x g --subject b --subject d", "fit f.csv --y a --x c --x g --interaction c,g --curve c --subject b"
+    "fit f.csv --y a --x c --subject b", "fit f.csv --y a --x c --x g --subject b --varying c --at c=1,g=x", "fit f.csv --y a --x g --subject b --subject d", "fit f.csv --y a --x c --x g --x d --interaction c,g --curve d --subject b"
     "fit f.csv --y b --is x --x a --x c --subject g --at a=1,c=2", "fit f.csv --y c --counts --x a --subject b --at 1", "fit f.csv --y c --counts --per a --x g --subject b --spread poisson", "fit f.csv --y a --of c --x g --subject b --at x",
     "fit f.csv --y a --x c --subject b --curve c --varying c", "fit f.csv --y a --x c --x g --interaction c,g --subject b --subject d --varying c"
     "describe f.csv --histogram --geometric --quantile 0.1", "describe f.csv --column a --by g", "compare f.csv --value a --by g", "compare f.csv --value a --by g --method pooled"
@@ -52,10 +52,10 @@ priv const AWKWARD: [str; 14] = ["0", "1", "2", "0.5", "1e-9", "1e-300", "1e300"
 
 /// Each column has its own mix of cells, so that some are clean and some are not.
 priv fn file(mut t: std.Tape) -> str {
-    let kinds: Vec<(u64, u64)> = [[(2u64, 13u64), (2, 8), (2, 17), (0, 24), (17, 20)][t.pick(5)] for _ in 0..4u64]
-    let text = "a,b,c,g\n"
+    let kinds: Vec<(u64, u64)> = [[(2u64, 13u64), (2, 8), (2, 17), (0, 26), (17, 20)][t.pick(5)] for _ in 0..5u64]
+    let text = "a,b,c,g,d\n"
     for _ in 0..t.pick(14) {
-        for i in 0..4u64 {
+        for i in 0..5u64 {
             let (from, to) = kinds[i]
             text.push("${if i > 0 { "," } else { "" }}\"${CELLS[from + t.pick(to - from)]}\"")
         }
@@ -73,6 +73,41 @@ priv fn ran(command: str, text: str) -> (u8, str) fails { std.sys.IoError, std.M
     }
 }
 
+/// A file that has what this command asks for, with a missing cell now and then.
+priv fn suited(command: str, mut r: std.rand.Rng) -> str {
+    let several = command.starts_with("repeated") || command.contains("--y g --several")
+    // How many rows each subject has, one at each time.
+    let times: u64 = if !command.contains("--time g") { 1 } else if several { 3 } else { 2 }
+    let event = command.contains("--event b") || command.contains("--y b --is 1") || command.contains("--after b --is 1")
+    let word = !event && (command.contains("--ordered x,y,z") || command.contains("--y b --is x") || command.contains("--y b --several"))
+    let groups: Vec<str> = if several { ["x", "y", "z"] } else if command.contains("--group 1") || command.contains("--before 1") { ["1", "2"] } else if command.contains("g=yes") || command.contains("--is yes") { ["yes", "no"] } else { ["x", "y"] }
+    let text = "a,b,c,g,d\n"
+    for row in 0..24 + 6 * r.below(7) {
+        let small = 1 + r.below(if command.contains("fisher") { 2 } else { 5 })
+        let a = if command.contains("--column a --columns") || r.below(40) > 0 { "$small" } else { "" }
+        let b = if times > 1 { "${row / times}" } else if event { "${r.below(2)}" } else if word { ["x", "y", "z"][r.below(3)].clone() } else if command.contains("--of b") { "${5 + r.below(5)}" } else { "${1 + r.below(6)}" }
+        let c = if command.contains("--of c") { "${5 + r.below(5)}" } else if command.contains("--y c --ordered") { "${r.below(4)}" } else if command.contains("--after g --is yes") { groups[r.below(2)].clone() } else if command.contains("--category c") { "${1 + r.below(2)}" } else { "${1 + r.below(4)}" }
+        let g = if times > 1 { groups[row % times].clone() } else { groups[r.below(groups.len())].clone() }
+        text.push("$a,$b,$c,$g,${1 + r.below(5)}\n")
+    }
+    text
+}
+
+/// How many of these commands never answer, out of several files that suit them.
+priv fn never_answer(commands: [str], seed: u64) -> u64 {
+    let r = std.rand.seeded(seed)
+    let never: u64 = 0
+    for command in commands {
+        let last = ""
+        for _ in 0..12u64 {
+            let (code, out) = (try ran(command, suited(command, mut r))).ok() ?? (9u8, "refused")
+            if code == 0 { break }
+            last = out
+        } else { never += 1; let _ = dbg("$command: $last") }
+    }
+    never
+}
+
 /// Runs a command on a file, and says whether that gave an answer or an explanation.
 priv fn answers(mut t: std.Tape, command: str) -> bool {
     let text = file(mut t)
@@ -82,6 +117,18 @@ priv fn answers(mut t: std.Tape, command: str) -> bool {
     t.show("printed", out)
     let readable = (try std.json.format_pretty(out)) is .Ok(_)
     readable && if code == 0 { out.starts_with(r#"{"ok":true"#) } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
+}
+
+test "every command answers for a file that suits it" {
+    assert never_answer(COMMANDS[..43], 1) == 0
+}
+
+test "every command answers for a file that suits it, a second part" {
+    assert never_answer(COMMANDS[43..], 2) == 0
+}
+
+test "every command with --bayes answers for a file that suits it" {
+    assert never_answer(BELIEFS[..], 3) == 0 && never_answer(RELATIONS[..], 4) == 0
 }
 
 test "the program answers or explains" {

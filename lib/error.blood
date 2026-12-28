@@ -73,7 +73,8 @@ pub fn Error.message(e: Error) -> str {
         .Extreme { low, high } => "values from $low to $high are too large, or too close together, to work out how far apart they are"
         .NoSpread => "all values, or all in a group, are equal, so there is no spread to compare with"
         .UnequalLengths { left, right } => "the lists have different lengths, $left and $right"
-        .OutOfRange { name, value, low, high } => "$name is $value, and should be between $low and $high"
+        // Only an end that isn't in the range itself can be refused.
+        .OutOfRange { name, value, low, high } => if low == high { "$name is $value, and has to be $low" } else { "$name is $value, and should be between $low and $high${if value == low || value == high { ", without $value itself" } else { "" }}" }
         .Redundant { at } => "predictor ${at + 1} has a single value, or can be worked out from the ones before it"
         .Separated { at } => "the predictors tell yes from no, where nothing happens at all, or for whom it happens first, without a mistake in at least some rows. Predictor ${at + 1} does most of it, so its ratio has no end"
         .TooFlat { at } => "the outcomes are about as likely over such a wide range of coefficients that there is no telling which ones fit best, mostly for predictor ${at + 1}"
@@ -91,6 +92,12 @@ priv const TO_ADD: f64 = 1.0e300
 
 /// Values up to this, and differences down to one over it, can be squared, multiplied by each other and squared again.
 const TO_SQUARE: f64 = 1.0e60
+
+/// Above this, a number can't hold every count.
+const MOST_EVENTS: u64 = 1000000000000000
+
+/// Fails when a count is too large to work with.
+priv fn check_many(n: u64) fails { Error } { if n > MOST_EVENTS { fail .Extreme { low: 0.0, high: n.to_f64() } } }
 
 /// Fails unless there are at least `need` values, all of them finite and none above 1e300.
 pub fn check(xs: [f64], need: u64) fails { Error } {

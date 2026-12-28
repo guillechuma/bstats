@@ -86,7 +86,7 @@ fn tried_in(hits: [u64], trials: [u64]) -> Vec<Trials> fails { Error } {
     if trials.len() != n { fail .UnequalLengths { left: n, right: trials.len() } }
     for i in 0..n {
         let (h, t) = (hits[i].to_f64(), trials[i].to_f64())
-        if trials[i] > MOST_EVENTS { fail .Extreme { low: 0.0, high: t } }
+        check_many(trials[i])?
         if trials[i] == 0 { fail .OutOfRange { name: "trials", value: 0.0, low: 1.0, high: MOST_EVENTS.to_f64() } }
         if hits[i] > trials[i] { fail .OutOfRange { name: "hits", value: h, low: 0.0, high: t } }
     }

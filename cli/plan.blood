@@ -28,12 +28,16 @@ priv fn PowerArgs.asked(a: PowerArgs, has_effect: bool, effect: str) -> Asked fa
     match a.n {
         .None => if has_effect { .HowMany { power } } else { fail Problem { code: "missing_option", message: "say how large the difference is, or how many observations there are", suggest: "$effect for how many it takes, or --n for what they can show" } }
         .Some(n) => {
+            if n > MOST_OBSERVATIONS { fail Problem { code: "out_of_range", at: "--n", message: "$n has to be at most $MOST_OBSERVATIONS" } }
             if !has_effect { return .HowSmall { n, power } }
             if a.power is .Some(_) { fail Problem { code: "conflicting_options", at: "--power", message: "the power follows from $effect and --n", suggest: "leave out one of the three" } }
             .HowLikely { n }
         }
     }
 }
+
+/// The library looks no further than this for a number of observations.
+priv const MOST_OBSERVATIONS: u64 = 1000000000000
 
 /// Options that the command has no use for are mistakes.
 priv fn PowerArgs.only(a: PowerArgs, allowed: Vec<str>) fails { Problem } {
@@ -111,7 +115,7 @@ priv fn PowerArgs.averages(a: PowerArgs, mut r: Report, o: bstats.TestOptions, g
                 a.answer(mut r, asked, n, average_power(groups, side * least, n, o)?, groups, what, [side * least * sd]) { x => "${short(x)}$unit" }
             }
         }
-    } catch { e => fail unplanned(e, "--difference") }
+    } catch { e => fail a.unplanned(e, "--difference", d) }
 }
 
 priv fn PowerArgs.several_groups(a: PowerArgs, mut r: Report) fails { Problem } {
@@ -126,7 +130,7 @@ priv fn PowerArgs.several_groups(a: PowerArgs, mut r: Report) fails { Problem } 
     try {
         let n = match asked { .HowMany { power } => bstats.smallest_n(power, 2) { n => bstats.groups_power(a.mean, sd, n, a.level)? }?, .HowLikely { n } | .HowSmall { n, .. } => n }
         a.answer(mut r, asked, n, bstats.groups_power(a.mean, sd, n, a.level)?, groups, what, []) { x => short(x) }
-    } catch { e => fail unplanned(e, "--mean") }
+    } catch { e => fail a.unplanned(e, "--mean", if a.mean.all({ m => m == a.mean[0] }) { 0.0 } else { 1.0 }) }
     r.note("assumes", "all groups are the same size and have the same standard deviation. Welch's test, the default of `compare`, has slightly less power when groups are small", "add one or two per group")
     if groups > 2 { r.note("any_difference", "this is about finding any difference at all. To tell two of the groups apart takes more", "--difference with the smallest one that matters") }
 }
@@ -166,7 +170,7 @@ priv fn PowerArgs.two_proportions(a: PowerArgs, mut r: Report, o: bstats.TestOpt
                 a.answer(mut r, asked, n, power, 2, "difference from ${percent_given(first)}", found) { x => "${percent(x)} (${percent(first - x)} in the second)" }
             }
         }
-    } catch { e => fail unplanned(e, "--proportion") }
+    } catch { e => fail a.unplanned(e, "--proportion", if a.proportion.len() == 2 { first - a.proportion[1] } else { 0.0 }) }
     if n.to_f64() * least < 5.0 { r.note("few_expected", "fewer than 5 of a group are expected on one side, so this is rough", "") }
 }
 
@@ -188,7 +192,7 @@ priv fn PowerArgs.correlation(a: PowerArgs, mut r: Report, o: bstats.TestOptions
                 a.answer(mut r, asked, n, power, 1, what, [side * least]) { x => short(x) }
             }
         }
-    } catch { e => fail unplanned(e, "--r") }
+    } catch { e => fail a.unplanned(e, "--r", c) }
     if r.plan is .Some(p) && p.n < 10 { r.note("approximate", "for fewer than 10 rows this is rough", "") }
 }
 
@@ -215,7 +219,7 @@ priv fn PowerArgs.hazards(a: PowerArgs, mut r: Report, o: bstats.TestOptions) fa
                 a.answer(mut r, asked, n, power, 2, what, if o.tail is .TwoSided { [least.exp(), (-least).exp()] } else { [(side * least).exp()] }) { x => short(x) }
             }
         }
-    } catch { e => fail unplanned(e, "--hazard-ratio") }
+    } catch { e => fail a.unplanned(e, "--hazard-ratio", ratio.ln()) }
     if r.plan.clone() is .Some(p) {
         let events = events_of(n, happens)
         r.plan = .Some(Plan { says: "${p.says}. That is with about ${given(events.round())} events", events: .Some(events), ..p })
@@ -228,12 +232,16 @@ priv fn PowerArgs.hazards(a: PowerArgs, mut r: Report, o: bstats.TestOptions) fa
 /// The events among `n` in each of two groups. Fewer than 1 tell as little as 1.
 priv fn events_of(n: u64, happens: f64) -> f64 { (2.0 * n.to_f64() * happens).max(1.0) }
 
-/// Without data, an error is about the options.
-priv fn unplanned(e: bstats.Error, at: str) -> Problem {
+/// Without data, an error is about the options. `effect` is above 0 when the first is higher.
+priv fn PowerArgs.unplanned(a: PowerArgs, e: bstats.Error, at: str, effect: f64) -> Problem {
     let p = explained(e, at)
     match e {
         .TooFew => Problem { at: "--n", suggest: "", ..p }
-        .Unreachable => Problem { message: "this difference can't be found with that power, however many observations there are", suggest: "check that --tail points the way of the difference, and that it isn't 0", ..p }
+        .Unreachable => if a.n is .Some(n) { Problem { at: "--n", message: "with $n, not even the largest difference is found with that power", suggest: "a higher --n, or a lower --power", ..p } } else if effect == 0.0 {
+            Problem { message: "there is no difference to find", suggest: "give the smallest one that matters", ..p }
+        } else if (a.tail is .Greater && effect < 0.0) || (a.tail is .Less && effect > 0.0) {
+            Problem { message: "this difference can't be found, however many observations there are, because --tail points the other way", suggest: "--tail ${if effect > 0.0 { "greater" } else { "less" }}", ..p }
+        } else { Problem { message: "finding this takes more than $MOST_OBSERVATIONS observations", suggest: "check that the difference is in the right unit, or give the smallest one that matters", ..p } }
         .OutOfRange { name, .. } if name == "effect" => Problem { message: "the difference is more than 1000 standard deviations", suggest: "check that --difference and --sd are in the same unit", ..p }
         _ => p
     }

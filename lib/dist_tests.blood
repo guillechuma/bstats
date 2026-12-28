@@ -220,6 +220,19 @@ test "fitted distributions agree with exact answers" {
     assert bad == 0
 }
 
+test "values so far out that their square is no number have a tail" {
+    // The answers are from mpmath, with 40 digits.
+    for (d, x, want) in [(StudentT { df: 0.001 }, 1.0e300f64, 0.24955665327175238f64), (StudentT { df: 1.0 }, 1.0e200, 3.183098861837907e-201), (StudentT { df: 0.3 }, 1.0e180, 3.495007233838559e-55)] {
+        assert off(d.sf(x), want) < 1.0e-12 && off(d.cdf(-x), want) < 1.0e-12 && off(d.upper_quantile(want), x) < 1.0e-9
+    }
+    assert off(StudentT { df: 0.001 }.pdf(1.0e300), 2.4955665327175238e-304) < 1.0e-12
+    assert off(FisherF { df1: 5.0, df2: 0.1 }.sf(1.0e308), 3.4853514786783927e-16) < 1.0e-12
+    assert off(Normal { mean: 1.0e308, sd: 1.0e308 }.cdf(-1.0e308), 0.02275013194817921) < 1.0e-12
+    assert StudentT { df: 1.0 }.sf(std.f64.INFINITY) == 0.0 && Normal {}.sf(std.f64.INFINITY) == 0.0
+    // The true one is about 10 to the power of 2699.
+    assert StudentT { df: 0.001 }.quantile(0.999) == std.f64.INFINITY
+}
+
 test "data that a distribution can't describe fails" {
     assert (try Normal.fit([2.0, 2.0, 2.0])) == .Err(.NoSpread) && (try Normal.fit([])) is .Err(.TooFew)
     assert (try Gamma.fit([0.0, 1.0])) is .Err(.OutOfRange) && (try LogNormal.fit([-1.0, 1.0])) is .Err(.OutOfRange) && (try Weibull.fit([0.0, 1.0])) is .Err(.OutOfRange)

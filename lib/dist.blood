@@ -180,15 +180,21 @@ priv fn between(low: f64, high: f64) -> f64 {
 @derive(Copy, Eq, Show)
 pub struct Normal { pub mean: f64 = 0.0, pub sd: f64 = 1.0 }
 
+/// How many standard deviations `x` is above the mean. The two can be so far apart that no number holds their difference.
+priv fn Normal.score(d: Normal, x: f64) -> f64 {
+    let off = x - d.mean
+    if off.is_finite() || !x.is_finite() { off / d.sd } else { x / d.sd - d.mean / d.sd }
+}
+
 impl Continuous for Normal {
     fn support(d: Normal) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
     fn middle(d: Normal) -> f64 { d.mean }
     fn pdf(d: Normal, x: f64) -> f64 {
-        let z = (x - d.mean) / d.sd
+        let z = d.score(x)
         (-0.5 * z * z).exp() / (d.sd * std.f64.TAU.sqrt())
     }
     fn tails(d: Normal, x: f64) -> bstats.special.Tails {
-        let z = (x - d.mean) / d.sd / 2.0f64.sqrt()
+        let z = d.score(x) / 2.0f64.sqrt()
         bstats.special.Tails { lower: 0.5 * std.f64.erfc(-z), upper: 0.5 * std.f64.erfc(z) }
     }
     fn mean(d: Normal) -> Option<f64> { .Some(d.mean) }
@@ -196,7 +202,7 @@ impl Continuous for Normal {
     fn draw(d: Normal, mut r: std.rand.Rng) -> f64 { d.mean + d.sd * r.normal() }
 }
 
-/// Student's t distribution. `df` doesn't have to be whole. Below 1, tails so long that x is above 1e154 count as 0.
+/// Student's t distribution. `df` doesn't have to be whole.
 @derive(Copy, Eq, Show)
 pub struct StudentT { pub df: f64 }
 
@@ -204,12 +210,14 @@ impl Continuous for StudentT {
     fn support(d: StudentT) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
     fn middle(d: StudentT) -> f64 { 0.0 }
     fn pdf(d: StudentT, x: f64) -> f64 {
-        let off = -0.5 * (d.df + 1.0) * std.f64.log1p(x * x / d.df) - bstats.special.ln_beta(0.5 * d.df, 0.5)
+        let square = x * x / d.df
+        let log = if square == std.f64.INFINITY { 2.0 * x.abs().ln() - d.df.ln() } else { std.f64.log1p(square) }
+        let off = -0.5 * (d.df + 1.0) * log - bstats.special.ln_beta(0.5 * d.df, 0.5)
         off.exp() / d.df.sqrt()
     }
     fn tails(d: StudentT, x: f64) -> bstats.special.Tails {
         let square = x * x
-        let outside = if square == std.f64.INFINITY { 0.0 } else {
+        let outside = if square == std.f64.INFINITY { 0.5 * bstats.special.beta_far_below(0.5 * d.df, 0.5, d.df.ln() - 2.0 * x.abs().ln()) } else {
             0.5 * bstats.special.beta_tails(0.5 * d.df, 0.5, d.df / (d.df + square), square / (d.df + square)).lower
         }
         let t = bstats.special.Tails { lower: 1.0 - outside, upper: outside }
@@ -293,6 +301,10 @@ impl Continuous for FisherF {
         if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         if x == std.f64.INFINITY { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         let whole = d.df2 + d.df1 * x
+        if whole == std.f64.INFINITY {
+            let upper = bstats.special.beta_far_below(0.5 * d.df2, 0.5 * d.df1, d.df2.ln() - d.df1.ln() - x.ln())
+            return bstats.special.Tails { lower: 1.0 - upper, upper }
+        }
         bstats.special.beta_tails(0.5 * d.df1, 0.5 * d.df2, d.df1 * x / whole, d.df2 / whole)
     }
     fn mean(d: FisherF) -> Option<f64> { .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) } else { std.f64.INFINITY }) }
