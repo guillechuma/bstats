@@ -206,8 +206,8 @@ priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor],
     // Every answer, for each category and column, on all cores. The curves come first, because they take longest.
     let asks: Vec<(u64, u64)> = [(0, 0)]
     for k in 1..s.names.len() { for c in 0..columns.len() { asks.push((k, c)) } }
-    let done: Vec<(Vec<(str, f64)>, Option<Result<bstats.Finding, bstats.Error>>)> = std.tasks.par_map_dynamic(asks, 1) { ask =>
-        let (k, c) = ask
+    let done: Vec<(Vec<(str, f64)>, Option<Result<bstats.Finding, bstats.Error>>)> = std.tasks.for_n_bounded(asks.len(), at_once(m.n, (columns.len() + WORKING) * (s.names.len() - 1) * (s.names.len() - 1))) { at =>
+        let (k, c) = asks[at]
         if k == 0 { (curved(predictors, columns) { all => match (try bstats.CategoryRegression.fit(all, s.of)) { .Ok(whole) => .Some(Rather { m: whole, of: 1 }), .Err(_) => .None } }, .None) } else { ([], .Some(try m.weighted_test(k, 0, only(c, columns.len()), level: a.level))) }
     }
     for p in predictors {
@@ -246,6 +246,7 @@ impl Fitted for bstats.OrderedRegression {
     fn part(m: bstats.OrderedRegression, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.together_test(at)? }
     fn wider(m: bstats.OrderedRegression, at: [u64]) -> f64 fails { bstats.Error } { m.widening(at)? }
     fn many(m: bstats.OrderedRegression) -> u64 { m.coefficients.len() }
+    fn times(m: bstats.OrderedRegression) -> u64 { m.starts.len() }
 }
 
 impl Fitted for Rather {
@@ -254,4 +255,5 @@ impl Fitted for Rather {
     fn part(m: Rather, at: [u64]) -> bstats.Overall fails { bstats.Error } { m.m.together_test(at)? }
     fn wider(m: Rather, at: [u64]) -> f64 fails { bstats.Error } { m.m.widening(at)? }
     fn many(m: Rather) -> u64 { m.m.coefficients[0].len() }
+    fn times(m: Rather) -> u64 { m.m.coefficients.len() * m.m.coefficients.len() }
 }

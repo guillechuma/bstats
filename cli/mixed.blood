@@ -234,7 +234,7 @@ priv fn note_varying(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>,
         let before = if had.len() == varying.len() { m.log_likelihood } else if kinds.fitted(of, columns, ys, [], k) is .Some(plain) { plain.log_likelihood } else { continue }
         let differ: Vec<(f64, Predictor)> = []
         let able: Vec<Predictor> = [p.clone() for p in predictors if (!p.category || p.columns() == 1) && !had.any({ v => v == p.first }) && changes_inside(columns[p.first], of[k])]
-        let fits = std.tasks.par_map_dynamic(able, 1) { p => { let slopes = had.to_vec(); slopes.push(p.first); kinds.fitted(of, columns, ys, slopes, k) } }
+        let fits = std.tasks.for_n_bounded(able.len(), at_once(ys.len(), 3 * columns.len() + WORKING)) { at => { let slopes = had.to_vec(); slopes.push(able[at].first); kinds.fitted(of, columns, ys, slopes, k) } }
         for at in 0..able.len() {
             let more = fits[at].clone() ?? continue
             let limit = if had.len() == varying.len() || more.log_likelihood > m.log_likelihood { SLOPE_DIFFERS[had.len()] } else { DIFFERS_AS_WELL }

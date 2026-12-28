@@ -95,7 +95,7 @@ priv fn gives_exactly(y: str, what: str, check: str) -> Problem {
 }
 
 /// One number: a straight line.
-priv fn line(t: Table, a: FitArgs) -> Report fails { Problem } {
+priv fn line(t: Table, a: FitArgs) -> Report needs { std.tasks.Tasks } fails { Problem } {
     let x = a.x[0].clone()
     let _ = numbers_or_words(t, t.find(a.y, "--y")?, "--y", CHANCE)?
     let b = both(t, Named { name: x.clone(), at: "--x" }, Named { name: a.y.clone(), at: "--y" })?
@@ -591,6 +591,8 @@ trait Fitted {
     fn part(m: Self, at: [u64]) -> bstats.Overall fails { bstats.Error };
     fn wider(m: Self, at: [u64]) -> f64 fails { bstats.Error };
     fn many(m: Self) -> u64;
+    /// How many times as many numbers its columns are than those of the predictors.
+    fn times(m: Self) -> u64 { 1 }
 }
 
 impl Fitted for bstats.Regression {

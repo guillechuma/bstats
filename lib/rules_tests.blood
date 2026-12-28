@@ -1604,3 +1604,25 @@ test "clumped counts have the same answer without going through every clumping" 
         assert close(quick.together_test([at])?.p, slow.together_test([at])?.p)
     }
 }
+
+test "leaving columns out is the same as never having them" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    // The third column is nearly the first one, which leaves few digits to tell them apart.
+    let columns: Vec<Vec<f64>> = [[r.normal() for _ in 0..40u64] for _ in 0..7u64]
+    for i in 0..40u64 { columns[2][i] = columns[0][i] + 1.0e-6 * columns[2][i] }
+    let whole = Orthogonal.from_columns(columns, 0.0)?
+    let y: Vec<f64> = [r.normal() for _ in 0..40u64]
+    let along: Vec<f64> = [dot(q, y) for q in whole.across]
+    for gone in [[0u64].to_vec(), [6u64].to_vec(), [2u64].to_vec(), [1u64, 4].to_vec(), [0u64, 1, 5, 6].to_vec()] {
+        let rest: Vec<Vec<f64>> = [columns[j].clone() for j in 0..7u64 if !gone.contains(j)]
+        let want = Orthogonal.from_columns(rest, 0.0)?
+        let (got, part) = whole.without(gone, along)
+        assert got.across.len() == rest.len() && part.len() == rest.len()
+        for j in 0..rest.len() {
+            assert (part[j] - dot(want.across[j], y)).abs() < 1.0e-8
+            for i in 0..=j { assert (got.down[j][i] - want.down[j][i]).abs() < 1.0e-8 && (dot(got.across[i], got.across[j]) - (if i == j { 1.0 } else { 0.0 })).abs() < 1.0e-13 }
+            // The columns come back with all their digits.
+            for k in 0..40u64 { let s = Sum.new(); for i in 0..=j { s.push_product(got.across[i][k], got.down[j][i]) }; assert (s.total() - rest[j][k]).abs() < 1.0e-13 }
+        }
+    }
+}

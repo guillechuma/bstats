@@ -196,7 +196,7 @@ fn Likelihood.fit<O: Outcomes>(columns: [Vec<f64>], move outcomes: O, level: f64
     }
     let (centered, means, noise) = around_means(columns)?
     let wide: Vec<Vec<f64>> = []
-    for c in centered { for w in outcomes.widen(c) { wide.push(w.clone()) } }
+    for c in move centered { for w in move outcomes.widen(c) { wide.push(w) } }
     let shape = shape_of(wide, outcomes, noise)?
     let tops = tops_of(shape.across, outcomes, start_at(outcomes, level, wide.len()), .None, 1.0e-26) catch {
         NoHighest.Endless { toward } => fail .Separated { at: mover(shape, toward, lead) }
@@ -242,9 +242,8 @@ priv fn start_at<O: Outcomes>(outcomes: O, level: f64, many: u64) -> Vec<f64> {
 }
 
 priv fn shape_of<O: Outcomes>(wide: [Vec<f64>], outcomes: O, noise: f64) -> Orthogonal fails { Error } {
-    let (all, lead) = (outcomes.front(), outcomes.lead())
-    for c in wide { all.push(c.clone()) }
-    Orthogonal.from_columns(all, noise) catch { Error.Redundant { at } => fail .Redundant { at: std.num.max(at, lead) - lead }, e => fail e }
+    let lead = outcomes.lead()
+    Orthogonal.from_columns(outcomes.front(), noise)?.with(wide, noise) catch { Error.Redundant { at } => fail .Redundant { at: std.num.max(at, lead) - lead }, e => fail e }
 }
 
 /// The share of the surprise that the predictors take away.
@@ -304,11 +303,15 @@ fn Likelihood.without<O: Outcomes>(r: Likelihood<O>, at: [u64], level: f64) -> (
     let many = r.coefficients.len()
     if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
     for i in at { check_predictor(i, many)? }
-    let rest: Vec<Vec<f64>> = [r.columns[j].clone() for j in 0..many if !at.to_vec().contains(j)]
-    if rest.len() == 0 { return (r.alone, many) }
-    let shape = shape_of(rest, r.outcomes, 0.0)?
-    let left = r.fewer(shape, start_at(r.outcomes, level, rest.len())) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: at[0] } }
-    (left.surprise(), many - rest.len())
+    let gone: Vec<u64> = [j for j in 0..many if at.any({ i => i == j })]
+    if gone.len() == many { return (r.alone, many) }
+    // What is left of the best model without them is close to the best one, but far out it can be too far to come back from.
+    let (shape, near) = r.shape.without([r.outcomes.lead() + j for j in gone], r.best.along)
+    let left = match (try r.fewer(shape, near)) {
+        .Ok(found) => found
+        .Err(_) => r.fewer(shape, start_at(r.outcomes, level, many - gone.len())) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: at[0] } }
+    }
+    (left.surprise(), gone.len())
 }
 
 /// The most likely model with only these columns. It is never more likely than the whole one with the same extra number, as in [[held_anywhere]].
@@ -906,7 +909,7 @@ priv fn products_of(across: [Vec<f64>], weights: [f64]) -> Vec<Vec<f64>> {
 /// How many rows go together where that is faster.
 priv const BLOCK: u64 = 512
 
-/// For bstats itself, and can change in any release: the sum of `a * b` without what rounding loses, as eight sums that a processor can add to at once.
+/// For bstats itself, and can change in any release: a plain sum of `a * b`, as eight sums that a processor can add to at once.
 fn plain_dot(a: [f64], b: [f64]) -> f64 {
     let (one, two, i): (simd<f64, 4>, simd<f64, 4>, u64) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0), 0)
     while i + 8 <= a.len() {

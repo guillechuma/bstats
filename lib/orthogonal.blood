@@ -10,9 +10,14 @@ priv fn squares(a: [f64]) -> f64 { dot(a, a) }
 
 /// Fails when a column has less than a share `noise` that the ones before it don't have.
 pub fn Orthogonal.from_columns(columns: [Vec<f64>], noise: f64) -> Orthogonal fails { Error } {
-    let o = Orthogonal { across: [], down: [] }
-    for j in 0..columns.len() {
-        let left = columns[j].clone()
+    Orthogonal { across: [], down: [] }.with(columns, noise)?
+}
+
+/// For bstats itself, and can change in any release: with these columns after its own.
+fn Orthogonal.with(move o: Orthogonal, columns: [Vec<f64>], noise: f64) -> Orthogonal fails { Error } {
+    for column in columns {
+        let j = o.across.len()
+        let left = column.clone()
         let parts = Vec.filled<f64>(j + 1, 0.0)
         // Rounding leaves a little of the other directions, and a second time takes that out.
         for _ in 0..2 { for i in 0..j {
@@ -21,13 +26,45 @@ pub fn Orthogonal.from_columns(columns: [Vec<f64>], noise: f64) -> Orthogonal fa
             for k in 0..left.len() { left[k] -= part * o.across[i][k] }
         } }
         let length = squares(left).sqrt()
-        if !(length > noise * squares(columns[j]).sqrt()) { fail .Redundant { at: j } }
+        if !(length > noise * squares(column).sqrt()) { fail .Redundant { at: j } }
         parts[j] = length
         for x in mut left { x /= length }
         o.across.push(move left)
         o.down.push(move parts)
     }
     o
+}
+
+/// For bstats itself, and can change in any release: without the columns at these positions. Turns neighboring directions until the other columns need none of the last ones
+/// (Givens), which is far less work than starting again. `along`, a part for each direction, turns with them and loses its last ones too.
+fn Orthogonal.without(o: Orthogonal, at: [u64], along: [f64]) -> (Orthogonal, Vec<f64>) {
+    let across = o.across.clone()
+    let part = along.to_vec()
+    let down: Vec<Vec<f64>> = [o.down[j].clone() for j in 0..o.down.len() if !at.any({ i => i == j })]
+    for j in 0..down.len() { while down[j].len() > j + 1 {
+        let i = down[j].len() - 1
+        let (a, b) = (down[j][i - 1], down[j][i])
+        let long = std.f64.hypot(a, b)
+        let (c, s): (f64, f64) = if long > 0.0 { (a / long, b / long) } else { (1.0, 0.0) }
+        for k in j + 1..down.len() { let (x, y) = (down[k][i - 1], down[k][i]); down[k][i - 1] = c * x + s * y; down[k][i] = c * y - s * x }
+        down[j].truncate(i)
+        down[j][i - 1] = long
+        let (x, y) = (part[i - 1], part[i])
+        part[i - 1] = c * x + s * y
+        part[i] = c * y - s * x
+        let (one, two) = (std.mem.take(mut across[i - 1]), std.mem.take(mut across[i]))
+        turn(mut one, mut two, c, s)
+        across[i - 1] = move one
+        across[i] = move two
+    } }
+    across.truncate(down.len())
+    part.truncate(down.len())
+    (Orthogonal { across: move across, down: move down }, move part)
+}
+
+/// Turns two directions toward each other.
+priv fn turn(mut a: [f64], mut b: [f64], c: f64, s: f64) {
+    for k in 0..std.num.min(a.len(), b.len()) { let (x, y) = (a[k], b[k]); a[k] = c * x + s * y; b[k] = c * y - s * x }
 }
 
 /// How long column `j` is.

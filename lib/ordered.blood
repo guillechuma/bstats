@@ -229,11 +229,11 @@ pub fn OrderedRegression.steady_test(r: OrderedRegression, at: [u64]) -> StepSte
     if at.len() == 0 { fail .TooFew { need: 1, got: 0 } }
     for i in at { check_predictor(i, r.coefficients.len())? }
     let (steps, logs) = (r.starts.len(), r.model.best.logs.view_of())
-    let all = r.model.columns.clone()
-    let before = all.len() + steps
+    let added: Vec<Vec<f64>> = []
+    let before = r.model.columns.len() + steps
     // A ratio of its own for every step after the first.
-    for i in at { for k in 1..steps { all.push([if row % steps == k { r.model.columns[i][row] } else { 0.0 } for row in 0..logs.len()]) } }
-    let across = shape_of(all, r.model.outcomes, 0.0)?.across.clone()
+    for i in at { for k in 1..steps { added.push([if row % steps == k { r.model.columns[i][row] } else { 0.0 } for row in 0..logs.len()]) } }
+    let across = (r.model.shape.clone().with(added, 0.0) catch { Error.Redundant { at: column } => fail .Redundant { at: column - steps }, e => fail e }).across.clone()
     // What the bends come to on average over the outcomes that the model expects. Those of the outcomes that were seen give far too many low p-values.
     let categories = steps + 1
     let (above, bend): (Vec<f64>, Vec<f64>) = ([chance(l) for l in logs], [false.row(l).bend for l in logs])

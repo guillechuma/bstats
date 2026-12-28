@@ -26,7 +26,7 @@ fn worked_out<M: Fitted + std.Shareable>(m: M, level: f64, predictors: [Predicto
     }
     let out = Ready { changes: [], parts: [], curved: [] }
     scope {
-        let rest = fork { std.tasks.par_map_dynamic(jobs, 1) { job => match job {
+        let rest = fork { std.tasks.for_n_bounded(jobs.len(), at_once(columns[0].len(), (columns.len() + WORKING) * m.times())) { k => match jobs[k] {
             .Change(weights) => Done.Change(try m.change(weights, level))
             .Part(at) => Done.Part(try m.part(at))
         } } }
@@ -52,11 +52,21 @@ fn Ready.part<M: Fitted>(r: Ready, m: M, at: [u64]) -> Result<bstats.Overall, bs
     try m.part(at)
 }
 
+/// How many numbers for each row a search keeps besides the columns, about.
+const WORKING: u64 = 24
+
+/// How much memory answers that are worked out at the same time may take together, in numbers of 8 bytes: 4 GB. That is 4 answers for a million rows with 20 columns and
+/// their curves. There 4 took 23 seconds and 5 GB, and 20 took 21 seconds and 13 GB.
+priv const ROOM: u64 = 500000000
+
+/// How many to work out at the same time, when each needs this many numbers for every row. More is faster, but a large file could need more memory than there is.
+fn at_once(rows: u64, numbers: u64) -> u64 { std.num.max(1, ROOM / std.num.max(1, rows * numbers)) }
+
 /// 1 more in this column, with all others as they are.
 fn only(column: u64, many: u64) -> Vec<f64> { [if c == column { 1.0 } else { 0.0 } for c in 0..many] }
 
 /// The predictors that a curve fits better than the straight line they have, with the p-value.
-fn curved<M: Fitted>(predictors: [Predictor], columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Vec<(str, f64)> {
+fn curved<M: Fitted + std.Shareable>(predictors: [Predictor], columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Vec<(str, f64)> needs { std.tasks.Tasks } {
     let all = columns.to_vec()
     let bends: Vec<(str, Vec<u64>)> = []
     let out: Vec<(str, f64)> = []
@@ -69,9 +79,11 @@ fn curved<M: Fitted>(predictors: [Predictor], columns: [Vec<f64>], refit: [Vec<f
     }
     if bends.len() == 0 { return out }
     let m = refit(all) ?? return out
-    for (name, at) in bends {
-        let found = (try m.part(at)).ok() ?? continue
-        if found.p < 0.05 / bends.len().to_f64() && bend_share(found) >= LEAST_BEND { out.push((name.clone(), found.p)) }
+    // Leaving out a predictor needs all other columns once more.
+    let found: Vec<Option<bstats.Overall>> = std.tasks.for_n_bounded(bends.len(), at_once(columns[0].len(), (all.len() + WORKING) * m.times())) { k => (try m.part(bends[k].1)).ok() }
+    for k in 0..bends.len() {
+        let bend = found[k].clone() ?? continue
+        if bend.p < 0.05 / bends.len().to_f64() && bend_share(bend) >= LEAST_BEND { out.push((bends[k].0.clone(), bend.p)) }
     }
     out
 }

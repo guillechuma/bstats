@@ -1484,3 +1484,9 @@ test "text names the method, and counts have the rate of each group" {
         assert bstats_with("fit f.csv --y falls --counts --per days --x g".split(" "))?.1.contains(r#""group":"b","n":3,"events":2,"exposure":500.0,"rate":0.004}"#)
     }
 }
+
+test "large files work out fewer answers at the same time" {
+    // A million rows with 20 columns and their curves, 3 columns, and more than fits.
+    assert at_once(1000000, 80 + WORKING) == 4 && at_once(1000000, 3 + WORKING) == 18
+    assert at_once(1000000, 4 * (80 + WORKING)) == 1 && at_once(50000000, 80) == 1 && at_once(0, 3) > 1000 && at_once(100, 3) > 1000
+}

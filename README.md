@@ -157,13 +157,15 @@ The whole time to read a file with 9 columns and answer, on an Intel i7-12700:
 | `compare` | 1 ms | 37 ms | 0.4 s |
 | `compare --method mann-whitney` | 2 ms | 0.1 s | 0.8 s |
 | `fit` with 3 columns | 3 ms | 97 ms | 1.0 s |
-| `fit --is` with 3 columns | 4 ms | 0.2 s | 2.5 s |
-| `fit --counts` with 3 columns | 4 ms | 0.2 s | 2.3 s |
+| `fit --is` with 3 columns | 4 ms | 0.2 s | 2.1 s |
+| `fit --counts` with 3 columns | 4 ms | 0.2 s | 1.9 s |
 | the same with `--spread negative-binomial` | 12 ms | 1.0 s | 11 s |
 
 - Models work out their answers on several cores. Everything else uses one, and so does the library.
 - The whole file is read into memory, and has to be smaller than 4 GB.
-- Models of a million rows can take 2 GB of memory, or more with many columns.
+- Models need more memory and time with more columns. `fit --is` with 20 takes 1.8 seconds and 1.3 GB for 100,000 rows, and 22 seconds and 5 GB for a million.
+- `fit --several` is the heaviest: 48 seconds and 5 GB for 100,000 rows with 20 columns. A million rows with that many can need more memory than there is.
+- Answers that are worked out at the same time take about 4 GB together at most, so large files do fewer at once.
 - `compare` takes up to 12 groups pair by pair, and `crosstab` up to 50 categories.
 - There are no models yet for repeated amounts or repeated waits, and no plots.
 
