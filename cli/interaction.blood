@@ -6,6 +6,13 @@ namespace bstats_cli
 /// the products there.
 struct Interaction { a: u64, b: u64, first: u64, from_a: u64, from_b: u64, wide_a: u64, wide_b: u64, middle_a: f64, middle_b: f64, places: Vec<(str, Vec<f64>)> }
 
+/// 1 more in `column`, the one with number `k` of `a`, where `b` has `there` in the products.
+fn Interaction.weights(i: Interaction, column: u64, k: u64, there: [f64], many: u64) -> Vec<f64> {
+    let weights = only(column, many)
+    for j in 0..there.len() { weights[i.first + k * there.len() + j] = there[j] }
+    weights
+}
+
 /// The products for predictors with these values.
 fn Interaction.fill(i: Interaction, mut xs: Vec<f64>) {
     for k in 0..i.wide_a { for j in 0..i.wide_b { xs[i.first + k * i.wide_b + j] = (xs[i.from_a + k] - i.middle_a) * (xs[i.from_b + j] - i.middle_b) } }
@@ -100,7 +107,7 @@ priv fn depends<M: Fitted>(mut r: Report, m: M, a: FitArgs, says: Wording, predi
     let equal = if predictors.len() > 2 { ", with the others equal" } else { "" }
     let text = "Whether the ${if says.ratio != "" { "${says.ratio} of ${says.of}" } else if p.category { "difference in ${says.of}" } else { "change in ${says.of}" }} ${if p.category { "by" } else { "with" }} ${p.name} depends on ${q.name}$equal: ${p_text(found.p)}"
     if products == 1 {
-        let f = change_in(m, [if c == i.first { 1.0 } else { 0.0 } for c in 0..m.many()], a.level, says, [p.clone(), q.clone()])?
+        let f = change_in(try m.change([if c == i.first { 1.0 } else { 0.0 } for c in 0..m.many()], a.level), says, [p.clone(), q.clone()])?
         if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
         text.push(". ${sentence(more_there(says, p, q, 0, 0, 1), f, .None, false)}")
         return InteractionAnswer { says: text, found: move found, difference: .Some(f) }
@@ -118,7 +125,7 @@ priv fn depends<M: Fitted>(mut r: Report, m: M, a: FitArgs, says: Wording, predi
         weights[i.first + k * i.wide_b + to - 1] = 1.0
         if from > 0 { weights[i.first + k * i.wide_b + from - 1] = -1.0 }
         // The answers for each group are there without this.
-        let f = match (try change_in(m, weights, a.level, says, [p.clone(), q.clone()])) { .Ok(f) => f, .Err(e) => {
+        let f = match (try change_in(try m.change(weights, a.level), says, [p.clone(), q.clone()])) { .Ok(f) => f, .Err(e) => {
             r.note("no_differences", "how much what `${p.name}` does differs between each two groups can't be told: ${e.message}", e.suggest.clone())
             return InteractionAnswer { says: text, found: move found, difference: .None }
         } }

@@ -198,7 +198,7 @@ priv fn note_changing(mut r: Report, who: str, p: f64, suggest: str) {
 }
 
 /// How soon something happens from the columns, by Cox regression.
-priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, strata: Option<Strata>) fails { Problem } {
+priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, strata: Option<Strata>) needs { std.tasks.Tasks } fails { Problem } {
     check_waits(a.y, "--y", waits)?
     let what = ends.what.clone()
     if !happened.contains(true) { fail Problem { code: "no_spread", at: "--event", message: "$what never happens in the rows that are used, so there is nothing to compare", suggest: "check --event, or leave out the --x with most missing" } }
@@ -219,7 +219,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     }
     r.waits.push(described(mut r, WaitDetails { level: a.level }, what, "", Waited { name: "", lengths: waits.clone(), happened: happened.clone() }.whole()?, .None)?)
     let says = Wording { number: "Hazard ratio of $what for each 1 more of", groups: "Hazard ratio of $what by", to: "against", any: "Any difference in how soon $what happens", of: what.clone(), ratio: "hazard ratio" }
-    answer(mut r, a, m, says, predictors, i)?
+    let bent = answer(mut r, a, m, says, predictors, i, columns) { all => (try bstats.CoxRegression.fit_within(all, waits, happened, within)).ok() }?
     let found = m.overall_test()
     r.overall = .Some(OverallAnswer { says: "Any relation of how soon $what happens with ${together(predictors)}${if strata is .Some(s) { ", compared inside each ${s.name}" } else { "" }}: ${p_text(found.p)}. The one with the higher hazard has it first in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
     r.cox = .Some(CoxModel { events: m.events, n: m.n, r_squared: m.r_squared, concordance: m.concordance })
@@ -228,7 +228,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     }
     if m.events < ROWS_EACH * m.coefficients.len() { r.note("few_events", "there are only ${counted(m.events, "event")} for ${counted(m.coefficients.len(), "coefficient")}. About $ROWS_EACH for each would be better, because ratios come out too strong with fewer", "use fewer --x columns") }
     note_not_corrected(mut r)
-    note_curved(mut r, predictors, i, columns) { all => (try bstats.CoxRegression.fit_within(all, waits, happened, within)).ok() }
+    note_curved(mut r, predictors, bent, i)
     // Each stratum has its own hazard, so a prediction is for one of them.
     let (places, rest) = strata_asked(a, predictors, strata)?
     let places_at: Vec<Vec<f64>> = []

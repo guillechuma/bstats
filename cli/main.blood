@@ -429,7 +429,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         }
         return code
     } }
-    run(args)?
+    provide { std.tasks.PoolTasks } { run(args)? }
 }
 
 /// Text without what a terminal would obey instead of show: names and cells come from files, which anyone can have written.
@@ -448,7 +448,7 @@ priv fn harmless(text: str) -> str {
 }
 
 /// Runs one command. Returns the exit code.
-pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(args: Bstats) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let json = !std.sys.Stdio.is_tty(1) || match args {
         .Describe(a) => a.json
         .Compare(a) => a.json
@@ -478,7 +478,7 @@ pub fn run(args: Bstats) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     code
 }
 
-priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+priv fn execute(args: Bstats, json: bool) -> str needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let (file, conditions): (str, Vec<str>) = match args {
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
@@ -508,7 +508,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.sys.Fs, std.sys.Std
 }
 
 /// What a command that reads a file says about it.
-priv fn from_file(args: Bstats, t: Table) -> Report fails { Problem } {
+priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fails { Problem } {
     match args {
         .Describe(a) => describe(t, a)?.checked(t)
         .Compare(a) => {

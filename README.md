@@ -149,19 +149,21 @@ uv run tools/verify/run.py
 
 ## Speed and limits
 
-The whole time to read a file and answer, on one core of an Intel i7-12700:
+The whole time to read a file with 9 columns and answer, on an Intel i7-12700:
 
 | | 1,000 rows | 100,000 rows | 1,000,000 rows |
 |---|---|---|---|
-| `describe` | 2 ms | 46 ms | 0.5 s |
-| `compare` | 2 ms | 33 ms | 0.3 s |
-| `compare --method mann-whitney` | 2 ms | 0.1 s | 0.7 s |
-| `fit` with 3 columns | 2 ms | 92 ms | 0.9 s |
-| `fit --is` with 3 columns | 8 ms | 0.7 s | 7.6 s |
-| `fit --counts` with 3 columns | 7 ms | 0.5 s | 6.2 s |
+| `describe` | 2 ms | 81 ms | 0.8 s |
+| `compare` | 1 ms | 37 ms | 0.4 s |
+| `compare --method mann-whitney` | 2 ms | 0.1 s | 0.8 s |
+| `fit` with 3 columns | 3 ms | 97 ms | 1.0 s |
+| `fit --is` with 3 columns | 4 ms | 0.2 s | 2.5 s |
+| `fit --counts` with 3 columns | 4 ms | 0.2 s | 2.3 s |
+| the same with `--spread negative-binomial` | 12 ms | 1.0 s | 11 s |
 
+- Models work out their answers on several cores. Everything else uses one, and so does the library.
 - The whole file is read into memory, and has to be smaller than 4 GB.
-- `mixture` and `fit --counts --spread negative-binomial` are the slowest: up to about a minute for a million rows.
+- Models of a million rows can take 2 GB of memory, or more with many columns.
 - `compare` takes up to 12 groups pair by pair, and `crosstab` up to 50 categories.
 - There are no models yet for repeated amounts or repeated waits, and no plots.
 

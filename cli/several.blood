@@ -108,7 +108,7 @@ priv fn in_given_order(mut r: Report, t: Table, a: FitArgs, column: u64, s: Sort
 }
 
 /// The rest of `fit` for either option.
-priv fn several_sorts(mut r: Report, t: Table, a: FitArgs, column: u64, used: [u64], predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) fails { Problem } {
+priv fn several_sorts(mut r: Report, t: Table, a: FitArgs, column: u64, used: [u64], predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     let s = Sorts.read(t, column, used)
     if s.names.len() > MOST_GROUPS { fail Problem { code: "too_many_categories", at: a.categories_option(), message: "`${a.y}` has ${s.names.len()} different values, and at most $MOST_GROUPS are taken as categories", suggest: if a.ordered is .Some(_) { "leave out --ordered to take it as a number, or join categories" } else { "join categories" } } }
     if a.ordered is .Some(text) {
@@ -168,11 +168,11 @@ priv fn sorts_at(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i
 }
 
 /// The odds of a higher category, by proportional odds logistic regression.
-priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) fails { Problem } {
+priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     s.told(mut r, a.y)
     let m = try { bstats.OrderedRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, i, columns.len()) }
     let says = Wording { number: "Odds ratio of a higher ${a.y} for each 1 more of", groups: "Odds ratio of a higher ${a.y} by", to: "against", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "odds ratio" }
-    answer(mut r, a, m, says, predictors, i)?
+    let bent = answer(mut r, a, m, says, predictors, i, columns) { all => (try bstats.OrderedRegression.fit(all, s.of)).ok() }?
     let found = m.overall_test()
     r.overall = .Some(OverallAnswer { says: "Any relation of ${a.y} with ${together(predictors)}: ${p_text(found.p)}. Of two rows with a different ${a.y}, the higher one gets higher odds in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
     r.ordered = .Some(OrderedModel { order: s.names.clone(), n: m.n, starts: [at_zero(x, m.coefficients, predictors, i) for x in m.starts], r_squared: m.r_squared, concordance: m.concordance })
@@ -190,7 +190,7 @@ priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: 
         }
     }
     if unknown.len() > 0 { r.note("steady_unknown", "there is too little data to tell if the odds ratio of ${listed(unknown)} is the same at every step of `${a.y}`, which --ordered takes for granted", "") }
-    note_curved(mut r, predictors, i, columns) { all => (try bstats.OrderedRegression.fit(all, s.of)).ok() }
+    note_curved(mut r, predictors, bent, i)
     differences(mut r, a, predictors, i, columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?
     sorts_at(mut r, a, s, predictors, i, m.coefficients.len()) { xs => try m.chances_at(xs, a.level) }?
 }
@@ -199,11 +199,17 @@ priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: 
 priv struct Rather { m: bstats.CategoryRegression, of: u64 }
 
 /// The odds of each category rather than the first, by multinomial logistic regression.
-priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], columns: Vec<Vec<f64>>) fails { Problem } {
+priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     s.told(mut r, a.y)
     let m = try { bstats.CategoryRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, .None, columns.len()) }
     let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
-    let one_of = Rather { m: m.clone(), of: 1 }
+    // Every answer, for each category and column, on all cores. The curves come first, because they take longest.
+    let asks: Vec<(u64, u64)> = [(0, 0)]
+    for k in 1..s.names.len() { for c in 0..columns.len() { asks.push((k, c)) } }
+    let done: Vec<(Vec<(str, f64)>, Option<Result<bstats.Finding, bstats.Error>>)> = std.tasks.par_map_dynamic(asks, 1) { ask =>
+        let (k, c) = ask
+        if k == 0 { (curved(predictors, columns) { all => match (try bstats.CategoryRegression.fit(all, s.of)) { .Ok(whole) => .Some(Rather { m: whole, of: 1 }), .Err(_) => .None } }, .None) } else { ([], .Some(try m.weighted_test(k, 0, only(c, columns.len()), level: a.level))) }
+    }
     for p in predictors {
         let own: Vec<u64> = [c for c in p.first..p.first + p.columns()]
         if predictors.len() > 1 {
@@ -211,11 +217,10 @@ priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor],
             r.categories.push(CategoryAnswer { says: "Any difference in ${a.y} with ${p.name}$equal: ${p_text(found.p)}", category: p.name.clone(), found: move found })
         }
         for k in 1..s.names.len() {
-            one_of.of = k
             let what = "${a.y}=${s.names[k]} rather than ${s.names[0]}"
             let says = Wording { number: "Odds ratio of $what for each 1 more of", groups: "Odds ratio of $what by", to: "against", any: "", of: what.clone(), ratio: "odds ratio" }
             for c in 0..own.len() {
-                let answer = one(says, p, c, change_in(one_of, [if j == own[c] { 1.0 } else { 0.0 } for j in 0..columns.len()], a.level, says, [p.clone()])?, "", equal)
+                let answer = one(says, p, c, change_in(done[1 + (k - 1) * columns.len() + own[c]].1.clone() ?? (try m.weighted_test(k, 0, only(own[c], columns.len()), level: a.level)), says, [p.clone()])?, "", equal)
                 answer.outcome = what.clone()
                 r.answers.push(answer)
             }
@@ -229,7 +234,7 @@ priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor],
     for k in 0..m.sizes.len() { if m.sizes[k] < m.sizes[least] { least = k } }
     if m.sizes[least] < ROWS_EACH * columns.len() { r.note("few_rows", "there ${if m.sizes[least] == 1 { "is" } else { "are" }} only ${counted(m.sizes[least], "row")} with ${a.y}=${s.names[least]} for ${counted(columns.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns, or join categories") }
     note_not_corrected(mut r)
-    note_curved(mut r, predictors, .None, columns) { all => match (try bstats.CategoryRegression.fit(all, s.of)) { .Ok(whole) => .Some(Rather { m: whole, of: 1 }), .Err(_) => .None } }
+    note_curved(mut r, predictors, done[0].0, .None)
     // Curves don't work here yet.
     for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--is with one of the categories instead of --several takes --curve" } }
     differences(mut r, a, predictors, .None, columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?

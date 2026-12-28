@@ -1,0 +1,77 @@
+/// What the answers about a model need, worked out on all cores before they are written one after the other.
+namespace bstats_cli
+
+/// Results that are ready, each with what it is about. A failure is one of them, so that it is told where its answer would be.
+struct Ready { changes: Vec<(Vec<f64>, Result<bstats.Finding, bstats.Error>)>, parts: Vec<(Vec<u64>, Result<bstats.Overall, bstats.Error>)>, curved: Vec<(str, f64)> }
+
+/// Something to work out that doesn't depend on the rest.
+priv enum Job { Change(Vec<f64>), Part(Vec<u64>) }
+priv enum Done { Change(Result<bstats.Finding, bstats.Error>), Part(Result<bstats.Overall, bstats.Error>) }
+
+/// Everything that [[answer]] asks of a model, and which predictors a curve would fit better, by fitting it again with `refit`.
+fn worked_out<M: Fitted + std.Shareable>(m: M, level: f64, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Ready needs { std.tasks.Tasks } {
+    let jobs: Vec<Job> = []
+    for at in 0..predictors.len() {
+        let p = predictors[at].clone()
+        let own: Vec<u64> = [c for c in p.first..p.first + p.columns()]
+        if i is .Some(both) && (at == both.a || at == both.b) {
+            if at == both.a { for (_, there) in both.places { for k in 0..own.len() { jobs.push(.Change(both.weights(own[k], k, there, m.many()))) } } }
+            continue
+        }
+        if p.curve is .Some(c) {
+            for k in 1..p.quartiles.len() { jobs.push(.Change(p.step(c, k, m.many()))) }
+            jobs.push(.Part([p.first + j for j in c.bends()]))
+        } else { for c in own { jobs.push(.Change(only(c, m.many()))) } }
+        if own.len() > 1 && predictors.len() > 1 { jobs.push(.Part(own)) }
+    }
+    let out = Ready { changes: [], parts: [], curved: [] }
+    scope {
+        let rest = fork { std.tasks.par_map_dynamic(jobs, 1) { job => match job {
+            .Change(weights) => Done.Change(try m.change(weights, level))
+            .Part(at) => Done.Part(try m.part(at))
+        } } }
+        // This thread does the curves, which take longest.
+        out.curved = curved(predictors, columns, refit)
+        let done = rest.join_ok()
+        for k in 0..jobs.len() { match (jobs[k].clone(), done[k].clone()) {
+            (.Change(weights), .Change(f)) => out.changes.push((weights, f))
+            (.Part(at), .Part(f)) => out.parts.push((at, f))
+            _ => {}
+        } }
+    }
+    out
+}
+
+fn Ready.change<M: Fitted>(r: Ready, m: M, weights: [f64], level: f64) -> Result<bstats.Finding, bstats.Error> {
+    for (known, f) in r.changes { if known.view_of() == weights { return f.clone() } }
+    try m.change(weights, level)
+}
+
+fn Ready.part<M: Fitted>(r: Ready, m: M, at: [u64]) -> Result<bstats.Overall, bstats.Error> {
+    for (known, f) in r.parts { if known.view_of() == at { return f.clone() } }
+    try m.part(at)
+}
+
+/// 1 more in this column, with all others as they are.
+fn only(column: u64, many: u64) -> Vec<f64> { [if c == column { 1.0 } else { 0.0 } for c in 0..many] }
+
+/// The predictors that a curve fits better than the straight line they have, with the p-value.
+fn curved<M: Fitted>(predictors: [Predictor], columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Vec<(str, f64)> {
+    let all = columns.to_vec()
+    let bends: Vec<(str, Vec<u64>)> = []
+    let out: Vec<(str, f64)> = []
+    for p in predictors {
+        if p.category || p.curve is .Some(_) { continue }
+        let c = (try bstats.Curve.from_slice(columns[p.first])).ok() ?? continue
+        let own = c.columns(columns[p.first])
+        bends.push((p.name.clone(), [all.len() + k for k in 0..own.len() - 1]))
+        for k in 1..own.len() { all.push(own[k].clone()) }
+    }
+    if bends.len() == 0 { return out }
+    let m = refit(all) ?? return out
+    for (name, at) in bends {
+        let found = (try m.part(at)).ok() ?? continue
+        if found.p < 0.05 / bends.len().to_f64() && bend_share(found) >= LEAST_BEND { out.push((name.clone(), found.p)) }
+    }
+    out
+}

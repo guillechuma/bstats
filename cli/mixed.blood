@@ -62,7 +62,7 @@ priv fn subjects_in(t: Table, used: [u64], column: u64) -> Vec<u64> {
 }
 
 /// How y changes with the columns, with rows of the same subject taken to be alike.
-priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) fails { Problem } {
+priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } fails { Problem } {
     let varying: Vec<u64> = []
     for p in predictors {
         if !a.varying.contains(p.name) { continue }
@@ -75,7 +75,7 @@ priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predic
     let subjects = kinds.with_slopes(of, varying)
     let m = try { bstats.MixedRegression.fit(columns, ys, subjects)? } catch { e => fail not_alike(e, kinds, of, a, varying, predictors, i, columns) }
     let says = Wording { number: "Change in ${a.y} for each 1 of", groups: "Difference in ${a.y} by", to: "minus", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "" }
-    try { answer(mut r, a, m, says, predictors, i)? } catch { e => {
+    let bent = try { answer(mut r, a, m, says, predictors, i, columns) { all => (try bstats.MixedRegression.fit(all, ys, kinds.with_slopes(of, varying))).ok() }? } catch { e => {
         let ways: Vec<str> = [if varying.len() > 0 { "leave out --varying" } else { "" }, if predictors.len() > 1 { "use fewer --x columns" } else { "" }, "collect more subjects"]
         fail if e.code == "few_subjects" { Problem { at: "--subject", suggest: std.text.join(ways.filter({ w => w != "" }), ", or "), ..e } } else { e }
     } }
@@ -104,7 +104,7 @@ priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predic
     if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
     note_varying(mut r, a, kinds, of, m, varying, predictors, columns, ys)
     note_not_corrected(mut r)
-    note_curved(mut r, predictors, i, columns) { all => (try bstats.MixedRegression.fit(all, ys, kinds.with_slopes(of, varying))).ok() }
+    note_curved(mut r, predictors, bent, i)
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         r.predicted.push(try { Predicted { x: .None, at: text.clone(), mean: .Some(m.mean_at(xs, a.level)?), of: a.y.clone() } } catch { e => fail explained(e, "--at") })
     }
@@ -124,7 +124,7 @@ priv const FURTHER: f64 = 0.8
 priv const MOST_OF_IT: f64 = 0.5
 
 /// How the chance of yes, the rate or the proportion changes with the columns, with rows of the same subject taken to be alike.
-priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_rows: [u64]) fails { Problem } {
+priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_rows: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     let who = kinds.names[0].clone()
     let (some, n) = (bstats.sum(ys).to_u64(), ys.len())
     let counted_events = a.counts
@@ -143,7 +143,7 @@ priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, pred
     let m = try { ratios_of(a, columns, ys, per, of)? } catch { e => fail ratios_not_alike(e, a, who, of, predictors, i, columns.len()) }
     let ratio = if counted_events { "rate ratio" } else { "odds ratio" }
     let says = Wording { number: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what for each 1 more of", groups: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what by", to: "against", any: "Any difference in the ${if counted_events { "rate" } else { "odds" }} of $what", of: what.clone(), ratio }
-    answer(mut r, a, m, says, predictors, i)?
+    let bent = answer(mut r, a, m, says, predictors, i, columns) { all => (try ratios_of(a, all, ys, per, of)).ok() }?
     let found = m.overall_test()
     r.overall = .Some(OverallAnswer { says: "Any relation of $what with ${together(predictors)}: ${p_text(found.p)}", found: move found })
     let measured = a.r#is is .None && a.spread is .Measured
@@ -162,7 +162,7 @@ priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, pred
     for p in predictors { for c in p.first..p.first + p.columns() { if (try m.slopes_differ(c)) is .Ok(.Some(z)) && z > SEEMS_TO_DIFFER && !differ.contains(p.name) { differ.push(p.name.clone()) } } }
     if differ.len() > 0 { r.note("maybe_varying", "what ${together_in_words(differ)} ${if differ.len() == 1 { "does" } else { "do" }} seems to differ from one `$who` to the next. This takes it to be the same for all, which can make the p-value much too low and the interval too narrow", "take the p-value of ${together_in_words(differ)} to be too low${if counted_events { ". Without --counts, `fit` compares averages and can let it differ, with ${std.text.join(["--varying ${word(name)}" for name in differ], " ")}" } else { "" }}") }
     note_not_corrected(mut r)
-    note_curved(mut r, predictors, i, columns) { all => (try ratios_of(a, all, ys, per, of)).ok() }
+    note_curved(mut r, predictors, bent, i)
     let averages: Vec<str> = []
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         if (try m.average_at(xs)) is .Ok(x) { averages.push("${if counted_events { short(x) } else { percent(x) }} at $text") }
@@ -224,7 +224,7 @@ priv fn what_varies(predictors: [Predictor], at: u64) -> str {
 
 /// Slopes that differ between subjects make p-values far too low when they are taken to be the same. This looks for those that --varying
 /// leaves out, also when it has others.
-priv fn note_varying(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, m: bstats.MixedRegression, varying: Vec<u64>, predictors: [Predictor], columns: Vec<Vec<f64>>, ys: Vec<f64>) {
+priv fn note_varying(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, m: bstats.MixedRegression, varying: Vec<u64>, predictors: [Predictor], columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } {
     let none: Vec<u64> = []
     for k in 0..of.len() {
         // Slopes for a kind that isn't the largest take much longer.
@@ -233,13 +233,12 @@ priv fn note_varying(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>,
         if had.len() >= MOST_VARYING { continue }
         let before = if had.len() == varying.len() { m.log_likelihood } else if kinds.fitted(of, columns, ys, [], k) is .Some(plain) { plain.log_likelihood } else { continue }
         let differ: Vec<(f64, Predictor)> = []
-        for p in predictors {
-            if p.category && p.columns() != 1 || had.any({ v => v == p.first }) || !changes_inside(columns[p.first], of[k]) { continue }
-            let slopes = had.to_vec()
-            slopes.push(p.first)
-            let more = kinds.fitted(of, columns, ys, slopes, k) ?? continue
+        let able: Vec<Predictor> = [p.clone() for p in predictors if (!p.category || p.columns() == 1) && !had.any({ v => v == p.first }) && changes_inside(columns[p.first], of[k])]
+        let fits = std.tasks.par_map_dynamic(able, 1) { p => { let slopes = had.to_vec(); slopes.push(p.first); kinds.fitted(of, columns, ys, slopes, k) } }
+        for at in 0..able.len() {
+            let more = fits[at].clone() ?? continue
             let limit = if had.len() == varying.len() || more.log_likelihood > m.log_likelihood { SLOPE_DIFFERS[had.len()] } else { DIFFERS_AS_WELL }
-            if 2.0 * (more.log_likelihood - before) > limit { differ.push((more.log_likelihood, p.clone())) }
+            if 2.0 * (more.log_likelihood - before) > limit { differ.push((more.log_likelihood, able[at].clone())) }
         }
         if differ.len() == 0 { continue }
         differ.sort_by_key({ d => -d.0 })

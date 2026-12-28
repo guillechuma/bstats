@@ -65,7 +65,7 @@ priv fn file(mut t: std.Tape) -> str {
 }
 
 /// The exit status and what was printed.
-priv fn ran(command: str, text: str) -> (u8, str) fails { std.sys.IoError, std.Malformed, cli.Usage } {
+priv fn ran(command: str, text: str) -> (u8, str) needs { std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, cli.Usage } {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
         let code = bstats_cli.run(cli.parse<bstats_cli.Bstats>(command.split(" "))?)?
@@ -94,7 +94,7 @@ priv fn suited(command: str, mut r: std.rand.Rng) -> str {
 }
 
 /// How many of these commands never answer, out of several files that suit them.
-priv fn never_answer(commands: [str], seed: u64) -> u64 {
+priv fn never_answer(commands: [str], seed: u64) -> u64 needs { std.tasks.Tasks } {
     let r = std.rand.seeded(seed)
     let never: u64 = 0
     for command in commands {
@@ -109,7 +109,7 @@ priv fn never_answer(commands: [str], seed: u64) -> u64 {
 }
 
 /// Runs a command on a file, and says whether that gave an answer or an explanation.
-priv fn answers(mut t: std.Tape, command: str) -> bool {
+priv fn answers(mut t: std.Tape, command: str) -> bool needs { std.tasks.Tasks } {
     let text = file(mut t)
     t.show("command", command)
     t.show("file", text)
@@ -120,47 +120,47 @@ priv fn answers(mut t: std.Tape, command: str) -> bool {
 }
 
 test "every command answers for a file that suits it" {
-    assert never_answer(COMMANDS[..43], 1) == 0
+    provide { std.tasks.PoolTasks } { assert never_answer(COMMANDS[..43], 1) == 0 }
 }
 
 test "every command answers for a file that suits it, a second part" {
-    assert never_answer(COMMANDS[43..], 2) == 0
+    provide { std.tasks.PoolTasks } { assert never_answer(COMMANDS[43..], 2) == 0 }
 }
 
 test "every command with --bayes answers for a file that suits it" {
-    assert never_answer(BELIEFS[..], 3) == 0 && never_answer(RELATIONS[..], 4) == 0
+    provide { std.tasks.PoolTasks } { assert never_answer(BELIEFS[..], 3) == 0 && never_answer(RELATIONS[..], 4) == 0 }
 }
 
 test "the program answers or explains" {
-    verify.property(seed: 20, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 20, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains, a second part" {
-    verify.property(seed: 120, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 120, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains, a third part" {
-    verify.property(seed: 220, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 220, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains with --bayes for means" {
-    verify.property(seed: 32, trials: 400) { mut t => let command = BELIEFS[t.pick(7)]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 32, trials: 400) { mut t => let command = BELIEFS[t.pick(7)]; answers(mut t, command) } }
 }
 
 test "the program answers or explains with --bayes for proportions" {
-    verify.property(seed: 33, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 33, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) } }
 }
 
 test "the program answers or explains with --bayes for proportions, a second part" {
-    verify.property(seed: 133, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 133, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) } }
 }
 
 test "the program answers or explains with --bayes for relations and rates" {
-    verify.property(seed: 36, trials: 500) { mut t => let command = RELATIONS[t.pick(9)]; answers(mut t, command) }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 36, trials: 500) { mut t => let command = RELATIONS[t.pick(9)]; answers(mut t, command) } }
 }
 
 test "every distribution answers or explains" {
-    verify.property(seed: 23, trials: 4000) { mut t =>
+    provide { std.tasks.PoolTasks } { verify.property(seed: 23, trials: 4000) { mut t =>
         let command = "dist"
         for word in DISTRIBUTIONS[t.pick(17)].split(" ") {
             command.push(" $word")
@@ -172,5 +172,5 @@ test "every distribution answers or explains" {
         t.show("printed", out)
         let readable = (try std.json.format_pretty(out)) is .Ok(_)
         readable && if code == 0 { out.starts_with(r#"{"ok":true"#) && !out.contains("null") } else { code == 1 && out.starts_with(r#"{"ok":false"#) }
-    }
+    } }
 }

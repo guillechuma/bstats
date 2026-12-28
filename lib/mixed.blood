@@ -75,9 +75,9 @@ pub struct MixedRegression {
 priv struct Doubt { plain: Vec<Vec<f64>>, wider: Vec<Vec<f64>>, turns: Vec<Vec<Vec<f64>>>, loose: Vec<Vec<f64>> }
 
 /// The rows of one subject of the first kind. `root` is what the base and the slopes do along the directions these rows can tell apart,
-/// and `parts` how much of each direction the columns `at` have.
+/// and `parts` how much of each direction the columns `at` have, one direction after the other. The first `some` columns are other subjects.
 @derive(Eq)
-priv struct Bunch { root: Vec<Vec<f64>>, at: Vec<u64>, parts: Vec<Vec<f64>> }
+priv struct Bunch { root: Vec<Vec<f64>>, at: Vec<u64>, some: u64, parts: Vec<f64> }
 
 /// Everything about the data that the likelihood needs. The columns are the subjects of all other kinds, the directions of the predictors,
 /// and y. `inside` has the products of what is left of every two of them inside the subjects of the first kind.
@@ -259,7 +259,9 @@ priv fn laid_out(of: [u64], count: u64, slopes: [Vec<f64>], others: [Vec<u64>], 
             for o in 0..others.len() { let c2 = starts[o] + others[o][mine[i]]; if c2 <= c { inside[c * wide + c2] += 1.0 } }
         } }
         for a in 0..some { for b in 0..some { if at[b] <= at[a] { for d in 0..ways.len() { inside[at[a] * wide + at[b]] -= parts[d][a] * parts[d][b] } } } }
-        bunches.push(Bunch { root: move root, at: move at, parts: move parts })
+        let every: Vec<f64> = Vec.with_capacity(ways.len() * at.len())
+        for line in parts { for x in line { every.push(x) } }
+        bunches.push(Bunch { root: move root, at: move at, some, parts: move every })
     }
     let width = slopes.len() + 1
     Layout { bunches: move bunches, inside: move inside, wide, kinds: move kinds, fixed, tall: n, own: width * (width + 1) / 2, free }
@@ -365,6 +367,9 @@ priv fn multiply(a: [f64], b: [f64], r: u64, mut out: Vec<f64>, at: u64) {
     for i in 0..r { for j in 0..r { let s: f64 = 0.0; for k in 0..r { s += a[i * r + k] * b[k * r + j] }; out[at + i * r + j] = s } }
 }
 
+/// Adds `x` times each of these.
+priv fn add_times(mut to: [f64], x: f64, each: [f64]) { for j in 0..std.num.min(to.len(), each.len()) { to[j] += x * each[j] } }
+
 /// How each variance of the first kind changes what the rows of a bunch have in common.
 priv fn Bunch.turn_into(u: Bunch, own: u64, mut out: Vec<f64>) {
     let r = u.root.len()
@@ -402,12 +407,13 @@ priv fn Layout.weighed(l: Layout, v: [f64], b: Bent, layers: u64) -> Weighed {
     }
     volume[0] += l.free * v[0].ln()
     if layers > 1 { volume[1] += l.free * sure; volume[1 + b.many] -= l.free * sure * sure }
+    let crossed = l.kinds.len()
     let widest: u64 = 1
     for u in l.bunches { widest = std.num.max(widest, u.root.len()) }
     let desk = Desk.new(widest * widest, l.own + 1)
     for u in l.bunches {
         let r = u.root.len()
-        let size = r * r
+        let (size, many) = (r * r, u.at.len())
         u.turn_into(l.own, mut desk.turns)
         let turn = desk.turns.view_of()
         for i in 0..size { let x: f64 = 0.0; for a in 0..=l.own { x += v[a] * turn[a * size + i] }; desk.common[i] = x }
@@ -433,15 +439,17 @@ priv fn Layout.weighed(l: Layout, v: [f64], b: Bent, layers: u64) -> Weighed {
                 for i in 0..r { for j in 0..r { desk.table[i * r + j] = desk.half[i * r + j] + desk.half[j * r + i] } }
             }
             for d in 0..r {
-                for i in 0..u.at.len() {
+                let own = u.parts.view_of()[d * many..(d + 1) * many]
+                for i in 0..many {
                     let (row, x) = (u.at[i] * wide, 0.0f64)
-                    for e in 0..r { x += desk.table[d * r + e] * u.parts[e][i] }
-                    for j in 0..u.at.len() { if u.at[j] <= u.at[i] { s[t][row + u.at[j]] += x * u.parts[d][j] } }
+                    for e in 0..r { x += desk.table[d * r + e] * u.parts[e * many + i] }
+                    for j in 0..u.some { if u.at[j] <= u.at[i] { s[t][row + u.at[j]] += x * own[j] } }
+                    // The rest are next to each other.
+                    if i >= u.some { add_times(mut s[t][row + crossed..=row + crossed + i - u.some], x, own[u.some..=i]) }
                 }
             }
         }
     }
-    let crossed = l.kinds.len()
     for k in 0..crossed {
         let (g, at) = (v[l.own + 1 + l.kinds[k]], l.own + 2 + l.kinds[k])
         let own: Vec<f64> = [s[t][k * wide + k] for t in 0..layers]
@@ -669,7 +677,7 @@ priv fn Layout.straightened(l: Layout, v: [f64]) -> (Layout, Vec<f64>, Vec<Vec<f
     let out = v.to_vec()
     for (i, j) in corners(l.own) { out[corner(i, j)] = if i == j && g[order[i]][order[i]] > 1.0e-14 * most { g[order[i]][order[i]] } else { 0.0 } }
     let turned: Vec<Vec<f64>> = [[line[k] for k in order] for line in axes]
-    let bunches: Vec<Bunch> = [Bunch { root: multiplied(u.root, turned), at: u.at.clone(), parts: u.parts.clone() } for u in l.bunches]
+    let bunches: Vec<Bunch> = [Bunch { root: multiplied(u.root, turned), at: u.at.clone(), some: u.some, parts: u.parts.clone() } for u in l.bunches]
     (Layout { bunches: move bunches, inside: l.inside.clone(), wide: l.wide, kinds: l.kinds.clone(), fixed: l.fixed, tall: l.tall, own: l.own, free: l.free }, move out, move turned)
 }
 

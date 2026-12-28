@@ -3,14 +3,14 @@ namespace bstats_cli
 priv const DATA: str = "sex,mass,later,score\nf,3.0,3.5,1\nm,4.0,4.1,2\nf,2.5,3.1,3\nm,4.5,4.4,4\nf,3.5,4.2,5\nm,5.0,5.6,6\nf,NA,3.0,7\nm,4.2,5.0,40\n"
 
 /// Runs `bstats` with `args`. Returns the exit code and what it printed.
-priv fn bstats_with(args: Vec<str>) -> (u8, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+priv fn bstats_with(args: Vec<str>) -> (u8, str) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
     std.sys.Stdio.Capture.clear_stdout()
     let code = run(cli.parse<Bstats>(args.clone())?)?
     (code, std.sys.Stdio.Capture.stdout_text()?)
 }
 
 test "reports say what was compared, used and left out" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         let (code, out) = bstats_with(["compare", "d.csv", "--value", "mass", "--by", "sex"])?
         assert code == 0
@@ -25,7 +25,7 @@ test "reports say what was compared, used and left out" {
 }
 
 test "every command answers in JSON and in text" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\n"))?
         let commands: Vec<Vec<str>> = [
@@ -53,7 +53,7 @@ test "every command answers in JSON and in text" {
 }
 
 test "answers use the words of the glossary" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         assert bstats_with(["proportion", "d.csv", "--value", "sex", "--is", "f"])?.1.contains("Proportion of f, 4 of 8: 50% (95% interval ")
         // Nothing was tested without --against, so there is no p-value to misread.
@@ -75,7 +75,7 @@ test "sentences have enough digits to tell an interval apart" {
     assert short(299.8524) == "299.9" && within(299.8524, 0.0314) == "299.852" && within(683.4118, 314.4) == "683.4" && within(5.0, 0.001) == "5"
     assert share(0.99999374) == "0.9999937" && share(1.0) == "1" && share(0.759) == "0.759" && given(2009.55) == "2009.55" && given(5.0) == "5"
     assert percent(0.5) == "50%" && percent_within(0.50004, 0.0001) == "50.004%"
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Light in air, in thousands of km/s, close together and far from 0.
         std.sys.Fs.write("c.csv", std.bytes.of_str("speed\n299.85\n299.74\n299.9\n300.07\n299.93\n299.85\n299.95\n299.98\n"))?
         std.sys.Stdio.Capture.set_tty(true)
@@ -85,7 +85,7 @@ test "sentences have enough digits to tell an interval apart" {
 }
 
 test "describe adds what it is asked for" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         let (_, plain) = bstats_with(["describe", "d.csv"])?
         assert plain.contains(r#""mean_interval":{"low":"#) && !plain.contains("histogram") && !plain.contains("geometric") && !plain.contains("quantiles")
@@ -132,7 +132,7 @@ test "refused command lines say what to write instead" {
 }
 
 test "calls that answer another question than was asked say so" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "time,DEATH_EVENT,bp,sex,arm,dose,reaction_time\n"
         for i in 0..60u64 { rows.push("${10 + (i * 7) % 53},${if i % 3 == 0 { "1" } else { "0" }},${i % 2},${(i / 2) % 2},${["a", "b"][(i / 4) % 2]},${i},${i % 9}\n") }
         std.sys.Fs.write("h.csv", std.bytes.of_str(rows))?
@@ -170,7 +170,7 @@ test "calls that answer another question than was asked say so" {
 }
 
 test "subjects in several rows are noticed" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (long, once) = ("patient_id,kind,group,days,died,x\n", "patient_id,site_id,patient_type,group,days,died,x\n")
         for i in 0..60u64 {
             long.push("${i / 2},${i % 2 + 1},${["a", "b"][i / 2 % 2]},${20 + (i * 11) % 47},${if i % 3 == 0 { "0" } else { "1" }},${(i * 7) % 13}\n")
@@ -196,7 +196,7 @@ test "subjects in several rows are noticed" {
 }
 
 test "where chooses rows" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (all, some) = ("id,kind,x,\"a=b\",a,g\n", "id,kind,x,\"a=b\",a,g\n")
         for i in 0..80u64 {
             let row = "${i / 2},${["first", "\"second, late\""][i % 2]},${(i * 7) % 31},${i % 3},${if i % 10 == 9 { "NA" } else { "${i % 4}.0" }},${["p", "q"][i / 2 % 2]}\n"
@@ -224,7 +224,7 @@ test "where chooses rows" {
 }
 
 test "odd files are read or refused, and never misread" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Two names that only differ in letters that aren't UTF-8 must not become one group.
         std.sys.Fs.write("latin.csv", b"g,x\ncaf\xe9,1\ncaf\xe9,2\ncaf\xe8,11\ncaf\xe8,12\n")?
         let (code, out) = bstats_with(["compare", "latin.csv", "--value", "x", "--by", "g"])?
@@ -250,7 +250,7 @@ test "odd files are read or refused, and never misread" {
 }
 
 test "suggested commands keep names and rows" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text = "s,my score,the group,a=b,g=h,y,n\n"
         for i in 0..40u64 { text.push("${["m", "f"][i / 20]},${i % 3 % 2},${["one", "two"][i % 2]},${(i * 7) % 11},${["p=1", "q"][i / 2 % 2]},${(i * 5) % 17},${i}\n") }
         std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
@@ -279,7 +279,7 @@ test "suggested commands keep names and rows" {
 }
 
 test "nothing that was asked is left out without a word" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str("g,h,x,y,one\na,p,1,1,5\na,q,2,1.0,5\n,p,3,0,5\nb,q,4,0,5\nb,p,5,1,5\nb,q,7,0,5\n"))?
         let out = bstats_with(["describe", "d.csv", "--by", "g"])?.1
         assert out.contains(r#""rows":{"read":6,"used":5}"#) && out.contains("1 row had no `g`") && out.contains("only_counts") && out.contains("bstats crosstab FILE --rows g --columns h")
@@ -312,12 +312,12 @@ test "nothing that was asked is left out without a word" {
 test "shares are never rounded to none or all" {
     assert percent(0.0004) == "0.04%" && percent(0.0) == "0%" && percent(1.0) == "100%" && percent(0.99996) != "100%" && percent(0.123) == "12.3%"
     assert percent_given(0.9999) == "99.99%" && percent_given(0.07) == "7%" && percent_given(0.999999) == "99.9999%" && percent_given(2.0 / 3.0) == "66.7%" && percent_given(0.95) == "95%"
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } { assert bstats_with(["dist", "normal", "--mean", "1000000", "--sd", "0.001", "--p", "0.975"])?.1.contains("1000000.00195") }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } { assert bstats_with(["dist", "normal", "--mean", "1000000", "--sd", "0.001", "--p", "0.975"])?.1.contains("1000000.00195") }
     assert within(1000000.00195996, 0.0001) == "1000000.00196"
 }
 
 test "describe draws a smooth curve" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         let (code, out) = bstats_with(["describe", "d.csv", "--column", "mass", "--by", "sex", "--density"])?
         assert code == 0 && out.contains(r#""density":{"width":"#) && out.contains(r#""height":["#)
@@ -337,7 +337,7 @@ test "describe draws a smooth curve" {
 }
 
 test "a margin asks whether groups are the same" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "x,g,h,later\n"
         for i in 0..60u64 { rows.push("${100 + (i * 7) % 11},${["a", "b", "c"][i % 3]},${i % 2},${100 + (i * 7) % 11 + i % 2}\n") }
         std.sys.Fs.write("m.csv", std.bytes.of_str(rows))?
@@ -360,7 +360,7 @@ test "a margin asks whether groups are the same" {
 }
 
 test "fit follows a curve" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "y,x,line,few,sex,days,ok\n"
         for i in 0..60u64 {
             let x = i.to_f64()
@@ -385,7 +385,7 @@ test "fit follows a curve" {
 }
 
 test "waits are compared inside each group of another column" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Everything takes three times as long in the second place.
         let rows = "days,ok,group,place,age\n"
         for i in 0..80u64 { rows.push("${(3 + (i * 7) % 23 + 8 * ((i + 1) % 2)) * (1 + i % 4 / 2 * 2)},${if i % 7 == 0 { "0" } else { "1" }},${if i % 2 == 0 { "a" } else { "b" }},${if i % 4 < 2 { "north" } else { "south" }},${30 + (i * 17) % 40}\n") }
@@ -409,7 +409,7 @@ test "waits are compared inside each group of another column" {
 }
 
 test "power plans events" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (code, out) = bstats_with(["power", "survival", "--hazard-ratio", "2", "--happens", "0.5"])?
         assert code == 0 && out.contains(r#""events":66.0"#) && !out.contains("everyone_has_it")
         let (_, least) = bstats_with(["power", "survival", "--n", "40"])?
@@ -425,7 +425,7 @@ test "power plans events" {
 }
 
 test "compare takes two categories" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // The drug helps b by 10 and a by nothing.
         let rows = "y,drug,who,g\n"
         for (drug, who, base) in [("yes", "a", 5.0f64), ("no", "a", 5.0), ("yes", "b", 15.0), ("no", "b", 5.0)] { for i in 0..6u64 { rows.push("${base + 0.5 * ((i * 7) % 5).to_f64()},$drug,$who,g${i % 2}\n") } }
@@ -458,7 +458,7 @@ test "compare takes two categories" {
 }
 
 test "relate is careful with perfect order and exact lines" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("p.csv", std.bytes.of_str("x,bent,line\n1,2,2.54\n2,5,5.08\n3,6,7.62\n4,9,10.16\n5,30,12.7\n"))?
         let (_, ranked) = bstats_with(["relate", "p.csv", "--x", "x", "--y", "bent", "--method", "spearman"])?
         assert ranked.contains(r#""method":"spearman_exact""#) && ranked.contains("p = 0.017") && !ranked.contains("exact_line")
@@ -469,7 +469,7 @@ test "relate is careful with perfect order and exact lines" {
 }
 
 test "relate compares every pair" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         let (code, out) = bstats_with(["relate", "d.csv"])?
         assert code == 0 && out.contains(r#""correlations":{"columns":["mass","later","score"],"values":[[1.0,"#) && out.contains("after correction for 3 comparisons")
@@ -492,7 +492,7 @@ test "relate compares every pair" {
 priv fn sentence_in(json: str) -> str { std.text.splitn(std.text.splitn(json, "Correlation of", 2)[1], "\"", 2)[0].clone() }
 
 test "paired compares yes and no" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (wide, long) = ("who,then,now,odd\n", "who,when,pass\n")
         for i in 0..20u64 {
             let (then, now) = (if i < 6 { "yes" } else { "no" }, if i < 5 || i > 11 { "yes" } else { "no" })
@@ -532,7 +532,7 @@ test "paired compares yes and no" {
 }
 
 test "check looks at shape and spread, and says what for" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let r = std.rand.seeded(4)
         let text = "x,by,score,same\n"
         for i in 0..900u64 { text.push("${r.normal() * (if i % 3 == 0 { 4.0 } else { 1.0 })},${if i % 3 == 0 { "wide" } else if i < 45 { "few" } else { "" }},${i % 5},1\n") }
@@ -563,7 +563,7 @@ test "check looks at shape and spread, and says what for" {
 }
 
 test "fit predicts the chance of a yes" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "ill,dose,sex,n,all\n"
         for i in 0..40u64 { rows.push("${if (i * 7) % 40 > 10 + i / 2 { "yes" } else { "no" }},${i % 9},${if i % 3 == 0 { "f" } else { "m" }},${i % 2},${if (i * 7) % 40 > 10 + i / 2 { "a" } else { "b" }}\n") }
         rows.push(",3,f,1,a\n")
@@ -583,7 +583,7 @@ test "fit predicts the chance of a yes" {
 }
 
 test "fit compares how many of how many" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text = "hits,all,g,x\n"
         for i in 0..24u64 { text.push("${(i * 5) % 7},${7 + i % 4},${if i % 2 == 0 { "a" } else { "b" }},$i\n") }
         std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
@@ -613,7 +613,7 @@ test "fit compares how many of how many" {
 }
 
 test "rows that look like the same subjects are noticed under any name" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (rows, blocks): (str, str) = ("label,visit,arm,score\n", "variety,block,yield\n")
         for i in 0..32u64 {
             rows = "${rows}c${i / 4},${i % 4},${if i % 8 < 4 { "a" } else { "b" }},${(i * 7) % 13}\n"
@@ -630,7 +630,7 @@ test "rows that look like the same subjects are noticed under any name" {
 }
 
 test "fit takes outcomes with several categories" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text: str = "dose,group,pain,size,score,travel\n"
         for i in 0..60u64 {
             let grade = (i * 7 + i / 20) % 5 + i / 15
@@ -676,7 +676,7 @@ test "fit takes outcomes with several categories" {
 }
 
 test "fit gives the difference in chances" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text: str = "arm,age,well,relief,hits,all,who\n"
         for i in 0..60u64 {
             let arm = ["placebo", "drug", "new..er"][i % 3]
@@ -728,7 +728,7 @@ priv fn by_arm(more: [str]) -> Vec<str> {
 }
 
 test "fit takes yes or no, counts and proportions of the same subject together" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Ten subjects of four weeks, half of them with a drug. Subject 9 has one count that is far too high for it.
         let text: str = "who,week,drug,better,falls,hits,seeds\n"
         for i in 0..40u64 {
@@ -756,14 +756,14 @@ test "fit takes yes or no, counts and proportions of the same subject together" 
 }
 
 /// `fit` on f.csv with rows of each `who` together.
-priv fn fit_of_who(more: Vec<str>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+priv fn fit_of_who(more: Vec<str>) -> str needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } {
     let args: Vec<str> = ["fit", "f.csv", "--x", "drug", "--x", "week", "--subject", "who"]
     for m in more { args.push(m.clone()) }
     bstats_with(args)?.1
 }
 
 test "fit takes rows of the same subject together" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Subject 4 has a row less, and the slopes of `steep` differ from one to the next.
         let text: str = "who,place,week,drug,flat,steep\n"
         for i in 0..48u64 {
@@ -803,7 +803,7 @@ test "fit takes rows of the same subject together" {
 }
 
 test "fit says which subjects a slope differs between" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // What `typed` does differs from rater to rater, and not from text to text. Inside each rater `short` says the same as `typed`.
         let text: str = "text,rater,typed,short,kind,score\n"
         for t in 0..16u64 { for j in 0..8u64 {
@@ -826,7 +826,7 @@ test "fit says which subjects a slope differs between" {
 }
 
 test "rows that seem to belong together get a note" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text: str = "litter,rat,dose,mass\n"
         for i in 0..48u64 { text.push("${i / 6},${i / 2},${if i / 6 % 2 == 0 { "low" } else { "high" }},${20 + (i * 7) % 11 + i / 6 % 3}\n") }
         std.sys.Fs.write("l.csv", std.bytes.of_str(text))?
@@ -839,7 +839,7 @@ test "rows that seem to belong together get a note" {
 }
 
 test "fit compares how high amounts are" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (text, zeros): (str, str) = ("cost,g,age\n", "cost,g,age\n")
         for i in 0..40u64 {
             let cost = [120u64, 340, 90, 2100, 480][i % 5] * (if i % 2 == 0 { 1 } else { 2 }) + i
@@ -860,7 +860,7 @@ test "fit compares how high amounts are" {
 }
 
 test "fit compares how often something happens" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "falls,home,age,days,half,none,wild\n"
         for i in 0..40u64 { rows.push("${(i * 7) % 5 + if i % 2 == 0 { 0 } else { 2 }},${if i % 2 == 0 { "a" } else { "b" }},${60 + (i * 11) % 30},${100 + i},${i}.5,${if i % 2 == 0 { 0 } else { i }},${if i % 8 == 0 { 40 } else { i % 2 }}\n") }
         rows.push("1,a,70,,1,0,1\n")
@@ -911,7 +911,7 @@ test "fit compares how often something happens" {
 }
 
 test "survival tells how long until something happens" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Whoever has odd numbers waits longer, and the last of each are still waiting.
         let rows = "days,healed,ok,group,age,odd\n"
         for i in 1..41u64 { let left = i > 36; rows.push("${i + i % 2 * 9},${if left { "no" } else { "yes" }},${if left { "0" } else { "1" }},${if i % 2 == 0 { "a" } else { "b" }},${30 + (i * 17) % 40},${if i % 4 == 0 { "x" } else { "y" }}\n") }
@@ -942,7 +942,7 @@ test "survival tells how long until something happens" {
 }
 
 test "a hazard ratio that changes, or has no end, comes with a way out" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // All of `early` at first and then nobody, while `late` has them one after the other.
         let rows = "t,e,g\n"
         for i in 0..60u64 { rows.push("${if i < 40 { 1 + i % 9 } else { 60 + i }},${if i < 40 { "1" } else { "0" }},early\n${20 + i / 2},1,late\n") }
@@ -962,7 +962,7 @@ test "a hazard ratio that changes, or has no end, comes with a way out" {
 }
 
 test "fit asks whether one column's part depends on another" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let rows = "y,sex,site,\"age, now\",dose,hit\n"
         for i in 0..48u64 { rows.push("${(i * 13) % 17 + if i % 2 == 0 { i % 9 } else { 0 }},${if i % 2 == 0 { "f" } else { "m" }},${["n", "s", "w"][i % 3]},${20 + (i * 5) % 41},${i % 9},${(i * 7) % 11 % 2}\n") }
         std.sys.Fs.write("i.csv", std.bytes.of_str(rows))?
@@ -991,7 +991,7 @@ test "fit asks whether one column's part depends on another" {
 }
 
 test "fit takes several columns and categories" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         // With one category it is the comparison of two groups.
         let (_, one) = bstats_with(["fit", "d.csv", "--x", "sex", "--y", "mass"])?
@@ -1026,7 +1026,7 @@ test "fit takes several columns and categories" {
 }
 
 test "notes warn about what could mislead" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         assert bstats_with(["mean", "d.csv", "--value", "score"])?.1.contains("skewed")
         assert bstats_with(["fit", "d.csv", "--x", "mass", "--y", "later", "--at", "9"])?.1.contains("outside_data")
@@ -1041,7 +1041,7 @@ test "notes warn about what could mislead" {
 }
 
 test "three groups are compared at once and in pairs" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("g.csv", std.bytes.of_str("g,x\na,1\na,2\nb,2\nb,4\nc,3\nc,9\nd,5\nd,5\n"))?
         for (method, want) in [("welch", "no_overall"), ("pooled", r#""method":"pooled_anova""#), ("mann-whitney", r#""method":"kruskal_wallis""#)] {
             let out = bstats_with(["compare", "g.csv", "--value", "x", "--by", "g", "--method", method.clone()])?.1
@@ -1059,7 +1059,7 @@ test "three groups are compared at once and in pairs" {
 }
 
 test "repeated measurements use whole rows, and pairs without an answer are named" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("r.csv", std.bytes.of_str("a,b,c\n1,2,3\n1,2,4\n1,2,3.5\n2,3,5\n2,,5\n"))?
         let out = bstats_with(["repeated", "r.csv", "--column", "a", "--column", "b", "--column", "c"])?.1
         assert out.contains(r#""rows":{"read":5,"used":4}"#) && out.contains("rows_left_out") && out.contains(r#""method":"repeated_anova""#)
@@ -1085,7 +1085,7 @@ priv fn same_numbers(a: str, b: str, key: str) -> bool {
 }
 
 test "both layouts of repeated measurements give the same answers" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("w.csv", std.bytes.of_str("id,2,10\na,1.5,2.5\nb,2,2.2\nc,3,4.1\nd,1,\ne,2.5,2.4\n"))?
         // Out of order, with a time nobody asked for, a missing number and a row without a subject.
         std.sys.Fs.write("l.csv", std.bytes.of_str("id,t,x\nb,10,2.2\na,2,1.5\na,10,2.5\nb,2,2\nc,2,3\nd,2,1\nc,10,4.1\ne,10,2.4\ne,2,2.5\nd,10,NA\na,30,9\n,2,7\n"))?
@@ -1101,7 +1101,7 @@ test "both layouts of repeated measurements give the same answers" {
 }
 
 test "times in rows are put in order, chosen and checked" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("l.csv", std.bytes.of_str("id,t,x\na,10,3\na,2,1\na,1,2\nb,10,5\nb,2,2\nb,1,2\nc,1,1\nc,2,3\nc,10,4\n"))?
         let long: Vec<str> = ["repeated", "l.csv", "--value", "x", "--subject", "id", "--time", "t"]
         // As numbers, and not as text or as they come.
@@ -1121,7 +1121,7 @@ test "times in rows are put in order, chosen and checked" {
 }
 
 test "power answers how many, how likely and how small" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         assert bstats_with(["power", "compare", "--difference", "5", "--sd", "10"])?.1.contains(r#""n":64,"total":128,"#)
         assert bstats_with(["power", "compare", "--difference", "0.5", "--n", "30"])?.1.contains("the chance to find a difference of 0.5 standard deviations between two groups is 47.8%")
         assert bstats_with(["power", "compare", "--sd", "10", "--n", "30", "--tail", "less"])?.1.contains(r#""detectable":[-6.49"#)
@@ -1142,7 +1142,7 @@ test "power answers how many, how likely and how small" {
 }
 
 test "resemble puts the best distribution first, and says what is left out or doubtful" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (waits, falls, two) = ("wait\n", "falls\n", "x\n")
         for x in bstats.dist.draws(bstats.dist.Gamma { shape: 2.0, scale: 5.0 }, 400) { waits.push("$x\n") }
         for k in bstats.dist.count_draws(bstats.dist.NegativeBinomial { successes: 0.5, p: 0.1 }, 400) { falls.push("$k\n") }
@@ -1161,7 +1161,7 @@ test "resemble puts the best distribution first, and says what is left out or do
 }
 
 test "mixture finds groups, and says when they can be something else" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (two, tail, whole) = ("x\n", "x\n", "x\n")
         for x in bstats.dist.draws(bstats.dist.Mixture { groups: [bstats.dist.HiddenGroup { share: 0.4, mean: 10.0, sd: 1.0 }, bstats.dist.HiddenGroup { share: 0.6, mean: 16.0, sd: 1.0 }] }, 200) { two.push("$x\n") }
         for x in bstats.dist.draws(bstats.dist.Gamma { shape: 2.0, scale: 5.0 }, 400) { tail.push("$x\n") }
@@ -1183,7 +1183,7 @@ test "mixture finds groups, and says when they can be something else" {
 }
 
 test "mixture sees shapes that look like groups, and values that hide them" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let two = "x\n"
         for x in bstats.dist.draws(bstats.dist.Mixture { groups: [bstats.dist.HiddenGroup { share: 0.4, mean: 10.0, sd: 1.0 }, bstats.dist.HiddenGroup { share: 0.6, mean: 16.0, sd: 1.0 }] }, 200) { two.push("$x\n") }
         std.sys.Fs.write("few.csv", std.bytes.of_str("x\n1\n2\n3\n4\n5\n6\n"))?
@@ -1204,7 +1204,7 @@ test "mixture sees shapes that look like groups, and values that hide them" {
 }
 
 test "dist looks up both kinds and draws" {
-    provide { std.sys.Stdio.Capture, std.sys.MemFs } {
+    provide { std.sys.Stdio.Capture, std.sys.MemFs, std.tasks.PoolTasks } {
         let (_, coin) = bstats_with(["dist", "binomial", "--trials", "10", "--chance", "0.5", "--at", "3", "--p", "0.5"])?
         assert coin.contains(r#""exactly":0.11718"#) && coin.contains(r#""at_most":0.17187"#) && coin.contains(r#""at_least":0.9453125"#) && coin.contains(r#""quantile":5.0"#)
         let (_, usual) = bstats_with(["dist", "exponential", "--mean", "2", "--random", "3"])?
@@ -1214,7 +1214,7 @@ test "dist looks up both kinds and draws" {
 }
 
 test "cross tables count, test and warn" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("g.csv", std.bytes.of_str("g,h\na,x\na,x\na,y\nb,y\nb,y\nb,x\nb,\nc,z\n"))?
         let out = bstats_with(["crosstab", "g.csv", "--rows", "g", "--columns", "h"])?.1
         assert out.contains(r#""rows":["a","b","c"],"columns":["x","y","z"],"counts":[[2,1,0],[1,2,0],[0,0,1]]"#)
@@ -1230,7 +1230,7 @@ test "cross tables count, test and warn" {
 }
 
 test "problems exit with 1, a code and what to do" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         std.sys.Fs.write("bad.csv", std.bytes.of_str("g,x\na,1\nb,n/d\n"))?
         let cases: Vec<(Vec<str>, str)> = [
@@ -1258,7 +1258,7 @@ test "tables read quotes, tabs, semicolons, a BOM and missing cells" {
 }
 
 test "values that are too large to square are explained" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("e.csv", std.bytes.of_str("g,y\na,1e200\na,2\nb,3\nb,4\nb,5\n"))?
         let (code, out) = bstats_with(["compare", "e.csv", "--value", "y", "--by", "g"])?
         assert code == 1 && out.contains(r#""code":"extreme""#) && out.contains("another unit")
@@ -1269,7 +1269,7 @@ test "values that are too large to square are explained" {
 }
 
 test "the examples in the help work" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let help = cli.help(cli.describe<Bstats>("bstats"), cli.ROOT_CMD, .Short)
         let ran: u64 = 0
         for line in help.lines() {
@@ -1288,7 +1288,7 @@ test "each topic is a section of the whole guide" {
 }
 
 test "with --bayes, answers say how probable something is and from which prior" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         let (code, out) = bstats_with(["compare", "d.csv", "--value", "mass", "--by", "sex", "--bayes", "--margin", "0.5"])?
         assert code == 0 && out.contains(r#""kind":"cauchy""#) && out.contains("credible interval") && out.contains("(Bayes factor)") && out.contains("Prior: a probability of 50% that the difference is less than 0.7071 standard deviations inside the groups")
@@ -1307,7 +1307,7 @@ test "with --bayes, answers say how probable something is and from which prior" 
 
 test "with --bayes, relations and rates say how probable they are" {
     let (penguins, falls) = provide { std.sys.Host } { (std.sys.Fs.read("examples/penguins.csv")?, std.sys.Fs.read("examples/falls.csv")?) }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("penguins.csv", penguins)?
         std.sys.Fs.write("falls.csv", falls)?
         let all = "relate penguins.csv --x bill_length_mm --y bill_depth_mm --bayes --margin 0.1"
@@ -1325,7 +1325,7 @@ test "with --bayes, relations and rates say how probable they are" {
 
 test "relations and rates refuse what --bayes has no answer for" {
     let (penguins, falls) = provide { std.sys.Host } { (std.sys.Fs.read("examples/penguins.csv")?, std.sys.Fs.read("examples/falls.csv")?) }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("penguins.csv", penguins)?
         std.sys.Fs.write("falls.csv", falls)?
         for (ask, at) in [
@@ -1344,7 +1344,7 @@ test "relations and rates refuse what --bayes has no answer for" {
 }
 
 test "proportion takes the groups to compare, in their order" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("p.csv", std.bytes.of_str("g,y\na,1\na,0\na,1\nb,0\nb,0\nb,1\nc,1\nc,\nc,0\n,1\n"))?
         let ask = "proportion p.csv --value y --is 1 --by g --group"
         let (_, out) = bstats_with("$ask b --group a".split(" "))?
@@ -1358,7 +1358,7 @@ test "proportion takes the groups to compare, in their order" {
 }
 
 test "a conclusion that depends on the prior gets a note" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // 9 of 10 against a half: the interval leaves out 0.5 with a flat prior, and not with one that counts as 40 rows around it.
         std.sys.Fs.write("d.csv", std.bytes.of_str("a\n1\n1\n1\n1\n1\n1\n1\n1\n1\n0\n"))?
         let (_, out) = bstats_with(["proportion", "d.csv", "--value", "a", "--is", "1", "--bayes", "--against", "0.5", "--prior", "10,10"])?
@@ -1371,7 +1371,7 @@ test "a conclusion that depends on the prior gets a note" {
 }
 
 test "what doesn't go with --bayes is refused" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         for (more, at) in [
             ("--prior flat", "--prior"), ("--bayes --prior wide", "--prior"), ("--bayes --prior 0", "--prior"), ("--bayes --method pooled", "--method"), ("--bayes --tail less", "--tail")
@@ -1390,7 +1390,7 @@ test "what doesn't go with --bayes is refused" {
 }
 
 test "a rare event says that the Bayes factor depends on the prior, and the probability doesn't" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let text = "page,bought\n"
         for (page, yes, all) in [("new", 192u64, 3993u64), ("old", 146, 3996)] { for i in 0..all { text.push("$page,${if i < yes { "yes" } else { "no" }}\n") } }
         std.sys.Fs.write("v.csv", std.bytes.of_str(text))?
@@ -1403,7 +1403,7 @@ test "a rare event says that the Bayes factor depends on the prior, and the prob
 }
 
 test "a prior that only just moves the interval is no other conclusion" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         // Student's sleep data. With a width of 0.15 the interval starts at -0.004, and 97.4% is still above 0.
         std.sys.Fs.write("s.csv", std.bytes.of_str("a,b\n0.7,1.9\n-1.6,0.8\n-0.2,1.1\n-1.2,0.1\n-0.1,-0.1\n3.4,4.4\n3.7,5.5\n0.8,1.6\n0.0,4.6\n2.0,3.4\n"))?
         let ask = "paired s.csv --before a --after b --bayes"
@@ -1417,7 +1417,7 @@ test "a prior that only just moves the interval is no other conclusion" {
 }
 
 test "a file can't send commands to the terminal" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("e.csv", std.bytes.of_str("v,g\n1,\u{1B}[31mred\n2,\u{1B}[31mred\n3,b\u{202E}\n5,b\u{202E}\n"))?
         std.sys.Stdio.Capture.set_tty(true)
         let (_, text) = bstats_with(["compare", "e.csv", "--value", "v", "--by", "g"])?
@@ -1431,7 +1431,7 @@ test "a file can't send commands to the terminal" {
 }
 
 test "a p-value and an interval that disagree say so" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("p.csv", std.bytes.of_str("v\n1\n1\n1\n1\n1\n0\n0\n0\n"))?
         let cells = "g,o\n"
         for (row, n) in [("a,x", 5u64), ("a,y", 8), ("b,x", 9), ("b,y", 2)] { for _ in 0..n { cells.push("$row\n") } }
@@ -1443,7 +1443,7 @@ test "a p-value and an interval that disagree say so" {
 }
 
 test "a refusal gives the real reason" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("l.csv", std.bytes.of_str("x,y,k,c\n1,2,5,1000000000000000000\n2,4,5,2\n3,6,5,3\n4,8,5,4\n"))?
         std.sys.Fs.write("cr.csv", std.bytes.of_str("a,b\r1,2\r"))?
         std.sys.Fs.write("none.csv", std.bytes.of_str("a,,\n1,2,3\n"))?
@@ -1461,7 +1461,7 @@ test "a refusal gives the real reason" {
 }
 
 test "a negative binomial that rounds to nothing is an error" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (code, out) = bstats_with("dist negative-binomial --successes 1e-320 --mean 1e10 --at 3".split(" "))?
         assert code == 1 && out.contains("too small for this mean")
         assert bstats_with("dist negative-binomial --successes 5 --chance 1e-320 --random 2".split(" "))?.1.contains("9007199254740992")
@@ -1469,7 +1469,7 @@ test "a negative binomial that rounds to nothing is an error" {
 }
 
 test "text names the method, and counts have the rate of each group" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
         std.sys.Fs.write("f.csv", std.bytes.of_str("g,falls,days\na,3,100\na,1,50\na,2,50\nb,0,100\nb,1,300\nb,1,100\n"))?
         std.sys.Stdio.Capture.set_tty(true)
