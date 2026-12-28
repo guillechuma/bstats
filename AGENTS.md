@@ -49,7 +49,7 @@ Each file uses only those above it.
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.
 
-## Blood 0.0.25
+## Blood 0.0.26
 
 What the compiler's messages don't make obvious:
 
