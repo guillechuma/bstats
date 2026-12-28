@@ -1,0 +1,14 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # Reads the version from `toolchain` in workspace.blood.
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+      - run: blood lint
+      - run: blood test
