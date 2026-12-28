@@ -87,7 +87,7 @@ pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f
 /// Counts that have been checked, all of them together, and the log of the rate over all rows.
 priv struct Counted { ys: Vec<Count>, events: f64, level: f64 }
 
-fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
+priv fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
     let n = counts.len()
     if exposure.len() != 0 && exposure.len() != n { fail .UnequalLengths { left: exposure.len(), right: n } }
     if exposure.len() > 0 { check_to_square(exposure, 1)? }
@@ -103,7 +103,7 @@ fn counted(counts: [u64], exposure: [f64]) -> Counted fails { Error } {
 }
 
 /// The log of the chance of independent events when every average is equal to its count, which is the most it can be.
-fn most_log(ys: [Count]) -> f64 { sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) }
+priv fn most_log(ys: [Count]) -> f64 { sum([special.poisson_term(y.events, y.events).ln() for y in ys if y.events > 0.0]) }
 
 priv fn PoissonRegression.method(r: PoissonRegression) -> Method { if r.spread is .Measured { .QuasiPoisson } else { .Poisson } }
 
@@ -142,6 +142,6 @@ pub fn PoissonRegression.rate_at(r: PoissonRegression, xs: [f64], level: f64 = 0
 }
 
 /// A rate, or a mean, from the estimate of its log.
-fn rate_of(log: Estimate) -> Estimate fails { Error } {
+priv fn rate_of(log: Estimate) -> Estimate fails { Error } {
     Estimate { value: check_exp(log.value)?, error: .None, interval: Interval { low: log.interval.low.exp(), high: log.interval.high.exp(), level: log.interval.level } }
 }

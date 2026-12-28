@@ -188,7 +188,10 @@ priv fn look_up(a: DistArgs, json: bool) -> str fails { Problem } {
         .NegativeBinomial => {
             if a.chance is .Some(_) && a.mean is .Some(_) { fail Problem { code: "conflicting_options", at: "--mean", message: "--chance already fixes the mean", suggest: "leave out one of them" } }
             let successes = q.shape(a.successes, "--successes")?
-            ask_count(if a.mean is .Some(_) { bstats.dist.NegativeBinomial.with_mean(q.above_zero(a.mean, "--mean")?, successes) } else { bstats.dist.NegativeBinomial { successes, p: q.chance(a.chance, false)? } }, a)?
+            let d = if a.mean is .Some(_) { bstats.dist.NegativeBinomial.with_mean(q.above_zero(a.mean, "--mean")?, successes) } else { bstats.dist.NegativeBinomial { successes, p: q.chance(a.chance, false)? } }
+            // The chance that goes with them can round to 0.
+            if !d.valid() { fail Problem { code: "out_of_range", at: "--successes", message: "${given(successes)} is too small for this mean" } }
+            ask_count(d, a)?
         }
         .Hypergeometric => {
             let d = bstats.dist.Hypergeometric { marked: q.whole(a.marked, "--marked", MOST_THINGS)?, others: q.whole(a.others, "--others", MOST_THINGS)?, draws: q.whole(a.taken, "--taken", 2 * MOST_THINGS)? }

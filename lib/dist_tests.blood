@@ -247,3 +247,20 @@ test "fitting draws finds what they came from" {
     let c = NegativeBinomial.fit(count_draws(NegativeBinomial { successes: 1.5, p: 0.2 }, 20000))?.distribution
     assert (c.successes - 1.5).abs() < 0.07 && (c.p - 0.2).abs() < 0.01
 }
+
+test "a distribution says whether it can be" {
+    let nan = std.f64.NAN
+    assert Normal {}.valid() && !Normal { sd: 0.0 }.valid() && !Normal { sd: -1.0 }.valid() && !Normal { sd: nan }.valid() && !Normal { mean: nan }.valid()
+    assert StudentT { df: 0.5 }.valid() && !StudentT { df: 0.0 }.valid() && ChiSquared { df: 1.0 }.valid() && !ChiSquared { df: -1.0 }.valid()
+    assert Gamma { shape: 0.1 }.valid() && !Gamma { shape: 1.0, scale: 0.0 }.valid() && Beta { a: 0.5, b: 0.5 }.valid() && !Beta { a: 0.0, b: 1.0 }.valid()
+    assert FisherF { df1: 1.0, df2: 1.0 }.valid() && !FisherF { df1: 1.0, df2: nan }.valid() && NoncentralT { df: 5.0, shift: -2.0 }.valid() && !NoncentralT { df: 5.0, shift: nan }.valid()
+    assert NoncentralF { df1: 1.0, df2: 5.0, shift: 0.0 }.valid() && !NoncentralF { df1: 1.0, df2: 5.0, shift: -1.0 }.valid()
+    assert Uniform {}.valid() && !Uniform { low: 1.0, high: 1.0 }.valid() && Exponential {}.valid() && !Exponential { mean: 0.0 }.valid()
+    assert Weibull { shape: 2.0 }.valid() && !Weibull { shape: 0.0 }.valid() && LogNormal {}.valid() && !LogNormal { sd_log: 0.0 }.valid()
+    assert Binomial { trials: 0, p: 0.0 }.valid() && Binomial { trials: 3, p: 1.0 }.valid() && !Binomial { trials: 3, p: 2.0 }.valid()
+    assert Hypergeometric { marked: 2, others: 3, draws: 5 }.valid() && !Hypergeometric { marked: 2, others: 3, draws: 6 }.valid()
+    assert Poisson { mean: 0.0 }.valid() && !Poisson { mean: std.f64.INFINITY }.valid() && Geometric { p: 1.0 }.valid() && !Geometric { p: 0.0 }.valid()
+    assert NegativeBinomial { successes: 0.5, p: 1.0 }.valid() && !NegativeBinomial { successes: 0.0, p: 0.5 }.valid() && count_draws(NegativeBinomial { successes: 2.0, p: 1.0 }, 5) == [0, 0, 0, 0, 0]
+    // More than fits in a number, at once and after a draw.
+    for p in [1.0e-320f64, 1.0e-300, 1.0e-20] { assert count_draws(NegativeBinomial { successes: 1.0e9, p }, 2) == [9007199254740992, 9007199254740992] }
+}

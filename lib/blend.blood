@@ -85,11 +85,13 @@ impl Continuous for BetaDifference {
     fn support(d: BetaDifference) -> (f64, f64) { (-1.0, 1.0) }
     fn middle(d: BetaDifference) -> f64 { d.first.middle() - d.second.middle() }
     fn pdf(d: BetaDifference, x: f64) -> f64 {
+        must(d.first.valid() && d.second.valid())
         if x.abs() >= 1.0 { return 0.0 }
         let (low, high) = if x < 0.0 { (d.first, d.second) } else { (d.second, d.first) }
         over_both(low, high, x.abs()) { p => p.low(low) + high.ln_density(p.x + p.by, p.rest) - (p.x + p.by).ln() - p.rest.ln() }
     }
     fn tails(d: BetaDifference, x: f64) -> bstats.special.Tails {
+        must(d.first.valid() && d.second.valid())
         // The smaller side has the digits, and the other one is what is left of 1.
         if x < d.middle() {
             let lower = above(d.second, d.first, -x)
@@ -121,11 +123,13 @@ impl Continuous for GammaRatio {
     fn support(d: GammaRatio) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: GammaRatio) -> f64 { d.first.scale / d.second.scale * (d.first.shape / d.second.shape) }
     fn pdf(d: GammaRatio, x: f64) -> f64 {
+        must(d.first.valid() && d.second.valid())
         if x <= 0.0 { return 0.0 }
         let (p, q) = d.shares(x)
         Beta { a: d.first.shape, b: d.second.shape }.ln_density(p, q).exp() / x
     }
     fn tails(d: GammaRatio, x: f64) -> bstats.special.Tails {
+        must(d.first.valid() && d.second.valid())
         if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         let (p, q) = d.shares(x)
         bstats.special.beta_tails(d.first.shape, d.second.shape, p, q)

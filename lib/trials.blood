@@ -81,7 +81,7 @@ priv fn missed(x: f64, n: f64, chance: f64, off: f64, ln: f64) -> f64 {
 }
 
 /// Hits and trials that have been checked.
-fn tried_in(hits: [u64], trials: [u64]) -> Vec<Trials> fails { Error } {
+priv fn tried_in(hits: [u64], trials: [u64]) -> Vec<Trials> fails { Error } {
     let n = hits.len()
     if trials.len() != n { fail .UnequalLengths { left: n, right: trials.len() } }
     for i in 0..n {
@@ -94,7 +94,7 @@ fn tried_in(hits: [u64], trials: [u64]) -> Vec<Trials> fails { Error } {
 }
 
 /// The log of the chance of independent trials when every chance is equal to its proportion, which is the most it can be.
-fn most_log_of(ys: [Trials]) -> f64 { sum([special.split_term(y.hits, y.misses, y.hits / y.all(), y.misses / y.all()).ln() for y in ys]) }
+priv fn most_log_of(ys: [Trials]) -> f64 { sum([special.split_term(y.hits, y.misses, y.hits / y.all(), y.misses / y.all()).ln() for y in ys]) }
 
 /// `columns` has a list for each predictor. `hits` and `trials` have the two numbers of each row. Needs at least 2 more rows than
 /// predictors, a trial in every row, and some hits and some misses. Fails with `.Separated` when a group, or one side of a predictor,

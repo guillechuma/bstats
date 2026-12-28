@@ -1460,6 +1460,14 @@ test "a refusal gives the real reason" {
     }
 }
 
+test "a negative binomial that rounds to nothing is an error" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (code, out) = bstats_with("dist negative-binomial --successes 1e-320 --mean 1e10 --at 3".split(" "))?
+        assert code == 1 && out.contains("too small for this mean")
+        assert bstats_with("dist negative-binomial --successes 5 --chance 1e-320 --random 2".split(" "))?.1.contains("9007199254740992")
+    }
+}
+
 test "text names the method, and counts have the rate of each group" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?

@@ -63,7 +63,7 @@ priv struct Turned { best: f64, worst: f64, up: Option<u64>, down: Option<u64> }
 
 /// Outcomes where each row says something by itself.
 @derive(Eq, Show)
-struct Each<Y> { ys: Vec<Y> }
+priv struct Each<Y> { ys: Vec<Y> }
 
 /// One of those.
 priv trait Outcome {
@@ -400,7 +400,7 @@ priv const FURTHEST: f64 = 750.0
 priv const SAME: f64 = 1.0e-12
 
 /// The logs of rows, to put them in order. Rows with the same one are ties, also when rounding makes one of them a little higher.
-fn with_ties(logs: [f64]) -> Vec<f64> {
+priv fn with_ties(logs: [f64]) -> Vec<f64> {
     let most: f64 = 1.0
     for l in logs { most = most.max(l.abs()) }
     [(l / (SAME * most)).round() for l in logs]
@@ -487,7 +487,7 @@ fn Likeliest.surprise(l: Likeliest) -> f64 { sum(l.each) }
 priv enum NoHighest { Endless { toward: Vec<f64> }, Lost { toward: Vec<f64> } }
 
 /// The surprise that is left when all rows have the same log, for outcomes where that has no formula.
-fn least_alone<O: Outcomes>(outcomes: O, level: f64) -> f64 fails { Error } {
+priv fn least_alone<O: Outcomes>(outcomes: O, level: f64) -> f64 fails { Error } {
     let n = outcomes.count()
     let across: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0 / n.to_f64().sqrt())]
     let found = most_likely(across, outcomes, start_at(outcomes, level, 0), .None, 1.0e-26) catch { NoHighest.Endless { .. } | NoHighest.Lost { .. } => fail .TooFlat { at: 0 } }

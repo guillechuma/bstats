@@ -60,7 +60,7 @@ priv fn Clumped.of(move ys: Vec<Count>) -> Clumped {
     std.slice.sort_f64(mut sorted)
     let kinds: Vec<(f64, u64)> = []
     for y in sorted { if kinds.len() > 0 && kinds[kinds.len() - 1].0 == y { kinds[kinds.len() - 1].1 += 1 } else { kinds.push((y, 1)) } }
-    let kind: Vec<u64> = [{ let (low, high): (u64, u64) = (0, kinds.len()); while high - low > 1 { let mid = (low + high) / 2; if kinds[mid].0 <= y.events { low = mid } else { high = mid } }; low } for y in ys]
+    let kind: Vec<u64> = [std.slice.partition_point(kinds) { k => k.0 < y.events } for y in ys]
     let (logs, least): (Vec<f64>, Vec<(f64, f64)>) = ([y.ln() for (y, _) in kinds], [(0.0, 0.0) for _ in kinds])
     Clumped { rows: Each { ys }, kinds, logs, kind, least }
 }

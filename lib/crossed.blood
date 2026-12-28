@@ -36,7 +36,7 @@ pub fn pooled_two_way(groups: [Vec<Vec<f64>>]) -> TwoWay fails { Error } {
 }
 
 /// The combinations in one list: all of the first group of the first category, then of the second.
-struct Combinations { all: Vec<Moments>, rows: u64, columns: u64 }
+priv struct Combinations { all: Vec<Moments>, rows: u64, columns: u64 }
 
 priv fn Combinations.from_groups(groups: [Vec<Vec<f64>>]) -> Combinations fails { Error } {
     if groups.len() < 2 { fail .TooFew { need: 2, got: groups.len() } }

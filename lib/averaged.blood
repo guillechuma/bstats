@@ -424,7 +424,7 @@ priv fn eliminated(move table: Vec<Vec<f64>>) -> Option<Vec<f64>> {
         let top = k
         for i in k + 1..n { if table[i][k].abs() > table[top][k].abs() { top = i } }
         if table[top][k] == 0.0 { return .None }
-        if top != k { let (a, b) = (table[k].clone(), table[top].clone()); table[k] = b; table[top] = a }
+        std.slice.swap(mut table, k, top)
         for i in k + 1..n {
             let by = table[i][k] / table[k][k]
             if by != 0.0 { for j in k..=n { table[i][j] -= by * table[k][j] } }

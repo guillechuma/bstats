@@ -449,7 +449,7 @@ The parts the tests are made of are there to build with:
 | `distances_from_median` | How far each value is from the median, with ties that rounding would hide |
 | `crossing` | Where a rising function passes 0, for intervals and plans without a formula |
 | `geometric_mean` | The middle and spread of values that differ by factors |
-| `dist.Normal`, `LogNormal`, `Exponential`, `Gamma`, `Weibull`, `Beta`, `Uniform`, `StudentT`, `ChiSquared`, `FisherF`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`, `mean`, `variance`, `draw`. Add your own with `impl bstats.dist.Continuous` |
+| `dist.Normal`, `LogNormal`, `Exponential`, `Gamma`, `Weibull`, `Beta`, `Uniform`, `StudentT`, `ChiSquared`, `FisherF`, `NoncentralT`, `NoncentralF` | `pdf`, `cdf`, `sf`, `quantile`, `mean`, `variance`, `draw`. `valid` says whether its numbers can be one, for numbers from outside: the others stop the program when they can't. Add your own with `impl bstats.dist.Continuous` |
 | `dist.Binomial`, `Poisson`, `Geometric`, `NegativeBinomial`, `Hypergeometric` | The same for counts, with `pmf`. Your own with `impl bstats.dist.Discrete` |
 | `dist.draws`, `dist.count_draws` | Random values from any of them, the same for the same seed. `draw` takes one at a time from an `std.rand.Rng` |
 | `dist.Gamma.fit` and the same for `Normal`, `LogNormal`, `Exponential`, `Weibull`, `Poisson`, `Geometric`, `NegativeBinomial` | The one that data most likely came from, with its `aic()` and `gap` |

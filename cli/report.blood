@@ -28,7 +28,7 @@ pub struct Numbers {
     /// The interval for the mean, and what else `describe` was asked for.
     @std.Json(omit_empty) mean_interval: Option<bstats.Interval> = .None
     @std.Json(omit_empty) quantiles: Vec<Quantile> = []
-    @std.Json(omit_empty) geometric: Option<bstats.Geometric> = .None
+    @std.Json(omit_empty) geometric: Option<bstats.GeometricMean> = .None
     @std.Json(omit_empty) histogram: Option<Histogram> = .None
     @std.Json(omit_empty) density: Option<Shape> = .None
 }

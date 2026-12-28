@@ -90,10 +90,10 @@ pub fn Error.message(e: Error) -> str {
 /// Values up to this can be added up and subtracted without going past the largest number there is.
 priv const TO_ADD: f64 = 1.0e300
 
-/// Values up to this, and differences down to one over it, can be squared, multiplied by each other and squared again.
+/// For bstats itself, and can change in any release: values up to this, and differences down to one over it, can be squared, multiplied by each other and squared again.
 const TO_SQUARE: f64 = 1.0e60
 
-/// Above this, a number can't hold every count.
+/// For bstats itself, and can change in any release: above this, a number can't hold every count.
 const MOST_EVENTS: u64 = 1000000000000000
 
 /// Fails when a count is too large to work with.
@@ -108,7 +108,7 @@ pub fn check(xs: [f64], need: u64) fails { Error } {
     }
 }
 
-/// The same for methods that need squares, such as those with a standard deviation: no value above 1e60, and no
+/// For bstats itself, and can change in any release: the same for methods that need squares, such as those with a standard deviation: no value above 1e60, and no
 /// spread that is there but below 1e-60.
 fn check_to_square(xs: [f64], need: u64) fails { Error } {
     check(xs, need)?

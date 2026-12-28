@@ -32,7 +32,10 @@ Each file uses only those above it.
 - **Any input gives a clear error or a sensible answer.** `tools/properties` tries awkward ones: ties, sizes near the limits, empty lists, messy files. Check with `check_to_square` when a method squares values.
 - **No method switches itself** because of a test on the data. Add a note instead.
 - **A prior is never hidden.** An answer that starts from one names it, and a note says how much other reasonable ones change.
-- **Every number has a reference** from outside this code, at 1e-11 or better.
+- **Every number has a reference** from outside this code: at 1e-11 or better in the tests, and at 1e-9 in `tools/verify`, where agreeing with one library that
+  doesn't stop early is enough, because libraries differ from each other.
+- **Mark every item `pub` or `priv`.** Without either it is public too. Only what another namespace of the library needs has neither, and its comment says that it is for
+  bstats itself. The same goes for methods of such a type.
 
 ## Adding a test
 

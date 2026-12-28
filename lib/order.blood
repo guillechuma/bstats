@@ -60,24 +60,10 @@ pub fn Sorted.mad(s: Sorted) -> f64 {
 }
 
 /// How many values are at most `x`.
-pub fn Sorted.count_at_most(s: Sorted, x: f64) -> u64 {
-    let (low, high): (u64, u64) = (0, s.values.len())
-    while low < high {
-        let mid = low + (high - low) / 2
-        if s.values[mid] <= x { low = mid + 1 } else { high = mid }
-    }
-    low
-}
+pub fn Sorted.count_at_most(s: Sorted, x: f64) -> u64 { std.slice.partition_point(s.values) { v => v <= x } }
 
 /// How many values are below `x`.
-pub fn Sorted.count_below(s: Sorted, x: f64) -> u64 {
-    let (low, high): (u64, u64) = (0, s.values.len())
-    while low < high {
-        let mid = low + (high - low) / 2
-        if s.values[mid] < x { low = mid + 1 } else { high = mid }
-    }
-    low
-}
+pub fn Sorted.count_below(s: Sorted, x: f64) -> u64 { std.slice.partition_point(s.values) { v => v < x } }
 
 /// How many values there are from each edge up to, but not including, the next. The last bin has its upper
 /// edge too. `edges` have to go up.

@@ -66,6 +66,9 @@ priv const MOST: u64 = 9007199254740992
 /// Below this many trials or events, looking for the quantile of a random probability is fast enough.
 priv const SMALL: u64 = 40
 
+/// Stops the program for a distribution that can't be, instead of giving a wrong number.
+priv fn must(valid: bool) requires valid {}
+
 /// A random number between 0 and 1, and never 0 itself.
 priv fn above_none(mut r: std.rand.Rng) -> f64 {
     while true {
@@ -180,6 +183,9 @@ priv fn between(low: f64, high: f64) -> f64 {
 @derive(Copy, Eq, Show)
 pub struct Normal { pub mean: f64 = 0.0, pub sd: f64 = 1.0 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Normal.valid(d: Normal) -> bool { d.mean.is_finite() && d.sd > 0.0 }
+
 /// How many standard deviations `x` is above the mean. The two can be so far apart that no number holds their difference.
 priv fn Normal.score(d: Normal, x: f64) -> f64 {
     let off = x - d.mean
@@ -190,32 +196,39 @@ impl Continuous for Normal {
     fn support(d: Normal) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
     fn middle(d: Normal) -> f64 { d.mean }
     fn pdf(d: Normal, x: f64) -> f64 {
+        must(d.valid())
         let z = d.score(x)
         (-0.5 * z * z).exp() / (d.sd * std.f64.TAU.sqrt())
     }
     fn tails(d: Normal, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         let z = d.score(x) / 2.0f64.sqrt()
         bstats.special.Tails { lower: 0.5 * std.f64.erfc(-z), upper: 0.5 * std.f64.erfc(z) }
     }
-    fn mean(d: Normal) -> Option<f64> { .Some(d.mean) }
-    fn variance(d: Normal) -> Option<f64> { .Some(d.sd * d.sd) }
-    fn draw(d: Normal, mut r: std.rand.Rng) -> f64 { d.mean + d.sd * r.normal() }
+    fn mean(d: Normal) -> Option<f64> { must(d.valid()); .Some(d.mean) }
+    fn variance(d: Normal) -> Option<f64> { must(d.valid()); .Some(d.sd * d.sd) }
+    fn draw(d: Normal, mut r: std.rand.Rng) -> f64 { must(d.valid()); d.mean + d.sd * r.normal() }
 }
 
 /// Student's t distribution. `df` doesn't have to be whole.
 @derive(Copy, Eq, Show)
 pub struct StudentT { pub df: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn StudentT.valid(d: StudentT) -> bool { d.df > 0.0 }
+
 impl Continuous for StudentT {
     fn support(d: StudentT) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
     fn middle(d: StudentT) -> f64 { 0.0 }
     fn pdf(d: StudentT, x: f64) -> f64 {
+        must(d.valid())
         let square = x * x / d.df
         let log = if square == std.f64.INFINITY { 2.0 * x.abs().ln() - d.df.ln() } else { std.f64.log1p(square) }
         let off = -0.5 * (d.df + 1.0) * log - bstats.special.ln_beta(0.5 * d.df, 0.5)
         off.exp() / d.df.sqrt()
     }
     fn tails(d: StudentT, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         let square = x * x
         let outside = if square == std.f64.INFINITY { 0.5 * bstats.special.beta_far_below(0.5 * d.df, 0.5, d.df.ln() - 2.0 * x.abs().ln()) } else {
             0.5 * bstats.special.beta_tails(0.5 * d.df, 0.5, d.df / (d.df + square), square / (d.df + square)).lower
@@ -223,53 +236,64 @@ impl Continuous for StudentT {
         let t = bstats.special.Tails { lower: 1.0 - outside, upper: outside }
         if x < 0.0 { t.flip() } else { t }
     }
-    fn mean(d: StudentT) -> Option<f64> { if d.df > 1.0 { .Some(0.0) } else { .None } }
-    fn variance(d: StudentT) -> Option<f64> { if d.df > 2.0 { .Some(d.df / (d.df - 2.0)) } else if d.df > 1.0 { .Some(std.f64.INFINITY) } else { .None } }
-    fn draw(d: StudentT, mut r: std.rand.Rng) -> f64 { r.normal() / spread_drawn(d.df, mut r) }
+    fn mean(d: StudentT) -> Option<f64> { must(d.valid()); if d.df > 1.0 { .Some(0.0) } else { .None } }
+    fn variance(d: StudentT) -> Option<f64> { must(d.valid()); if d.df > 2.0 { .Some(d.df / (d.df - 2.0)) } else if d.df > 1.0 { .Some(std.f64.INFINITY) } else { .None } }
+    fn draw(d: StudentT, mut r: std.rand.Rng) -> f64 { must(d.valid()); r.normal() / spread_drawn(d.df, mut r) }
 }
 
 /// The gamma distribution.
 @derive(Copy, Eq, Show)
 pub struct Gamma { pub shape: f64, pub scale: f64 = 1.0 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Gamma.valid(d: Gamma) -> bool { d.shape > 0.0 && d.scale > 0.0 }
+
 impl Continuous for Gamma {
     fn support(d: Gamma) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: Gamma) -> f64 { d.shape * d.scale }
     fn pdf(d: Gamma, x: f64) -> f64 {
+        must(d.valid())
         if x < 0.0 { return 0.0 }
         if x == 0.0 { return if d.shape < 1.0 { std.f64.INFINITY } else if d.shape == 1.0 { 1.0 / d.scale } else { 0.0 } }
         bstats.special.poisson_term(d.shape, x / d.scale) * d.shape / x
     }
-    fn tails(d: Gamma, x: f64) -> bstats.special.Tails { bstats.special.gamma_tails(d.shape, x / d.scale) }
-    fn mean(d: Gamma) -> Option<f64> { .Some(d.shape * d.scale) }
-    fn variance(d: Gamma) -> Option<f64> { .Some(d.shape * d.scale * d.scale) }
-    fn draw(d: Gamma, mut r: std.rand.Rng) -> f64 { d.scale * ln_gamma_drawn(d.shape, mut r).exp() }
+    fn tails(d: Gamma, x: f64) -> bstats.special.Tails { must(d.valid()); bstats.special.gamma_tails(d.shape, x / d.scale) }
+    fn mean(d: Gamma) -> Option<f64> { must(d.valid()); .Some(d.shape * d.scale) }
+    fn variance(d: Gamma) -> Option<f64> { must(d.valid()); .Some(d.shape * d.scale * d.scale) }
+    fn draw(d: Gamma, mut r: std.rand.Rng) -> f64 { must(d.valid()); d.scale * ln_gamma_drawn(d.shape, mut r).exp() }
 }
 
 /// The chi-squared distribution.
 @derive(Copy, Eq, Show)
 pub struct ChiSquared { pub df: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn ChiSquared.valid(d: ChiSquared) -> bool { d.df > 0.0 }
+
 pub fn ChiSquared.as_gamma(d: ChiSquared) -> Gamma { Gamma { shape: 0.5 * d.df, scale: 2.0 } }
 
 impl Continuous for ChiSquared {
     fn support(d: ChiSquared) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: ChiSquared) -> f64 { d.df }
-    fn pdf(d: ChiSquared, x: f64) -> f64 { d.as_gamma().pdf(x) }
-    fn tails(d: ChiSquared, x: f64) -> bstats.special.Tails { d.as_gamma().tails(x) }
-    fn mean(d: ChiSquared) -> Option<f64> { d.as_gamma().mean() }
-    fn variance(d: ChiSquared) -> Option<f64> { d.as_gamma().variance() }
-    fn draw(d: ChiSquared, mut r: std.rand.Rng) -> f64 { d.as_gamma().draw(mut r) }
+    fn pdf(d: ChiSquared, x: f64) -> f64 { must(d.valid()); d.as_gamma().pdf(x) }
+    fn tails(d: ChiSquared, x: f64) -> bstats.special.Tails { must(d.valid()); d.as_gamma().tails(x) }
+    fn mean(d: ChiSquared) -> Option<f64> { must(d.valid()); d.as_gamma().mean() }
+    fn variance(d: ChiSquared) -> Option<f64> { must(d.valid()); d.as_gamma().variance() }
+    fn draw(d: ChiSquared, mut r: std.rand.Rng) -> f64 { must(d.valid()); d.as_gamma().draw(mut r) }
 }
 
 /// The beta distribution, over 0 to 1.
 @derive(Copy, Eq, Show)
 pub struct Beta { pub a: f64, pub b: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Beta.valid(d: Beta) -> bool { d.a > 0.0 && d.b > 0.0 }
+
 impl Continuous for Beta {
     fn support(d: Beta) -> (f64, f64) { (0.0, 1.0) }
     fn middle(d: Beta) -> f64 { d.a / (d.a + d.b) }
     fn pdf(d: Beta, x: f64) -> f64 {
+        must(d.valid())
         if x < 0.0 || x > 1.0 { return 0.0 }
         if x == 0.0 || x == 1.0 {
             let power = if x == 0.0 { d.a } else { d.b }
@@ -277,20 +301,24 @@ impl Continuous for Beta {
         }
         bstats.special.split_term(d.a, d.b, x, 1.0 - x) * d.a * (d.b / (d.a + d.b)) / (x * (1.0 - x))
     }
-    fn tails(d: Beta, x: f64) -> bstats.special.Tails { bstats.special.beta_tails(d.a, d.b, x, 1.0 - x) }
-    fn mean(d: Beta) -> Option<f64> { .Some(d.a / (d.a + d.b)) }
-    fn variance(d: Beta) -> Option<f64> { let whole = d.a + d.b; .Some(d.a / whole * (d.b / whole) / (whole + 1.0)) }
-    fn draw(d: Beta, mut r: std.rand.Rng) -> f64 { let (a, b) = (ln_gamma_drawn(d.a, mut r), ln_gamma_drawn(d.b, mut r)); 1.0 / (1.0 + (b - a).exp()) }
+    fn tails(d: Beta, x: f64) -> bstats.special.Tails { must(d.valid()); bstats.special.beta_tails(d.a, d.b, x, 1.0 - x) }
+    fn mean(d: Beta) -> Option<f64> { must(d.valid()); .Some(d.a / (d.a + d.b)) }
+    fn variance(d: Beta) -> Option<f64> { must(d.valid()); let whole = d.a + d.b; .Some(d.a / whole * (d.b / whole) / (whole + 1.0)) }
+    fn draw(d: Beta, mut r: std.rand.Rng) -> f64 { must(d.valid()); let (a, b) = (ln_gamma_drawn(d.a, mut r), ln_gamma_drawn(d.b, mut r)); 1.0 / (1.0 + (b - a).exp()) }
 }
 
 /// Fisher's F distribution, for a ratio of variances.
 @derive(Copy, Eq, Show)
 pub struct FisherF { pub df1: f64, pub df2: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn FisherF.valid(d: FisherF) -> bool { d.df1 > 0.0 && d.df2 > 0.0 }
+
 impl Continuous for FisherF {
     fn support(d: FisherF) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: FisherF) -> f64 { 1.0 }
     fn pdf(d: FisherF, x: f64) -> f64 {
+        must(d.valid())
         if x < 0.0 { return 0.0 }
         if x == 0.0 { return if d.df1 < 2.0 { std.f64.INFINITY } else if d.df1 == 2.0 { 1.0 } else { 0.0 } }
         let whole = d.df2 + d.df1 * x
@@ -298,6 +326,7 @@ impl Continuous for FisherF {
         bstats.special.split_term(a, b, d.df1 * x / whole, d.df2 / whole) * a * (b / (a + b)) / x
     }
     fn tails(d: FisherF, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         if x == std.f64.INFINITY { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         let whole = d.df2 + d.df1 * x
@@ -307,15 +336,18 @@ impl Continuous for FisherF {
         }
         bstats.special.beta_tails(0.5 * d.df1, 0.5 * d.df2, d.df1 * x / whole, d.df2 / whole)
     }
-    fn mean(d: FisherF) -> Option<f64> { .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) } else { std.f64.INFINITY }) }
-    fn variance(d: FisherF) -> Option<f64> { NoncentralF { df1: d.df1, df2: d.df2, shift: 0.0 }.variance() }
-    fn draw(d: FisherF, mut r: std.rand.Rng) -> f64 { (ln_gamma_drawn(0.5 * d.df1, mut r) - ln_gamma_drawn(0.5 * d.df2, mut r)).exp() * d.df2 / d.df1 }
+    fn mean(d: FisherF) -> Option<f64> { must(d.valid()); .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) } else { std.f64.INFINITY }) }
+    fn variance(d: FisherF) -> Option<f64> { must(d.valid()); NoncentralF { df1: d.df1, df2: d.df2, shift: 0.0 }.variance() }
+    fn draw(d: FisherF, mut r: std.rand.Rng) -> f64 { must(d.valid()); (ln_gamma_drawn(0.5 * d.df1, mut r) - ln_gamma_drawn(0.5 * d.df2, mut r)).exp() * d.df2 / d.df1 }
 }
 
 /// What Student's t is distributed as when there is a difference, `shift` standard errors large. Tests take
 /// the shift to be 0, and the power of a test is a tail of this.
 @derive(Copy, Eq, Show)
 pub struct NoncentralT { pub df: f64, pub shift: f64 }
+
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn NoncentralT.valid(d: NoncentralT) -> bool { d.df > 0.0 && d.shift.is_finite() }
 
 /// The mean for each 1 of shift, which is a little above 1.
 priv fn NoncentralT.stretch(d: NoncentralT) -> f64 { (0.5 * d.df / std.f64.PI).sqrt() * bstats.special.ln_beta(0.5 * (d.df - 1.0), 0.5).exp() }
@@ -346,24 +378,29 @@ priv fn NoncentralT.over_spreads(d: NoncentralT, x: f64, f: f64 -> f64) -> f64 {
 impl Continuous for NoncentralT {
     fn support(d: NoncentralT) -> (f64, f64) { (std.f64.NEG_INFINITY, std.f64.INFINITY) }
     fn middle(d: NoncentralT) -> f64 { d.shift }
-    fn pdf(d: NoncentralT, x: f64) -> f64 { d.over_spreads(x) { s => s * Normal {}.pdf(x * s - d.shift) } }
+    fn pdf(d: NoncentralT, x: f64) -> f64 { must(d.valid()); d.over_spreads(x) { s => s * Normal {}.pdf(x * s - d.shift) } }
     fn tails(d: NoncentralT, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         bstats.special.Tails { lower: d.over_spreads(x) { s => Normal {}.cdf(x * s - d.shift) }, upper: d.over_spreads(x) { s => Normal {}.sf(x * s - d.shift) } }
     }
-    fn mean(d: NoncentralT) -> Option<f64> { if d.df > 1.0 { .Some(d.shift * d.stretch()) } else { .None } }
+    fn mean(d: NoncentralT) -> Option<f64> { must(d.valid()); if d.df > 1.0 { .Some(d.shift * d.stretch()) } else { .None } }
     fn variance(d: NoncentralT) -> Option<f64> {
+        must(d.valid())
         if d.df <= 1.0 { return .None }
         if d.df <= 2.0 { return .Some(std.f64.INFINITY) }
         let whole = d.df / (d.df - 2.0)
         .Some(whole + d.shift * d.shift * (whole - d.stretch() * d.stretch()))
     }
-    fn draw(d: NoncentralT, mut r: std.rand.Rng) -> f64 { (r.normal() + d.shift) / spread_drawn(d.df, mut r) }
+    fn draw(d: NoncentralT, mut r: std.rand.Rng) -> f64 { must(d.valid()); (r.normal() + d.shift) / spread_drawn(d.df, mut r) }
 }
 
 /// What F is distributed as when groups do differ. `shift` is the sum of the squared distances of the true
 /// means from their middle, each in standard errors.
 @derive(Copy, Eq, Show)
 pub struct NoncentralF { pub df1: f64, pub df2: f64, pub shift: f64 }
+
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn NoncentralF.valid(d: NoncentralF) -> bool { d.df1 > 0.0 && d.df2 > 0.0 && d.shift >= 0.0 }
 
 /// Adds up `f(extra)`, where `extra` is half of the degrees of freedom that the shift adds, weighted by how
 /// likely each is. `f` has to be between 0 and `extra + 1`.
@@ -392,12 +429,14 @@ impl Continuous for NoncentralF {
     fn support(d: NoncentralF) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: NoncentralF) -> f64 { 1.0 + d.shift / d.df1 }
     fn pdf(d: NoncentralF, x: f64) -> f64 {
+        must(d.valid())
         if x < 0.0 { return 0.0 }
         if x == 0.0 { return FisherF { df1: d.df1, df2: d.df2 }.pdf(0.0) * (-0.5 * d.shift).exp() }
         // F with more degrees of freedom, on a scale that keeps `df1 * x` the same.
         d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.pdf(d.df1 * x / more) * d.df1 / more }
     }
     fn tails(d: NoncentralF, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         if x <= 0.0 { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         if x == std.f64.INFINITY { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         bstats.special.Tails {
@@ -405,14 +444,16 @@ impl Continuous for NoncentralF {
             upper: d.over_extra() { j => let more = d.df1 + 2.0 * j; FisherF { df1: more, df2: d.df2 }.tails(d.df1 * x / more).upper }
         }
     }
-    fn mean(d: NoncentralF) -> Option<f64> { .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) * ((d.df1 + d.shift) / d.df1) } else { std.f64.INFINITY }) }
+    fn mean(d: NoncentralF) -> Option<f64> { must(d.valid()); .Some(if d.df2 > 2.0 { d.df2 / (d.df2 - 2.0) * ((d.df1 + d.shift) / d.df1) } else { std.f64.INFINITY }) }
     fn variance(d: NoncentralF) -> Option<f64> {
+        must(d.valid())
         if d.df2 <= 2.0 { return .None }
         if d.df2 <= 4.0 { return .Some(std.f64.INFINITY) }
         let (whole, left) = (d.df1 + d.shift, d.df2 - 2.0)
         .Some(2.0 * (d.df2 / d.df1 / left) * (d.df2 / d.df1 / left) * (whole * whole + (d.df1 + 2.0 * d.shift) * left) / (d.df2 - 4.0))
     }
     fn draw(d: NoncentralF, mut r: std.rand.Rng) -> f64 {
+        must(d.valid())
         let extra = Poisson { mean: 0.5 * d.shift }.draw(mut r).to_f64()
         (ln_gamma_drawn(0.5 * d.df1 + extra, mut r) - ln_gamma_drawn(0.5 * d.df2, mut r)).exp() * d.df2 / d.df1
     }
@@ -422,31 +463,38 @@ impl Continuous for NoncentralF {
 @derive(Copy, Eq, Show)
 pub struct Uniform { pub low: f64 = 0.0, pub high: f64 = 1.0 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Uniform.valid(d: Uniform) -> bool { d.low.is_finite() && d.high.is_finite() && d.low < d.high }
+
 impl Continuous for Uniform {
     fn support(d: Uniform) -> (f64, f64) { (d.low, d.high) }
     fn middle(d: Uniform) -> f64 { d.low + 0.5 * (d.high - d.low) }
-    fn pdf(d: Uniform, x: f64) -> f64 { if x < d.low || x > d.high { 0.0 } else { 1.0 / (d.high - d.low) } }
+    fn pdf(d: Uniform, x: f64) -> f64 { must(d.valid()); if x < d.low || x > d.high { 0.0 } else { 1.0 / (d.high - d.low) } }
     fn tails(d: Uniform, x: f64) -> bstats.special.Tails {
+        must(d.valid())
         if x <= d.low { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         if x >= d.high { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         bstats.special.Tails { lower: (x - d.low) / (d.high - d.low), upper: (d.high - x) / (d.high - d.low) }
     }
-    fn mean(d: Uniform) -> Option<f64> { .Some(d.middle()) }
-    fn variance(d: Uniform) -> Option<f64> { .Some((d.high - d.low) * (d.high - d.low) / 12.0) }
+    fn mean(d: Uniform) -> Option<f64> { must(d.valid()); .Some(d.middle()) }
+    fn variance(d: Uniform) -> Option<f64> { must(d.valid()); .Some((d.high - d.low) * (d.high - d.low) / 12.0) }
 }
 
 /// How long it takes until something happens that is as likely at any moment, when it takes `mean` on average.
 @derive(Copy, Eq, Show)
 pub struct Exponential { pub mean: f64 = 1.0 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Exponential.valid(d: Exponential) -> bool { d.mean > 0.0 }
+
 impl Continuous for Exponential {
     fn support(d: Exponential) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: Exponential) -> f64 { d.mean }
-    fn pdf(d: Exponential, x: f64) -> f64 { if x < 0.0 { 0.0 } else { (-x / d.mean).exp() / d.mean } }
-    fn tails(d: Exponential, x: f64) -> bstats.special.Tails { surviving(x / d.mean) }
-    fn mean(d: Exponential) -> Option<f64> { .Some(d.mean) }
-    fn variance(d: Exponential) -> Option<f64> { .Some(d.mean * d.mean) }
-    fn draw(d: Exponential, mut r: std.rand.Rng) -> f64 { -d.mean * above_none(mut r).ln() }
+    fn pdf(d: Exponential, x: f64) -> f64 { must(d.valid()); if x < 0.0 { 0.0 } else { (-x / d.mean).exp() / d.mean } }
+    fn tails(d: Exponential, x: f64) -> bstats.special.Tails { must(d.valid()); surviving(x / d.mean) }
+    fn mean(d: Exponential) -> Option<f64> { must(d.valid()); .Some(d.mean) }
+    fn variance(d: Exponential) -> Option<f64> { must(d.valid()); .Some(d.mean * d.mean) }
+    fn draw(d: Exponential, mut r: std.rand.Rng) -> f64 { must(d.valid()); -d.mean * above_none(mut r).ln() }
 }
 
 /// Both sides when `exp(-worn)` is still there.
@@ -459,27 +507,35 @@ priv fn surviving(worn: f64) -> bstats.special.Tails {
 @derive(Copy, Eq, Show)
 pub struct Weibull { pub shape: f64, pub scale: f64 = 1.0 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Weibull.valid(d: Weibull) -> bool { d.shape > 0.0 && d.scale > 0.0 }
+
 impl Continuous for Weibull {
     fn support(d: Weibull) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: Weibull) -> f64 { d.scale }
     fn pdf(d: Weibull, x: f64) -> f64 {
+        must(d.valid())
         if x < 0.0 { return 0.0 }
         if x == 0.0 { return if d.shape < 1.0 { std.f64.INFINITY } else if d.shape == 1.0 { 1.0 / d.scale } else { 0.0 } }
         let worn = std.f64.pow(x / d.scale, d.shape)
         if worn == std.f64.INFINITY { 0.0 } else { d.shape / x * worn * (-worn).exp() }
     }
-    fn tails(d: Weibull, x: f64) -> bstats.special.Tails { if x <= 0.0 { surviving(0.0) } else { surviving(std.f64.pow(x / d.scale, d.shape)) } }
-    fn mean(d: Weibull) -> Option<f64> { .Some(d.scale * bstats.special.ln_gamma(1.0 + 1.0 / d.shape).exp()) }
+    fn tails(d: Weibull, x: f64) -> bstats.special.Tails { must(d.valid()); if x <= 0.0 { surviving(0.0) } else { surviving(std.f64.pow(x / d.scale, d.shape)) } }
+    fn mean(d: Weibull) -> Option<f64> { must(d.valid()); .Some(d.scale * bstats.special.ln_gamma(1.0 + 1.0 / d.shape).exp()) }
     fn variance(d: Weibull) -> Option<f64> {
+        must(d.valid())
         let one = bstats.special.ln_gamma(1.0 + 1.0 / d.shape)
         .Some(d.scale * d.scale * (2.0 * one).exp() * std.f64.expm1(bstats.special.ln_gamma_bend(1.0 / d.shape)))
     }
-    fn draw(d: Weibull, mut r: std.rand.Rng) -> f64 { d.scale * std.f64.pow(-above_none(mut r).ln(), 1.0 / d.shape) }
+    fn draw(d: Weibull, mut r: std.rand.Rng) -> f64 { must(d.valid()); d.scale * std.f64.pow(-above_none(mut r).ln(), 1.0 / d.shape) }
 }
 
 /// Values whose logs are normal, with this mean and standard deviation: they differ by factors, and are above 0.
 @derive(Copy, Eq, Show)
 pub struct LogNormal { pub mean_log: f64 = 0.0, pub sd_log: f64 = 1.0 }
+
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn LogNormal.valid(d: LogNormal) -> bool { d.mean_log.is_finite() && d.sd_log > 0.0 }
 
 /// The distribution of the logs.
 pub fn LogNormal.logs(d: LogNormal) -> Normal { Normal { mean: d.mean_log, sd: d.sd_log } }
@@ -487,13 +543,13 @@ pub fn LogNormal.logs(d: LogNormal) -> Normal { Normal { mean: d.mean_log, sd: d
 impl Continuous for LogNormal {
     fn support(d: LogNormal) -> (f64, f64) { (0.0, std.f64.INFINITY) }
     fn middle(d: LogNormal) -> f64 { d.mean_log.exp() }
-    fn pdf(d: LogNormal, x: f64) -> f64 { if x <= 0.0 { 0.0 } else { d.logs().pdf(x.ln()) / x } }
-    fn tails(d: LogNormal, x: f64) -> bstats.special.Tails { if x <= 0.0 { surviving(0.0) } else { d.logs().tails(x.ln()) } }
+    fn pdf(d: LogNormal, x: f64) -> f64 { must(d.valid()); if x <= 0.0 { 0.0 } else { d.logs().pdf(x.ln()) / x } }
+    fn tails(d: LogNormal, x: f64) -> bstats.special.Tails { must(d.valid()); if x <= 0.0 { surviving(0.0) } else { d.logs().tails(x.ln()) } }
     fn quantile(d: LogNormal, p: f64) -> f64 { d.logs().quantile(p).exp() }
     fn upper_quantile(d: LogNormal, p: f64) -> f64 { d.logs().upper_quantile(p).exp() }
-    fn mean(d: LogNormal) -> Option<f64> { .Some((d.mean_log + 0.5 * d.sd_log * d.sd_log).exp()) }
-    fn variance(d: LogNormal) -> Option<f64> { let v = d.sd_log * d.sd_log; .Some(std.f64.expm1(v) * (2.0 * d.mean_log + v).exp()) }
-    fn draw(d: LogNormal, mut r: std.rand.Rng) -> f64 { d.logs().draw(mut r).exp() }
+    fn mean(d: LogNormal) -> Option<f64> { must(d.valid()); .Some((d.mean_log + 0.5 * d.sd_log * d.sd_log).exp()) }
+    fn variance(d: LogNormal) -> Option<f64> { must(d.valid()); let v = d.sd_log * d.sd_log; .Some(std.f64.expm1(v) * (2.0 * d.mean_log + v).exp()) }
+    fn draw(d: LogNormal, mut r: std.rand.Rng) -> f64 { must(d.valid()); d.logs().draw(mut r).exp() }
 }
 
 /// The log of a random value from a gamma distribution, since the value itself can be too small for a number when the
@@ -521,16 +577,21 @@ priv fn spread_drawn(df: f64, mut r: std.rand.Rng) -> f64 { (0.5 * (ln_gamma_dra
 @derive(Copy, Eq, Show)
 pub struct Binomial { pub trials: u64, pub p: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Binomial.valid(d: Binomial) -> bool { d.p >= 0.0 && d.p <= 1.0 }
+
 impl Discrete for Binomial {
-    fn pmf(d: Binomial, k: u64) -> f64 { bstats.special.binomial_term(k.to_f64(), d.trials.to_f64(), d.p, 1.0 - d.p) }
+    fn pmf(d: Binomial, k: u64) -> f64 { must(d.valid()); bstats.special.binomial_term(k.to_f64(), d.trials.to_f64(), d.p, 1.0 - d.p) }
     fn tails(d: Binomial, k: u64) -> bstats.special.Tails {
+        must(d.valid())
         if k >= d.trials { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
         bstats.special.beta_tails(k.to_f64() + 1.0, (d.trials - k).to_f64(), d.p, 1.0 - d.p).flip()
     }
     fn support(d: Binomial) -> (u64, Option<u64>) { (0, .Some(d.trials)) }
-    fn mean(d: Binomial) -> f64 { d.trials.to_f64() * d.p }
-    fn variance(d: Binomial) -> f64 { d.trials.to_f64() * d.p * (1.0 - d.p) }
+    fn mean(d: Binomial) -> f64 { must(d.valid()); d.trials.to_f64() * d.p }
+    fn variance(d: Binomial) -> f64 { must(d.valid()); d.trials.to_f64() * d.p * (1.0 - d.p) }
     fn draw(d: Binomial, mut r: std.rand.Rng) -> u64 {
+        must(d.valid())
         // Each trial succeeds when a random number from 0 to 1 is below p. The middle one of those numbers follows a
         // beta distribution, and says of half of the trials what they are.
         let (hits, left) = (0u64, d)
@@ -549,6 +610,9 @@ impl Discrete for Binomial {
 @derive(Copy, Eq, Show)
 pub struct Hypergeometric { pub marked: u64, pub others: u64, pub draws: u64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Hypergeometric.valid(d: Hypergeometric) -> bool { d.draws <= d.others || d.draws - d.others <= d.marked }
+
 /// The fewest and most that can be marked.
 pub fn Hypergeometric.range(d: Hypergeometric) -> (u64, u64) {
     (if d.draws > d.others { d.draws - d.others } else { 0 }, std.num.min(d.draws, d.marked))
@@ -556,6 +620,7 @@ pub fn Hypergeometric.range(d: Hypergeometric) -> (u64, u64) {
 
 impl Discrete for Hypergeometric {
     fn pmf(d: Hypergeometric, k: u64) -> f64 {
+        must(d.valid())
         let (low, high) = d.range()
         if k < low || k > high { return 0.0 }
         let (marked, others, draws, x) = (d.marked.to_f64(), d.others.to_f64(), d.draws.to_f64(), k.to_f64())
@@ -566,6 +631,7 @@ impl Discrete for Hypergeometric {
     }
     /// Adds up both sides, so it takes longer for larger numbers.
     fn tails(d: Hypergeometric, k: u64) -> bstats.special.Tails {
+        must(d.valid())
         let (low, high) = d.range()
         if k < low { return bstats.special.Tails { lower: 0.0, upper: 1.0 } }
         if k >= high { return bstats.special.Tails { lower: 1.0, upper: 0.0 } }
@@ -575,15 +641,18 @@ impl Discrete for Hypergeometric {
     }
     fn support(d: Hypergeometric) -> (u64, Option<u64>) { let (low, high) = d.range(); (low, .Some(high)) }
     fn mean(d: Hypergeometric) -> f64 {
+        must(d.valid())
         let whole = d.marked.to_f64() + d.others.to_f64()
         if whole == 0.0 { 0.0 } else { d.draws.to_f64() * (d.marked.to_f64() / whole) }
     }
     fn variance(d: Hypergeometric) -> f64 {
+        must(d.valid())
         let whole = d.marked.to_f64() + d.others.to_f64()
         if whole <= 1.0 { 0.0 } else { d.mean() * (d.others.to_f64() / whole) * ((whole - d.draws.to_f64()) / (whole - 1.0)) }
     }
     /// Takes them one by one.
     fn draw(d: Hypergeometric, mut r: std.rand.Rng) -> u64 {
+        must(d.valid())
         let (marked, all, hits) = (d.marked, d.marked + d.others, 0u64)
         for _ in 0..std.num.min(d.draws, all) {
             if r.below(all) < marked { marked -= 1; hits += 1 }
@@ -597,13 +666,17 @@ impl Discrete for Hypergeometric {
 @derive(Copy, Eq, Show)
 pub struct Poisson { pub mean: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Poisson.valid(d: Poisson) -> bool { d.mean >= 0.0 && d.mean.is_finite() }
+
 impl Discrete for Poisson {
-    fn pmf(d: Poisson, k: u64) -> f64 { bstats.special.poisson_term(k.to_f64(), d.mean) }
-    fn tails(d: Poisson, k: u64) -> bstats.special.Tails { bstats.special.gamma_tails(k.to_f64() + 1.0, d.mean).flip() }
+    fn pmf(d: Poisson, k: u64) -> f64 { must(d.valid()); bstats.special.poisson_term(k.to_f64(), d.mean) }
+    fn tails(d: Poisson, k: u64) -> bstats.special.Tails { must(d.valid()); bstats.special.gamma_tails(k.to_f64() + 1.0, d.mean).flip() }
     fn support(d: Poisson) -> (u64, Option<u64>) { (0, .None) }
-    fn mean(d: Poisson) -> f64 { d.mean }
-    fn variance(d: Poisson) -> f64 { d.mean }
+    fn mean(d: Poisson) -> f64 { must(d.valid()); d.mean }
+    fn variance(d: Poisson) -> f64 { must(d.valid()); d.mean }
     fn draw(d: Poisson, mut r: std.rand.Rng) -> u64 {
+        must(d.valid())
         // How long it takes until a given event follows a gamma distribution.
         let (events, left) = (0u64, d.mean)
         while left > SMALL.to_f64() && left < MOST.to_f64() {
@@ -622,12 +695,15 @@ impl Discrete for Poisson {
 @derive(Copy, Eq, Show)
 pub struct Geometric { pub p: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn Geometric.valid(d: Geometric) -> bool { d.p > 0.0 && d.p <= 1.0 }
+
 impl Discrete for Geometric {
-    fn pmf(d: Geometric, k: u64) -> f64 { if k == 0 { d.p } else { d.p * (k.to_f64() * std.f64.log1p(-d.p)).exp() } }
-    fn tails(d: Geometric, k: u64) -> bstats.special.Tails { surviving(-(k.to_f64() + 1.0) * std.f64.log1p(-d.p)) }
+    fn pmf(d: Geometric, k: u64) -> f64 { must(d.valid()); if k == 0 { d.p } else { d.p * (k.to_f64() * std.f64.log1p(-d.p)).exp() } }
+    fn tails(d: Geometric, k: u64) -> bstats.special.Tails { must(d.valid()); surviving(-(k.to_f64() + 1.0) * std.f64.log1p(-d.p)) }
     fn support(d: Geometric) -> (u64, Option<u64>) { (0, .None) }
-    fn mean(d: Geometric) -> f64 { (1.0 - d.p) / d.p }
-    fn variance(d: Geometric) -> f64 { (1.0 - d.p) / d.p / d.p }
+    fn mean(d: Geometric) -> f64 { must(d.valid()); (1.0 - d.p) / d.p }
+    fn variance(d: Geometric) -> f64 { must(d.valid()); (1.0 - d.p) / d.p / d.p }
 }
 
 /// How often something fails before it has succeeded `successes` times, each with probability `p`. It is also used for
@@ -637,17 +713,28 @@ impl Discrete for Geometric {
 @derive(Copy, Eq, Show)
 pub struct NegativeBinomial { pub successes: f64, pub p: f64 }
 
+/// Whether these numbers make a distribution. The functions below stop the program when they don't, so ask first about numbers from outside.
+pub fn NegativeBinomial.valid(d: NegativeBinomial) -> bool { d.successes > 0.0 && d.p > 0.0 && d.p <= 1.0 }
+
 /// Counts with this mean. Their variance is `mean + mean^2 / successes`, so fewer successes give more spread.
 pub fn NegativeBinomial.with_mean(mean: f64, successes: f64) -> NegativeBinomial { NegativeBinomial { successes, p: successes / (successes + mean) } }
 
 impl Discrete for NegativeBinomial {
     fn pmf(d: NegativeBinomial, k: u64) -> f64 {
+        must(d.valid())
         let whole = d.successes + k.to_f64()
         d.successes / whole * bstats.special.split_term(d.successes, k.to_f64(), d.p, 1.0 - d.p)
     }
-    fn tails(d: NegativeBinomial, k: u64) -> bstats.special.Tails { bstats.special.beta_tails(d.successes, k.to_f64() + 1.0, d.p, 1.0 - d.p) }
+    fn tails(d: NegativeBinomial, k: u64) -> bstats.special.Tails { must(d.valid()); bstats.special.beta_tails(d.successes, k.to_f64() + 1.0, d.p, 1.0 - d.p) }
     fn support(d: NegativeBinomial) -> (u64, Option<u64>) { (0, .None) }
-    fn mean(d: NegativeBinomial) -> f64 { d.successes * (1.0 - d.p) / d.p }
-    fn variance(d: NegativeBinomial) -> f64 { d.successes * (1.0 - d.p) / d.p / d.p }
-    fn draw(d: NegativeBinomial, mut r: std.rand.Rng) -> u64 { Poisson { mean: Gamma { shape: d.successes, scale: (1.0 - d.p) / d.p }.draw(mut r) }.draw(mut r) }
+    fn mean(d: NegativeBinomial) -> f64 { must(d.valid()); d.successes * (1.0 - d.p) / d.p }
+    fn variance(d: NegativeBinomial) -> f64 { must(d.valid()); d.successes * (1.0 - d.p) / d.p / d.p }
+    fn draw(d: NegativeBinomial, mut r: std.rand.Rng) -> u64 {
+        must(d.valid())
+        if d.p == 1.0 { return 0 }
+        // A tiny p can make more than fits in a number.
+        let scale = (1.0 - d.p) / d.p
+        let mean = if scale.is_finite() { Gamma { shape: d.successes, scale }.draw(mut r) } else { scale }
+        if mean < MOST.to_f64() { Poisson { mean }.draw(mut r) } else { MOST }
+    }
 }
