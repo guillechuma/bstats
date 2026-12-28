@@ -277,3 +277,26 @@ pub fn gamma_tails(a: f64, x: f64) -> Tails requires a > 0.0 {
     let upper = (term * a * fraction).min(1.0)
     Tails { lower: 1.0 - upper, upper }
 }
+
+/// For bstats itself, and can change in any release: `ln(1 + x)` for x of 0 or more, right to 2 units in the last digit. Models need it for every row at every step, and `log1p` takes
+/// several times as long because x can be anything there.
+@inline
+fn ln_1_plus(x: f64) -> f64 {
+    // From 1 up, what rounding takes from `1 + x` is too little to matter.
+    if x >= 1.0 { return (1.0 + x).ln() }
+    // Twice the area hyperbolic tangent of `x / (2 + x)`, by a polynomial fitted to its square (Chebyshev).
+    let s = x / (2.0 + x)
+    let z = s * s
+    let p = 0.07815288900461426
+    p = std.f64.fma(p, z, 0.03746071897775383)
+    p = std.f64.fma(p, z, 0.05422589197440007)
+    p = std.f64.fma(p, z, 0.05867139530651599)
+    p = std.f64.fma(p, z, 0.06667589315724629)
+    p = std.f64.fma(p, z, 0.07692271982430275)
+    p = std.f64.fma(p, z, 0.09090909948981357)
+    p = std.f64.fma(p, z, 0.11111111099118386)
+    p = std.f64.fma(p, z, 0.1428571428580005)
+    p = std.f64.fma(p, z, 0.19999999999999762)
+    p = std.f64.fma(p, z, 0.3333333333333333)
+    std.f64.fma(2.0 * s, z * p, 2.0 * s)
+}

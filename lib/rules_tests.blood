@@ -1559,3 +1559,48 @@ test "an interval of columns that are almost the same is found" {
     let i = f.estimate.interval
     assert (f.p - 0.029615579685648475).abs() < 1.0e-11 && (i.high / 0.27176444379688414 - 1.0).abs() < 1.0e-9 && (i.low.ln() + 256.3960248553783).abs() < 1.0e-7
 }
+
+test "sums of four at a time have the digits of one at a time" {
+    let r = std.rand.seeded(5)
+    for n in 0..70u64 {
+        // Large numbers that mostly cancel out, with small ones between them.
+        let xs: Vec<f64> = [r.normal() * std.f64.pow(10.0, (i % 5).to_f64() * 4.0) for i in 0..n]
+        let ys: Vec<f64> = [if i % 2 == 0 { 1.0 } else { r.normal() } for i in 0..n]
+        let (one, both) = (Sum.new(), Sum.new())
+        for i in 0..n { one.push(xs[i]); both.push_product(xs[i], ys[i]) }
+        assert (sum(xs) - one.total()).abs() <= 1.0e-15 * one.total().abs() && (dot(xs, ys) - both.total()).abs() <= 1.0e-15 * both.total().abs()
+        let logs = logs_of([xs.clone(), ys.clone()], [0.3, -2.0], n, 1)
+        for i in 0..n { let s = Sum.new(); s.push_product(0.3, xs[i]); s.push_product(-2.0, ys[i]); assert logs[i] == s.total() }
+    }
+    // Longer than one block.
+    let (a, b, w): (Vec<f64>, Vec<f64>, Vec<f64>) = ([r.normal() for _ in 0..1300u64], [r.normal() for _ in 0..1300u64], [r.normal().abs() for _ in 0..1300u64])
+    let products = products_of([a.clone(), b.clone()], w)
+    let want = Sum.new()
+    for i in 0..1300u64 { want.push(a[i] * w[i] * b[i]) }
+    assert (products[1][0] - want.total()).abs() < 1.0e-11 && (weighed(a, w, b) - want.total()).abs() < 1.0e-11
+}
+
+test "the short way to ln(1 + x) has all digits" {
+    for k in 0..4000u64 {
+        let x = std.f64.pow(10.0, -300.0 + k.to_f64() * 0.15)
+        let want = std.f64.log1p(x)
+        assert (special.ln_1_plus(x) - want).abs() <= 3.0 * std.f64.EPSILON * want
+    }
+    for k in 0..=2000u64 { let x = k.to_f64() / 1000.0; assert (special.ln_1_plus(x) - std.f64.log1p(x)).abs() <= 3.0 * std.f64.EPSILON * std.f64.log1p(x) }
+}
+
+test "clumped counts have the same answer without going through every clumping" {
+    let r = std.rand.seeded(11)
+    let x: Vec<f64> = [r.normal() for _ in 0..4000u64]
+    let group: Vec<f64> = [if i % 3 == 0 { 1.0 } else { 0.0 } for i in 0..4000u64]
+    let counts: Vec<u64> = [dist.NegativeBinomial.with_mean((1.0 + 0.2 * x[i] + 0.05 * group[i]).exp(), 2.0).draw(mut r) for i in 0..4000u64]
+    let quick = NegativeBinomialRegression.fit([x, group], counts)?
+    // Without knowing how surprising the clumpings beside the best one are, it has to look at all of them.
+    let slow = NegativeBinomialRegression { model: Likelihood { beside: std.f64.INFINITY, ..quick.model.clone() }, ..quick.clone() }
+    assert quick.model.beside.is_finite() && quick.model.beside > quick.model.best.surprise() + 1.0
+    for at in 0..2u64 {
+        let (a, b) = (quick.rate_ratio_test(at)?, slow.rate_ratio_test(at)?)
+        assert close(a.p, b.p) && close(a.estimate.interval.low, b.estimate.interval.low) && close(a.estimate.interval.high, b.estimate.interval.high)
+        assert close(quick.together_test([at])?.p, slow.together_test([at])?.p)
+    }
+}

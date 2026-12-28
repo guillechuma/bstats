@@ -70,31 +70,59 @@ priv fn Clumped.off(c: Clumped, i: u64, log: f64) -> Off {
     let level = log + c.rows.ys[i].log_exposure
     let mean = level.exp()
     let share = 1.0 / (1.0 / mean + a)
-    let more = if a * mean < 1.0e300 { std.f64.log1p(a * mean) } else { level + a.ln() }
+    let more = if a * mean < 1.0e300 { special.ln_1_plus(a * mean) } else { level + a.ln() }
     Off { level, mean, share, off: if mean > 1.0 { (y / mean - 1.0) * share } else { (y - mean) / (1.0 + a * mean) }, ratio: more - c.least[c.kind[i]].1 }
 }
 
 /// `x ln(x / m) + m - x`, with `off = x - m` and `ratio = ln(x / m)`, whichever of them has the digits.
 priv fn gap_of(x: f64, m: f64, off: f64, ratio: f64) -> f64 { if off.abs() < 0.1 * (x + m) { special.deviance_by(x, m, off) } else { x * ratio - off } }
 
+/// What a row says, when the clumping isn't 0.
+priv fn Clumped.row_of(c: Clumped, i: u64, o: Off) -> Row {
+    let (a, y) = (c.clumping, c.rows.ys[i].events)
+    let k = 1.0 + a * y
+    // (1 + a * count) / (1 + a * mean)
+    let shrink = if o.level < 600.0 { k / (1.0 + a * o.mean) } else { (-o.ratio).exp() }
+    let surprise = if y == 0.0 { o.ratio / a } else { c.least[c.kind[i]].0 + gap_of(y, o.share * k, o.off, c.logs[c.kind[i]] - o.level + o.ratio) + gap_of(1.0 / a, shrink / a, -o.off, o.ratio) }
+    Row { surprise, pull: o.off, bend: o.share * shrink }
+}
+
+/// Adds what a little more clumping does to a row, when it isn't 0.
+priv fn Clumped.drift_of(c: Clumped, i: u64, o: Off, mut slope: Sum, mut bend: Sum, mut pulls: Vec<f64>) {
+    let (a, y) = (c.clumping, c.rows.ys[i].events)
+    let v = a * o.off
+    // (v - ln(1 + v)) / v², which is a half where v is 0.
+    let part = if v.abs() < 1.0e-8 { 0.5 - v / 3.0 } else { gap_of(1.0, 1.0 + v, -v, o.ratio) / v / v }
+    slope.push(-o.off * o.off * part)
+    bend.push(o.off * o.off * (2.0 * part - 1.0 / (1.0 + a * y)) / a)
+    pulls.push(-o.off * o.share)
+}
+
+/// The part of the drift that only depends on how often there is each count.
+priv fn Clumped.drift_of_kinds(c: Clumped, mut slope: Sum, mut bend: Sum) {
+    let (a, r) = (c.clumping, 1.0 / c.clumping)
+    let (fall, slowing) = special.stirling_slopes(r)
+    for (y, times) in c.kinds {
+        if y == 0.0 { continue }
+        let (k, t) = (1.0 + a * y, times.to_f64())
+        let (f, s) = special.stirling_slopes(r + y)
+        slope.push(t * (0.5 * y / k + r * r * (fall - f)))
+        bend.push(t * (r * r * r * (r * slowing - 2.0 * fall - (r * s - 2.0 * f)) - 0.5 * (y / k) * (y / k)))
+    }
+}
+
 impl Outcomes for Clumped {
     fn count(c: Clumped) -> u64 { c.kind.len() }
     fn lead(c: Clumped) -> u64 { 1 }
     /// The surprise is what is left of it above that of independent events with an average that is equal to the count, so that it can be compared between clumpings.
-    fn rows(c: Clumped, logs: [f64]) -> Vec<Row> {
+    fn rows(c: Clumped, logs: [f64]) -> Rows {
         if c.clumping == 0.0 { return c.rows.rows(logs) }
-        let a = c.clumping
-        [{
-            let (y, o) = (c.rows.ys[i].events, c.off(i, logs[i]))
-            let k = 1.0 + a * y
-            // (1 + a * count) / (1 + a * mean)
-            let shrink = if o.level < 600.0 { k / (1.0 + a * o.mean) } else { (-o.ratio).exp() }
-            let surprise = if y == 0.0 { o.ratio / a } else { c.least[c.kind[i]].0 + gap_of(y, o.share * k, o.off, c.logs[c.kind[i]] - o.level + o.ratio) + gap_of(1.0 / a, shrink / a, -o.off, o.ratio) }
-            Row { surprise, pull: o.off, bend: o.share * shrink }
-        } for i in 0..logs.len()]
+        let out = Rows.with_room(logs.len())
+        for i in 0..logs.len() { out.push(c.row_of(i, c.off(i, logs[i]))) }
+        out
     }
-    fn bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_rows(across, [r.bend for r in rows]) }
-    fn safe_bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { c.rows.safe_bends(across, logs, rows) }
+    fn bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends { Bends.from_rows(across, rows.bend) }
+    fn safe_bends(c: Clumped, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends { c.rows.safe_bends(across, logs, rows) }
     fn turned(c: Clumped, turn: [f64]) -> Turned { c.rows.turned(turn) }
     fn wishes(c: Clumped) -> Vec<f64> { c.rows.wishes() }
     /// From clumps that hardly show in the largest count to rates that differ by far more than their average.
@@ -110,30 +138,22 @@ impl Outcomes for Clumped {
     }
     fn drift(c: Clumped, logs: [f64]) -> Drift {
         let a = c.clumping
-        let (slope, bend, pulls): (Sum, Sum, Vec<f64>) = (Sum.new(), Sum.new(), [])
+        let (slope, bend, pulls): (Sum, Sum, Vec<f64>) = (Sum.new(), Sum.new(), Vec.with_capacity(logs.len()))
         if a == 0.0 {
             for i in 0..logs.len() { let y = c.rows.ys[i].events; let off = y - (logs[i] + c.rows.ys[i].log_exposure).exp(); slope.push(0.5 * (y - off * off)); pulls.push(0.0) }
             return Drift { slope: slope.total(), bend: 0.0, pulls }
         }
-        let r = 1.0 / a
-        let (fall, slowing) = special.stirling_slopes(r)
-        for (y, times) in c.kinds {
-            if y == 0.0 { continue }
-            let (k, t) = (1.0 + a * y, times.to_f64())
-            let (f, s) = special.stirling_slopes(r + y)
-            slope.push(t * (0.5 * y / k + r * r * (fall - f)))
-            bend.push(t * (r * r * r * (r * slowing - 2.0 * fall - (r * s - 2.0 * f)) - 0.5 * (y / k) * (y / k)))
-        }
-        for i in 0..logs.len() {
-            let (y, o) = (c.rows.ys[i].events, c.off(i, logs[i]))
-            let v = a * o.off
-            // (v - ln(1 + v)) / v², which is a half where v is 0.
-            let part = if v.abs() < 1.0e-8 { 0.5 - v / 3.0 } else { gap_of(1.0, 1.0 + v, -v, o.ratio) / v / v }
-            slope.push(-o.off * o.off * part)
-            bend.push(r * o.off * o.off * (2.0 * part - 1.0 / (1.0 + a * y)))
-            pulls.push(-o.off * o.share)
-        }
+        c.drift_of_kinds(mut slope, mut bend)
+        for i in 0..logs.len() { c.drift_of(i, c.off(i, logs[i]), mut slope, mut bend, mut pulls) }
         Drift { slope: slope.total(), bend: bend.total(), pulls }
+    }
+    fn look(c: Clumped, across: [Vec<f64>], logs: [f64]) -> Look {
+        if c.clumping == 0.0 { let rows = c.rows(logs); let bends = c.bends(across, logs, rows); return Look { rows, bends, drift: c.drift(logs) } }
+        let (rows, slope, bend, pulls): (Rows, Sum, Sum, Vec<f64>) = (Rows.with_room(logs.len()), Sum.new(), Sum.new(), Vec.with_capacity(logs.len()))
+        c.drift_of_kinds(mut slope, mut bend)
+        for i in 0..logs.len() { let o = c.off(i, logs[i]); rows.push(c.row_of(i, o)); c.drift_of(i, o, mut slope, mut bend, mut pulls) }
+        let bends = c.bends(across, logs, rows)
+        Look { rows, bends, drift: Drift { slope: slope.total(), bend: bend.total(), pulls } }
     }
 }
 

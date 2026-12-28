@@ -65,7 +65,7 @@ impl Outcome for Trials {
         let (hit, miss) = both_chances(log)
         // Hits above what is expected, which is as many misses below it.
         let off = y.hits * miss - y.misses * hit
-        let least = -std.f64.log1p((-log.abs()).exp())
+        let least = -special.ln_1_plus((-log.abs()).exp())
         Row { surprise: missed(y.hits, y.all(), hit, off, log.min(0.0) + least) + missed(y.misses, y.all(), miss, -off, (-log).min(0.0) + least), pull: off, bend: y.all() * hit * miss }
     }
     fn safe_bend(y: Trials, log: f64) -> f64 { y.all() * true.safe_bend(log) }

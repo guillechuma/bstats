@@ -30,10 +30,53 @@ pub fn Sum.merge(mut s: Sum, other: Sum) {
     s.lost += other.lost
 }
 
+/// All of it this many times. For bstats itself.
+fn Sum.times(s: Sum, by: f64) -> Sum { Sum { rounded: s.rounded * by, lost: s.lost * by } }
+
 pub fn Sum.total(s: Sum) -> f64 { s.rounded + s.lost }
 
 pub fn sum(xs: [f64]) -> f64 {
-    let s = Sum.new()
-    for x in xs { s.push(x) }
+    let (four, i): (Fours, u64) = (Fours.new(), 0)
+    while i + 4 <= xs.len() { four.push(std.simd.f64x4.load_slice(xs, i)); i += 4 }
+    let s = four.together()
+    while i < xs.len() { s.push(xs[i]); i += 1 }
     s.total()
+}
+
+/// The sum of `a * b` over two lists of the same length.
+priv fn dot(a: [f64], b: [f64]) -> f64 {
+    let (four, i): (Fours, u64) = (Fours.new(), 0)
+    while i + 4 <= a.len() { four.push_product(std.simd.f64x4.load_slice(a, i), std.simd.f64x4.load_slice(b, i)); i += 4 }
+    let s = four.together()
+    while i < a.len() { s.push_product(a[i], b[i]); i += 1 }
+    s.total()
+}
+
+/// Four totals next to each other, which a processor can add to at once. For bstats itself.
+@derive(Copy)
+struct Fours { rounded: simd<f64, 4>, lost: simd<f64, 4> }
+
+fn Fours.new() -> Fours { Fours { rounded: std.simd.f64x4.splat(0.0), lost: std.simd.f64x4.splat(0.0) } }
+
+/// What rounding loses comes out without asking which number is larger, as that would need a choice for each (Knuth's sum of two). It is the same number.
+@inline
+fn Fours.push(mut f: Fours, x: simd<f64, 4>) {
+    let next = f.rounded + x
+    let back = next - f.rounded
+    f.lost = f.lost + ((f.rounded - (next - back)) + (x - back))
+    f.rounded = next
+}
+
+@inline
+fn Fours.push_product(mut f: Fours, a: simd<f64, 4>, b: simd<f64, 4>) {
+    let product = a * b
+    f.push(product)
+    f.lost = f.lost + std.simd.f64x4.fma(a, b, std.simd.f64x4.neg(product))
+}
+
+/// The four as one total.
+fn Fours.together(f: Fours) -> Sum {
+    let s = Sum.new()
+    for i in 0..4u64 { s.merge(Sum { rounded: std.simd.f64x4.lane(f.rounded, i), lost: std.simd.f64x4.lane(f.lost, i) }) }
+    s
 }

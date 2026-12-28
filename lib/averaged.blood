@@ -314,7 +314,7 @@ priv const SCATTERED: u64 = 20
 priv fn Likelihood.risen_at<O: Outcomes>(r: Likelihood<O>, along: [f64]) -> f64 {
     let rows = r.outcomes.rows(logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart()))
     let s = Sum.new()
-    for i in 0..rows.len() { s.push(rows[i].surprise); s.push(-r.best.each[i]) }
+    for i in 0..rows.surprise.len() { s.push(rows.surprise[i]); s.push(-r.best.each[i]) }
     let total = s.total()
     if total.is_finite() { total.max(0.0) } else { std.f64.INFINITY }
 }
@@ -346,9 +346,9 @@ priv fn Likelihood.climbed_from<O: Outcomes + Chances>(r: Likelihood<O>, s: Situ
         // Where chances are near 0 or 1 the shape is all but flat, and a step by it goes far past the nearest top. So the first steps go by one that never is.
         let bends = if step < safe { r.outcomes.safe_bends(r.shape.across, logs, rows) } else { r.outcomes.bends(r.shape.across, logs, rows) }
         // Up the average as far as the surprise allows, by how that changes and bends here.
-        let (toward, back) = (bends.solve(pull), bends.solve(along_each(r.shape.across, [x.pull for x in rows])))
+        let (toward, back) = (bends.solve(pull), bends.solve(along_each(r.shape.across, rows.pull)))
         let size = dot(pull, toward)
-        let room = edge * edge - 2.0 * r.risen_at(at) + dot(along_each(r.shape.across, [x.pull for x in rows]), back)
+        let room = edge * edge - 2.0 * r.risen_at(at) + dot(along_each(r.shape.across, rows.pull), back)
         if !(size > 0.0) || !size.is_finite() { break }
         let force = side * (room.max(0.0) / size).sqrt()
         let far = r.edge_toward([at[j] + force * toward[j] + back[j] - r.best.along[j] for j in 0..at.len()], edge)
@@ -367,7 +367,7 @@ priv fn Likelihood.climbed_from<O: Outcomes + Chances>(r: Likelihood<O>, s: Situ
 /// How strongly the average has to pull to come closest to holding the surprise here.
 priv fn Likelihood.force_at<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations, of: u64, along: [f64]) -> f64 {
     let rows = r.outcomes.rows(logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart()))
-    let (up, pull) = (along_each(r.shape.across, [x.pull for x in rows]), s.at(r.outcomes, along, of, false).up)
+    let (up, pull) = (along_each(r.shape.across, rows.pull), s.at(r.outcomes, along, of, false).up)
     let across = r.best.bends.solve(pull)
     -dot(up, across) / dot(pull, across)
 }
@@ -380,11 +380,11 @@ priv fn Likelihood.pulled<O: Outcomes + Chances>(r: Likelihood<O>, s: Situations
         let logs = logs_of(r.shape.across, along, r.outcomes.count(), r.outcomes.apart())
         let rows = r.outcomes.rows(logs)
         let gone = Sum.new()
-        for i in 0..rows.len() { gone.push(rows[i].surprise); gone.push(-r.best.each[i]) }
+        for i in 0..rows.surprise.len() { gone.push(rows.surprise[i]); gone.push(-r.best.each[i]) }
         if !gone.total().is_finite() { return .None }
         let by = logs_of(r.shape.across, [along[j] - r.best.along[j] for j in 0..many], r.outcomes.count(), r.outcomes.apart())
         let risen = r.outcomes.risen(r.best.logs, by) ?? gone.total()
-        let up = along_each(r.shape.across, [x.pull for x in rows])
+        let up = along_each(r.shape.across, rows.pull)
         let bends = r.outcomes.bends(r.shape.across, logs, rows)
         let here = s.at(r.outcomes, along, of, true)
         let table: Vec<Vec<f64>> = [[dot(bends.down[std.num.max(i, j)][..=std.num.min(i, j)], bends.down[std.num.min(i, j)]) - force * here.bend[i][j] for j in 0..many] for i in 0..many]

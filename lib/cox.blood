@@ -66,12 +66,14 @@ priv fn RiskSets.sums(r: RiskSets, logs: [f64], of: u64 -> f64) -> Vec<Waiting> 
             i -= 1
             if logs[i] > top {
                 let smaller = (top - logs[i]).exp()
-                all = Sum { rounded: all.rounded * smaller, lost: all.lost * smaller }
+                all = all.times(smaller)
                 top = logs[i]
             }
             all.push((logs[i] - top).exp() * of(i))
         }
-        out[k] = Waiting { top, all: all.total(), tied: sum([(logs[j] - top).exp() * of(j) for j in t.first..t.first + t.events]) }
+        let tied = Sum.new()
+        for j in t.first..t.first + t.events { tied.push((logs[j] - top).exp() * of(j)) }
+        out[k] = Waiting { top, all: all.total(), tied: tied.total() }
     }
     out
 }
@@ -99,16 +101,49 @@ priv fn RiskSets.expected(r: RiskSets, logs: [f64], sums: [Waiting], weights: [f
     out
 }
 
-/// How much every pair of columns varies together among those waiting, added up over the events with a weight for each time.
-priv fn RiskSets.spreads(r: RiskSets, columns: [Vec<f64>], logs: [f64], weights: [f64]) -> Vec<Vec<f64>> {
-    let sums = r.sums(logs) { _ => 1.0 }
-    let out = products_of(columns, r.expected(logs, sums, weights))
-    // The mean of each column at each event.
-    let means: Vec<Vec<f64>> = [r.means(r.sums(logs) { i => c[i] }, sums) for c in columns]
-    let each: Vec<f64> = []
-    for k in 0..r.times.len() { for _ in 0..r.times[k].events { each.push(weights[k]) } }
-    let away = products_of(means, each)
+/// How much every pair of columns varies together among those waiting, added up over the events. `expected` is how many each row was expected to have.
+priv fn RiskSets.spreads(r: RiskSets, columns: [Vec<f64>], logs: [f64], expected: [f64]) -> Vec<Vec<f64>> {
+    let out = products_of(columns, expected)
+    let means = r.means_of(columns, logs)
+    let away = products_of(means, Vec.filled<f64>(means[0].len(), 1.0))
+    // With a value far from all others, nearly all of it can cancel out. Going along with the mean keeps the digits then, but takes longer.
+    if (for i in 0..out.len() { if out[i][i] - away[i][i] < 1.0e-6 * out[i][i] { break true } } else { false }) { return r.along_time(columns, logs, [], [r.evenly()])[0].0.clone() }
     for i in 0..out.len() { for j in 0..=i { out[i][j] -= away[i][j] } }
+    out
+}
+
+/// The mean of each column at each event, among those waiting. The same as [[means]] for all columns in one go, because going over the rows is what takes long.
+priv fn RiskSets.means_of(r: RiskSets, columns: [Vec<f64>], logs: [f64]) -> Vec<Vec<f64>> {
+    let events: u64 = 0
+    for t in r.times { events += t.events }
+    let out: Vec<Vec<f64>> = [Vec.filled<f64>(events, 0.0) for _ in columns]
+    let (all, top, i, at) = (Sum.new(), std.f64.NEG_INFINITY, logs.len(), events)
+    let each = Vec.filled<Sum>(columns.len(), Sum.new())
+    for back in 0..r.times.len() {
+        let k = r.times.len() - 1 - back
+        let t = r.times[k]
+        if r.starts_group(k) { all = Sum.new(); for s in mut each { s = Sum.new() }; top = std.f64.NEG_INFINITY; i = t.end }
+        while i > t.first {
+            i -= 1
+            if logs[i] > top {
+                let smaller = (top - logs[i]).exp()
+                all = all.times(smaller)
+                for s in mut each { s = s.times(smaller) }
+                top = logs[i]
+            }
+            let weight = (logs[i] - top).exp()
+            all.push(weight)
+            for j in 0..columns.len() { each[j].push(weight * columns[j][i]) }
+        }
+        at -= t.events
+        if t.events == 1 { for j in 0..columns.len() { out[j][at] = each[j].total() / all.total() }; continue }
+        let weights: Vec<f64> = [(logs[l] - top).exp() for l in t.first..t.first + t.events]
+        let tied = sum(weights)
+        for j in 0..columns.len() {
+            let own = sum([weights[l] * columns[j][t.first + l] for l in 0..t.events])
+            for l in 0..t.events { let gone = l.to_f64() / t.events.to_f64(); out[j][at + l] = (each[j].total() - gone * own) / (all.total() - gone * tied) }
+        }
+    }
     out
 }
 
@@ -123,19 +158,19 @@ priv fn RiskSets.evenly(r: RiskSets) -> Vec<f64> { Vec.filled<f64>(r.times.len()
 impl Outcomes for RiskSets {
     fn count(r: RiskSets) -> u64 { r.happened.len() }
     fn lead(r: RiskSets) -> u64 { 0 }
-    fn rows(r: RiskSets, logs: [f64]) -> Vec<Row> {
+    fn rows(r: RiskSets, logs: [f64]) -> Rows {
         let sums = r.sums(logs) { _ => 1.0 }
         let expected = r.expected(logs, sums, r.evenly())
-        let out: Vec<Row> = [Row { surprise: 0.0, pull: (if r.happened[i] { 1.0 } else { 0.0 }) - expected[i], bend: expected[i] } for i in 0..logs.len()]
+        let out = Rows { surprise: Vec.filled<f64>(logs.len(), 0.0), pull: [(if r.happened[i] { 1.0 } else { 0.0 }) - expected[i] for i in 0..logs.len()], bend: expected }
         for k in 0..r.times.len() {
             let t = r.times[k]
-            for l in 0..t.events { out[t.first + l].surprise = sums[k].left(l.to_f64() / t.events.to_f64()).ln() + (sums[k].top - logs[t.first + l]) }
+            for l in 0..t.events { out.surprise[t.first + l] = sums[k].left(l.to_f64() / t.events.to_f64()).ln() + (sums[k].top - logs[t.first + l]) }
         }
         out
     }
-    fn bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_matrix(r.spreads(across, logs, r.evenly())) }
+    fn bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends { Bends.from_matrix(r.spreads(across, logs, rows.bend)) }
     /// These leave out that the hazard over time follows from the coefficients, which only makes them larger.
-    fn safe_bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { Bends.from_rows(across, [x.bend.max(1.0e-6) for x in rows]) }
+    fn safe_bends(r: RiskSets, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends { Bends.from_rows(across, [b.max(1.0e-6) for b in rows.bend]) }
     /// Newton's method on the predictors as they were given. Hazards can be so far apart that the last digit of a log moves a top that is flat, so logs have twice as many here.
     fn sharpen(r: RiskSets, columns: [Vec<f64>], coefficients: [f64]) -> Option<Vec<f64>> {
         let (out, last): (Vec<f64>, f64) = (coefficients.to_vec(), 1.0e-6)
@@ -227,7 +262,7 @@ pub fn CoxRegression.fit_within(columns: [Vec<f64>], waits: [f64], happened: [bo
     }
     if events == 0 { fail .NoSpread }
     let sets = RiskSets { times, happened: [happened[i] for i in used] }
-    let alone = sum([x.surprise for x in sets.rows(Vec.filled<f64>(used.len(), 0.0))])
+    let alone = sets.rows(Vec.filled<f64>(used.len(), 0.0)).total()
     if !(alone > 0.0) { fail .NoSpread }
     let own: Vec<Vec<f64>> = [[c[i] for i in used] for c in columns]
     if groups > 1 { check_within(own, [within[i] for i in used], groups)? }
@@ -435,25 +470,58 @@ priv fn mixes_of(columns: [Vec<f64>], mix: [f64] -> Vec<f64>) -> Vec<Vec<f64>> {
 
 /// Those waiting at some time: their weight, the averages of the columns and how much each pair of them varies together. Averages count from the values of the one with the
 /// most weight, `near`, because that one can have nearly all of it, and the rest is then a small number that keeps its digits. Weights are divided by `exp` of `top`.
-priv struct Crowd { top: f64, weight: f64, near: Vec<f64>, off: Vec<f64>, spread: Vec<Vec<f64>> }
+priv struct Crowd { top: f64, weight: f64, near: Vec<f64>, off: Vec<f64>, spread: Vec<Vec<f64>>, gap: Vec<f64> }
 
-priv fn Crowd.empty(many: u64) -> Crowd { Crowd { top: std.f64.NEG_INFINITY, weight: 0.0, near: Vec.filled<f64>(many, 0.0), off: Vec.filled<f64>(many, 0.0), spread: [Vec.filled<f64>(i + 1, 0.0) for i in 0..many] } }
+priv fn Crowd.empty(many: u64) -> Crowd {
+    let none = Vec.filled<f64>(many, 0.0)
+    Crowd { top: std.f64.NEG_INFINITY, weight: 0.0, near: none.clone(), off: none.clone(), spread: [Vec.filled<f64>(i + 1, 0.0) for i in 0..many], gap: none }
+}
 
-priv fn Crowd.one(columns: [Vec<f64>], logs: [f64], rest: [f64], row: u64) -> Crowd { Crowd { weight: if rest.len() == 0 { 1.0 } else { rest[row].exp() }, top: logs[row], near: [c[row] for c in columns], ..Crowd.empty(columns.len()) } }
+priv fn Crowd.clear(mut c: Crowd) {
+    c.top = std.f64.NEG_INFINITY
+    c.weight = 0.0
+    for i in 0..c.near.len() { c.near[i] = 0.0; c.off[i] = 0.0; for x in mut c.spread[i] { x = 0.0 } }
+}
 
-/// Both together, when those of `b` count `share` times.
-priv fn Crowd.with(a: Crowd, b: Crowd, share: f64) -> Crowd {
-    if b.weight == 0.0 || share == 0.0 { return a.clone() }
-    let (top, near) = if b.top > a.top { (b.top, b.near.clone()) } else { (a.top, a.near.clone()) }
-    let (u, v) = (if a.weight == 0.0 { 0.0 } else { (a.top - top).exp() }, share * (b.top - top).exp())
-    let (wa, wb) = (u * a.weight, v * b.weight)
-    let weight = wa + wb
-    let many = near.len()
-    let from_a: Vec<f64> = [if a.weight == 0.0 { 0.0 } else { (a.near[j] - near[j]) + a.off[j] } for j in 0..many]
-    let from_b: Vec<f64> = [(b.near[j] - near[j]) + b.off[j] for j in 0..many]
-    let gap: Vec<f64> = [from_b[j] - from_a[j] for j in 0..many]
-    let spread: Vec<Vec<f64>> = [[u * a.spread[i][j] + v * b.spread[i][j] + wa * (wb / weight) * gap[i] * gap[j] for j in 0..=i] for i in 0..many]
-    Crowd { top, weight, near, off: [(wa * from_a[j] + wb * from_b[j]) / weight for j in 0..many], spread }
+/// Adds one row.
+priv fn Crowd.join(mut c: Crowd, columns: [Vec<f64>], logs: [f64], rest: [f64], row: u64) {
+    let weight = if rest.len() == 0 { 1.0 } else { rest[row].exp() }
+    if weight == 0.0 { return }
+    let (from, u, v) = c.lift(logs[row], 1.0)
+    let (wa, wb) = (u * c.weight, v * weight)
+    for j in 0..columns.len() { c.toward(j, columns[j][row], 0.0, from, wa, wb) }
+    c.widen(u, wa, wb)
+}
+
+/// Adds all of another crowd, counted `share` times.
+priv fn Crowd.add(mut c: Crowd, b: Crowd, share: f64) {
+    if b.weight == 0.0 || share == 0.0 { return }
+    let (from, u, v) = c.lift(b.top, share)
+    let (wa, wb) = (u * c.weight, v * b.weight)
+    for j in 0..b.near.len() { c.toward(j, b.near[j], b.off[j], from, wa, wb) }
+    c.widen(u, wa, wb)
+    for i in 0..b.near.len() { for j in 0..=i { c.spread[i][j] += v * b.spread[i][j] } }
+}
+
+/// Counts from the highest log of both. Whether that is a new one, and how many times the weights so far, and those that are added, count from there.
+priv fn Crowd.lift(mut c: Crowd, top: f64, share: f64) -> (bool, f64, f64) {
+    if top > c.top { let u = (c.top - top).exp(); c.top = top; (true, u, share) } else { (false, 1.0, share * (top - c.top).exp()) }
+}
+
+/// Moves the average of column `j`, when what is added has its average `off` from `near`.
+priv fn Crowd.toward(mut c: Crowd, j: u64, near: f64, off: f64, from: bool, wa: f64, wb: f64) {
+    let base = if from { near } else { c.near[j] }
+    let (a, b) = (if c.weight == 0.0 { 0.0 } else { (c.near[j] - base) + c.off[j] }, (near - base) + off)
+    c.near[j] = base
+    c.gap[j] = b - a
+    c.off[j] = (wa * a + wb * b) / (wa + wb)
+}
+
+/// The spread so far, and that between the averages of both.
+priv fn Crowd.widen(mut c: Crowd, u: f64, wa: f64, wb: f64) {
+    c.weight = wa + wb
+    let between = wa * (wb / c.weight)
+    for i in 0..c.gap.len() { for j in 0..=i { c.spread[i][j] = u * c.spread[i][j] + between * c.gap[i] * c.gap[j] } }
 }
 
 /// How much every pair of columns varies together among those waiting, and how steep the likelihood is along each, added up over the events. Once for each of `weights`,
@@ -462,16 +530,18 @@ priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], rest:
     let many = columns.len()
     let spreads: Vec<Vec<Vec<Sum>>> = [[[Sum.new() for _ in 0..=i] for i in 0..many] for _ in weights]
     let steep: Vec<Vec<Sum>> = [[Sum.new() for _ in columns] for _ in weights]
-    let (crowd, i) = (Crowd.empty(many), logs.len())
+    let (crowd, tied, left, i) = (Crowd.empty(many), Crowd.empty(many), Crowd.empty(many), logs.len())
     for back in 0..r.times.len() {
         let k = r.times.len() - 1 - back
         let t = r.times[k]
-        if r.starts_group(k) { crowd = Crowd.empty(many); i = t.end }
-        while i > t.first + t.events { i -= 1; crowd = crowd.with(Crowd.one(columns, logs, rest, i), 1.0) }
-        let tied = Crowd.empty(many)
-        while i > t.first { i -= 1; tied = tied.with(Crowd.one(columns, logs, rest, i), 1.0) }
+        if r.starts_group(k) { crowd.clear(); i = t.end }
+        while i > t.first + t.events { i -= 1; crowd.join(columns, logs, rest, i) }
+        tied.clear()
+        while i > t.first { i -= 1; tied.join(columns, logs, rest, i) }
         for l in 0..t.events {
-            let left = crowd.with(tied, 1.0 - l.to_f64() / t.events.to_f64())
+            left.clear()
+            left.add(crowd, 1.0)
+            left.add(tied, 1.0 - l.to_f64() / t.events.to_f64())
             for w in 0..weights.len() {
                 for a in 0..many {
                     steep[w][a].push_product(weights[w][k], (columns[a][t.first + l] - left.near[a]) - left.off[a])
@@ -479,7 +549,7 @@ priv fn RiskSets.along_time(r: RiskSets, columns: [Vec<f64>], logs: [f64], rest:
                 }
             }
         }
-        crowd = crowd.with(tied, 1.0)
+        crowd.add(tied, 1.0)
     }
     [([[x.total() for x in line] for line in spreads[w]], [x.total() for x in steep[w]]) for w in 0..weights.len()]
 }

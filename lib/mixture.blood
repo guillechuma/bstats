@@ -464,7 +464,8 @@ priv fn split(groups: [HiddenGroup], logs: [f64], x: f64, mut each: [f64]) -> f6
     let whole: f64 = 0.0
     for j in 0..groups.len() { each[j] = (each[j] - most).exp(); whole += each[j] }
     for j in 0..groups.len() { each[j] /= whole }
-    most + whole.ln()
+    // One of them is 1.
+    most + bstats.special.ln_1_plus(whole - 1.0)
 }
 
 priv fn looked(t: Tallied, groups: [HiddenGroup]) -> Looked {
@@ -512,6 +513,9 @@ priv fn finished(t: Tallied, mut s: Search, spread: GroupSpread) -> bool {
     false
 }
 
+/// How many values go together, so that what every pair of columns needs is still at hand.
+priv const BLOCK: u64 = 256
+
 /// A step to the top of the surface that bends as the likelihood does here (Newton), and about how much higher that is. `.None` when it
 /// doesn't bend down in every direction, or when the step leads down.
 priv fn leaped(t: Tallied, s: Search, spread: GroupSpread) -> Option<(Search, f64)> {
@@ -524,17 +528,23 @@ priv fn leaped(t: Tallied, s: Search, spread: GroupSpread) -> Option<(Search, f6
     let up: Vec<f64> = [0.0 for _ in 0..many]
     let known: Vec<Vec<f64>> = [[0.0 for _ in 0..many] for _ in 0..many]
     let lost: Vec<Vec<f64>> = [[0.0 for _ in 0..many] for _ in 0..many]
-    let pull: Vec<f64> = [0.0 for _ in 0..many]
+    // What each value pulls at, and the same times how often it is there, for a block of values at a time.
+    let pull: Vec<Vec<f64>> = [Vec.filled<f64>(BLOCK, 0.0) for _ in 0..many]
+    let times: Vec<Vec<f64>> = pull.clone()
     let ln = bstats.Sum.new()
     for i in 0..t.at.len() {
+        let spot = i % BLOCK
         let w = t.times[i]
         ln.push(w * split(s.groups, logs, t.at[i], mut each))
         for j in 0..k {
             let (u, p) = ((t.at[i] - s.groups[j].mean) / s.groups[j].sd, each[j])
             let (b, at, wp) = (u * u - 1.0, 3 * j, w * p)
-            pull[at] = p
-            pull[at + 1] = p * u
-            pull[at + 2] = p * b
+            pull[at][spot] = p
+            pull[at + 1][spot] = p * u
+            pull[at + 2][spot] = p * b
+            times[at][spot] = wp
+            times[at + 1][spot] = wp * u
+            times[at + 2][spot] = wp * b
             up[at] += w * (p - s.groups[j].share)
             up[at + 1] += wp * u
             up[at + 2] += wp * b
@@ -548,7 +558,8 @@ priv fn leaped(t: Tallied, s: Search, spread: GroupSpread) -> Option<(Search, f6
             lost[at + 2][at + 1] += wp * u * b
             lost[at + 2][at + 2] += wp * b * b
         }
-        for a in 0..many { let by = w * pull[a]; if by != 0.0 { for b in 0..=a { lost[a][b] -= by * pull[b] } } }
+        if spot + 1 < BLOCK && i + 1 < t.at.len() { continue }
+        for a in 0..many { for b in 0..=a { lost[a][b] -= bstats.plain_dot(times[a].view_of()[..=spot], pull[b].view_of()[..=spot]) } }
     }
     // The shares add up to 1.
     for a in 0..k { for b in 0..=a { known[3 * a][3 * b] += t.n * (if a == b { s.groups[a].share } else { 0.0 } - s.groups[a].share * s.groups[b].share) } }

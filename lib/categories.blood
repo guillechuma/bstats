@@ -36,13 +36,23 @@ priv struct Picks { at: Vec<u64>, others: u64 }
 /// The chance of the first category and those of the others, and for each how much is left for the rest, which keeps its digits. Then the surprise when
 /// `picked` is the one.
 priv fn shares_of(logs: [f64], picked: u64) -> (Vec<f64>, Vec<f64>, f64) {
-    let top: f64 = 0.0
+    let (own, rest) = (Vec.filled<f64>(logs.len() + 1, 0.0), Vec.filled<f64>(logs.len() + 1, 0.0))
+    let surprise = shares_into(logs, picked, mut own, mut rest)
+    (own, rest, surprise)
+}
+
+/// The same in lists that are there already, since a new one for every row takes longer than the numbers.
+priv fn shares_into(logs: [f64], picked: u64, mut own: Vec<f64>, mut rest: Vec<f64>) -> f64 {
+    let (top, many): (f64, u64) = (0.0, own.len())
     for l in logs { top = top.max(l) }
-    let weights: Vec<f64> = [(if k == 0 { 0.0 } else { logs[k - 1] } - top).exp() for k in 0..=logs.len()]
-    let others: Vec<f64> = [{ let s: f64 = 0.0; for l in 0..weights.len() { if l != k { s += weights[l] } }; s } for k in 0..weights.len()]
-    let all = weights[0] + others[0]
-    let own = if picked == 0 { 0.0 } else { logs[picked - 1] }
-    ([w / all for w in weights], [o / all for o in others], if own == top { std.f64.log1p(others[picked]) } else { all.ln() + (top - own) })
+    own[0] = (-top).exp()
+    for k in 1..many { own[k] = (logs[k - 1] - top).exp() }
+    for k in 0..many { let s: f64 = 0.0; for l in 0..many { if l != k { s += own[l] } }; rest[k] = s }
+    let all = own[0] + rest[0]
+    let log = if picked == 0 { 0.0 } else { logs[picked - 1] }
+    let surprise = if log == top { special.ln_1_plus(rest[picked]) } else { all.ln() + (top - log) }
+    for k in 0..many { own[k] /= all; rest[k] /= all }
+    surprise
 }
 
 /// The products of every pair of columns, where each only has numbers for one of the logs of a row. `weigh` says how much a row counts for two of those logs.
@@ -53,9 +63,7 @@ priv fn Picks.products(p: Picks, across: [Vec<f64>], weigh: (u64, u64) -> Vec<f6
     let weights: Vec<Vec<Vec<f64>>> = [[weigh(k, l) for l in 0..=k] for k in 0..m]
     [[{
         let (k, l) = (std.num.max(of[a], of[b]), std.num.min(of[a], of[b]))
-        let s: f64 = 0.0
-        for i in 0..weights[k][l].len() { s += own[a][i] * weights[k][l][i] * own[b][i] }
-        s
+        weighed(own[a], weights[k][l], own[b])
     } for b in 0..=a] for a in 0..across.len()]
 }
 
@@ -71,23 +79,23 @@ impl Outcomes for Picks {
     fn begin(p: Picks, level: f64) -> Vec<f64> { let sizes = sizes_of(p.at, p.others + 1); [(sizes[k].to_f64() / sizes[0].to_f64()).ln() for k in 1..sizes.len()] }
     /// A coefficient for each category but the first.
     fn widen(p: Picks, column: [f64]) -> Vec<Vec<f64>> { [[if i % p.others == k { column[i / p.others] } else { 0.0 } for i in 0..p.count()] for k in 0..p.others] }
-    fn rows(p: Picks, logs: [f64]) -> Vec<Row> {
-        let out: Vec<Row> = Vec.with_capacity(logs.len())
+    fn rows(p: Picks, logs: [f64]) -> Rows {
+        let out = Rows.with_room(logs.len())
+        out.kept.reserve(logs.len())
+        let (own, rest) = (Vec.filled<f64>(p.others + 1, 0.0), Vec.filled<f64>(p.others + 1, 0.0))
         for i in 0..p.at.len() {
-            let (own, rest, surprise) = shares_of(logs[i * p.others..(i + 1) * p.others], p.at[i])
-            for k in 1..own.len() { out.push(Row { surprise: if k == 1 { surprise } else { 0.0 }, pull: if k == p.at[i] { rest[k] } else { -own[k] }, bend: own[k] }) }
+            let surprise = shares_into(logs[i * p.others..(i + 1) * p.others], p.at[i], mut own, mut rest)
+            for k in 1..own.len() { out.push(Row { surprise: if k == 1 { surprise } else { 0.0 }, pull: if k == p.at[i] { rest[k] } else { -own[k] }, bend: own[k] }); out.kept.push(rest[k]) }
         }
         out
     }
-    fn bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
+    fn bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends {
         let m = p.others
-        let rest: Vec<f64> = []
-        for i in 0..p.at.len() { for x in shares_of(logs[i * m..(i + 1) * m], p.at[i]).1.view_of()[1..] { rest.push(x) } }
-        Bends.from_matrix(p.products(across) { k, l => [rows[i * m + k].bend * (if k == l { rest[i * m + k] } else { -rows[i * m + l].bend }) for i in 0..p.at.len()] })
+        Bends.from_matrix(p.products(across) { k, l => [rows.bend[i * m + k] * (if k == l { rows.kept[i * m + k] } else { -rows.bend[i * m + l] }) for i in 0..p.at.len()] })
     }
     /// These leave out that more of one category is less of the others, which only makes them larger.
-    fn safe_bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends {
-        Bends.from_matrix(p.products(across) { k, l => if k == l { [rows[i * p.others + k].bend.max(1.0e-6) for i in 0..p.at.len()] } else { [] } })
+    fn safe_bends(p: Picks, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends {
+        Bends.from_matrix(p.products(across) { k, l => if k == l { [rows.bend[i * p.others + k].max(1.0e-6) for i in 0..p.at.len()] } else { [] } })
     }
     /// In every row, the category that it has goes up as much as any other.
     fn turned(p: Picks, turn: [f64]) -> Turned {

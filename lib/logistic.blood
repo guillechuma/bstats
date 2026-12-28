@@ -36,12 +36,17 @@ impl Outcome for bool {
         // The chances of the less and the more likely outcome.
         let (small, large) = (e / (1.0 + e), 1.0 / (1.0 + e))
         let wrong = if toward > 0.0 { small } else { large }
-        let surprise = std.f64.log1p(e) - toward.min(0.0)
+        let surprise = special.ln_1_plus(e) - toward.min(0.0)
         Row { surprise, pull: if y { wrong } else { -wrong }, bend: small * large }
     }
     /// The bend of the parabola that touches the surprise at these odds, and at their opposite, and is above it
     /// everywhere else (Jaakkola and Jordan).
-    fn safe_bend(y: bool, log: f64) -> f64 { if log.abs() < 1.0e-4 { 0.25 } else { std.f64.tanh(0.5 * log) / (2.0 * log) } }
+    fn safe_bend(y: bool, log: f64) -> f64 {
+        if log.abs() < 1.0e-4 { return 0.25 }
+        // The hyperbolic tangent of half the log, divided by twice the log.
+        let e = (-log.abs()).exp()
+        (1.0 - e) / ((1.0 + e) * 2.0 * log.abs())
+    }
     fn eased_by(y: bool, turn: f64) -> f64 { if y { turn } else { -turn } }
 }
 

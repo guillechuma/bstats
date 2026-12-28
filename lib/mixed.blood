@@ -323,16 +323,57 @@ priv fn Bent.cleared(b: Bent, mut s: Vec<Vec<f64>>, wide: u64, k: u64, by: [f64]
     }
 }
 
+/// Room for the small matrices of one bunch, line after line. There can be a bunch for every subject, and making lists for each would take longer than the numbers.
+priv struct Desk { turns: Vec<f64>, common: Vec<f64>, down: Vec<f64>, undone: Vec<f64>, shares: Vec<f64>, half: Vec<f64>, table: Vec<f64> }
+
+priv fn Desk.new(size: u64, turns: u64) -> Desk {
+    let one = Vec.filled<f64>(size, 0.0)
+    Desk { turns: Vec.filled<f64>(size * turns, 0.0), common: one.clone(), down: one.clone(), undone: one.clone(), shares: Vec.filled<f64>(size * turns, 0.0), half: one.clone(), table: one }
+}
+
+/// Puts the inverse of `common`, which has two mirrored halves, in `undone`, and gives the log of its volume.
+priv fn Desk.undo(mut d: Desk, r: u64) -> f64 {
+    if r == 1 { d.undone[0] = 1.0 / d.common[0]; return d.common[0].ln() }
+    let ln: f64 = 0.0
+    // As in [[Bends.from_matrix]] and [[Bends.solve]].
+    for i in 0..r {
+        for j in 0..=i {
+            let s = d.common[i * r + j]
+            for k in 0..j { s -= d.down[i * r + k] * d.down[j * r + k] }
+            d.down[i * r + j] = if i == j { s.max(std.f64.MIN_POSITIVE).sqrt() } else { s / d.down[j * r + j] }
+        }
+        ln += 2.0 * d.down[i * r + i].ln()
+    }
+    for line in 0..r {
+        let at = line * r
+        for i in 0..r {
+            let s = if i == line { 1.0 } else { 0.0 }
+            for k in 0..i { s -= d.down[i * r + k] * d.undone[at + k] }
+            d.undone[at + i] = s / d.down[i * r + i]
+        }
+        for back in 0..r {
+            let i = r - 1 - back
+            for k in i + 1..r { d.undone[at + i] -= d.down[k * r + i] * d.undone[at + k] }
+            d.undone[at + i] /= d.down[i * r + i]
+        }
+    }
+    ln
+}
+
+/// The product of two matrices with `r` lines, from `at` in `out`.
+priv fn multiply(a: [f64], b: [f64], r: u64, mut out: Vec<f64>, at: u64) {
+    for i in 0..r { for j in 0..r { let s: f64 = 0.0; for k in 0..r { s += a[i * r + k] * b[k * r + j] }; out[at + i * r + j] = s } }
+}
+
 /// How each variance of the first kind changes what the rows of a bunch have in common.
-priv fn Bunch.turned(u: Bunch, own: u64) -> Vec<Vec<Vec<f64>>> {
+priv fn Bunch.turn_into(u: Bunch, own: u64, mut out: Vec<f64>) {
     let r = u.root.len()
-    let out: Vec<Vec<Vec<f64>>> = [[[if i == j { 1.0 } else { 0.0 } for j in 0..r] for i in 0..r]]
+    for i in 0..r { for j in 0..r { out[i * r + j] = if i == j { 1.0 } else { 0.0 } } }
     let (a, b): (u64, u64) = (0, 0)
-    for _ in 0..own {
-        out.push([[u.root[i][a] * u.root[j][b] + (if a == b { 0.0 } else { u.root[i][b] * u.root[j][a] }) for j in 0..r] for i in 0..r])
+    for t in 1..=own {
+        for i in 0..r { for j in 0..r { out[(t * r + i) * r + j] = u.root[i][a] * u.root[j][b] + (if a == b { 0.0 } else { u.root[i][b] * u.root[j][a] }) } }
         if a == b { a += 1; b = 0 } else { b += 1 }
     }
-    out
 }
 
 /// The inverse of a small matrix with two mirrored halves, and the log of its volume.
@@ -361,30 +402,40 @@ priv fn Layout.weighed(l: Layout, v: [f64], b: Bent, layers: u64) -> Weighed {
     }
     volume[0] += l.free * v[0].ln()
     if layers > 1 { volume[1] += l.free * sure; volume[1 + b.many] -= l.free * sure * sure }
+    let widest: u64 = 1
+    for u in l.bunches { widest = std.num.max(widest, u.root.len()) }
+    let desk = Desk.new(widest * widest, l.own + 1)
     for u in l.bunches {
         let r = u.root.len()
-        let turns = u.turned(l.own)
-        let common: Vec<Vec<f64>> = [[{ let x: f64 = 0.0; for a in 0..turns.len() { x += v[a] * turns[a][i][j] }; x } for j in 0..r] for i in 0..r]
-        let (k, ln) = undo(common)
-        volume[0] += ln
+        let size = r * r
+        u.turn_into(l.own, mut desk.turns)
+        let turn = desk.turns.view_of()
+        for i in 0..size { let x: f64 = 0.0; for a in 0..=l.own { x += v[a] * turn[a * size + i] }; desk.common[i] = x }
+        volume[0] += desk.undo(r)
+        // How much more each variance is of what the rows have in common.
+        if layers > 1 { for a in 0..=l.own { multiply(desk.undone, turn[a * size..], r, mut desk.shares, a * size) } }
         for t in 0..layers {
-            let table: Vec<Vec<f64>> = if t == 0 { [line.clone() for line in k] } else if t <= b.many {
+            if t == 0 { for i in 0..size { desk.table[i] = desk.undone[i] } } else if t <= b.many {
                 if t - 1 > l.own { continue }
-                let one = multiplied(k, turns[t - 1])
-                volume[t] += one_trace(one)
-                [[-x for x in line] for line in multiplied(one, k)]
+                let one = desk.shares.view_of()[(t - 1) * size..]
+                for i in 0..r { volume[t] += one[i * r + i] }
+                multiply(one, desk.undone, r, mut desk.table, 0)
+                for i in 0..size { desk.table[i] = -desk.table[i] }
             } else {
                 let (p, q) = b.pairs[t - 1 - b.many]
                 if q > l.own { continue }
-                let (one, two) = (multiplied(k, turns[p]), multiplied(k, turns[q]))
-                volume[t] -= trace_of(one, two)
-                let there = multiplied(multiplied(one, two), k)
-                [[there[i][j] + there[j][i] for j in 0..r] for i in 0..r]
+                let (one, two) = (desk.shares.view_of()[p * size..], desk.shares.view_of()[q * size..])
+                let trace: f64 = 0.0
+                for i in 0..r { for j in 0..r { trace += one[i * r + j] * two[j * r + i] } }
+                volume[t] -= trace
+                multiply(one, two, r, mut desk.common, 0)
+                multiply(desk.common, desk.undone, r, mut desk.half, 0)
+                for i in 0..r { for j in 0..r { desk.table[i * r + j] = desk.half[i * r + j] + desk.half[j * r + i] } }
             }
             for d in 0..r {
-                let line: Vec<f64> = [{ let x: f64 = 0.0; for e in 0..r { x += table[d][e] * u.parts[e][i] }; x } for i in 0..u.at.len()]
                 for i in 0..u.at.len() {
-                    let (row, x) = (u.at[i] * wide, line[i])
+                    let (row, x) = (u.at[i] * wide, 0.0f64)
+                    for e in 0..r { x += desk.table[d * r + e] * u.parts[e][i] }
                     for j in 0..u.at.len() { if u.at[j] <= u.at[i] { s[t][row + u.at[j]] += x * u.parts[d][j] } }
                 }
             }

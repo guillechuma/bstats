@@ -53,17 +53,9 @@ priv fn gap_row(gap: f64) -> Row {
     Row { surprise: if gap < 0.7 { -(-std.f64.expm1(-gap)).ln() } else { -std.f64.log1p(-(-gap).exp()) }, pull, bend: pull * (1.0 + pull) }
 }
 
-/// The bends, when those of a single step are never below `least`.
-priv fn Steps.bends_from(s: Steps, across: [Vec<f64>], logs: [f64], least: f64) -> Bends {
-    let own = Vec.filled<f64>(logs.len(), 0.0)
-    let (between, gaps): (Vec<u64>, Vec<f64>) = ([], [])
-    for i in 0..s.at.len() {
-        let at = i * s.steps + s.at[i]
-        let (below, above) = s.around(i, logs)
-        if below is .Some(l) { own[at - 1] = true.row(l).bend.max(least) }
-        if above is .Some(l) { own[at] = false.row(l).bend.max(least) }
-        if below is .Some(b) && above is .Some(l) { between.push(at); gaps.push(gap_row(b - l).bend) }
-    }
+/// The bends from those of single steps, and of the gaps, which `rows` keeps for every row that is between two steps.
+priv fn Steps.bends_from(s: Steps, across: [Vec<f64>], own: [f64], gaps: [f64]) -> Bends {
+    let between: Vec<u64> = [i * s.steps + s.at[i] for i in 0..s.at.len() if s.at[i] > 0 && s.at[i] < s.steps]
     let matrix = products_of(across, own)
     let apart: Vec<Vec<f64>> = [[c[at - 1] - c[at] for at in between] for c in across]
     let more = products_of(apart, gaps)
@@ -80,24 +72,29 @@ impl Outcomes for Steps {
         [{ above -= sizes[k]; (above.to_f64() / (s.at.len() - above).to_f64()).ln() } for k in 0..s.steps]
     }
     fn widen(s: Steps, column: [f64]) -> Vec<Vec<f64>> { [[column[i / s.steps] for i in 0..column.len() * s.steps]] }
-    fn rows(s: Steps, logs: [f64]) -> Vec<Row> {
-        let out = Vec.filled<Row>(logs.len(), Row { surprise: 0.0, pull: 0.0, bend: 0.0 })
+    fn rows(s: Steps, logs: [f64]) -> Rows {
+        let out = Rows.silent(logs.len())
         for i in 0..s.at.len() {
             let at = i * s.steps + s.at[i]
             let (below, above) = s.around(i, logs)
-            if below is .Some(l) { out[at - 1] = true.row(l) }
-            if above is .Some(l) { out[at] = false.row(l) }
+            if below is .Some(l) { out.put(at - 1, true.row(l)) }
+            if above is .Some(l) { out.put(at, false.row(l)) }
             if below is .Some(b) && above is .Some(l) {
                 let gap = gap_row(b - l)
-                out[at].surprise += gap.surprise
-                out[at].pull -= gap.pull
-                out[at - 1].pull += gap.pull
+                out.surprise[at] += gap.surprise
+                out.pull[at] -= gap.pull
+                out.pull[at - 1] += gap.pull
+                out.kept.push(gap.bend)
             }
         }
         out
     }
-    fn bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { s.bends_from(across, logs, 0.0) }
-    fn safe_bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: [Row]) -> Bends { s.bends_from(across, logs, 1.0e-6) }
+    fn bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends { s.bends_from(across, rows.bend, rows.kept) }
+    fn safe_bends(s: Steps, across: [Vec<f64>], logs: [f64], rows: Rows) -> Bends {
+        let own = Vec.filled<f64>(logs.len(), 0.0)
+        for i in 0..s.at.len() { let at = i * s.steps + s.at[i]; if s.at[i] > 0 { own[at - 1] = rows.bend[at - 1].max(1.0e-6) }; if s.at[i] < s.steps { own[at] = rows.bend[at].max(1.0e-6) } }
+        s.bends_from(across, own, rows.kept)
+    }
     /// A row wants to be above the step below it, and not above the next. Then the steps get further apart by themselves.
     fn turned(s: Steps, turn: [f64]) -> Turned {
         let out = Turned { best: 0.0, worst: 0.0, up: .None, down: .None }
@@ -245,7 +242,7 @@ pub fn OrderedRegression.steady_test(r: OrderedRegression, at: [u64]) -> StepSte
         let own = if k == 0 { chance(-logs[first]) } else if k == steps { above[first + k - 1] } else { above[first + k - 1] * chance(-logs[first + k]) * -std.f64.expm1(logs[first + k] - logs[first + k - 1]) }
         if own > 0.0 { 1.0 / own } else { 0.0 }
     } for cell in 0..r.n * categories]
-    let pulls: Vec<f64> = [x.pull for x in r.model.outcomes.rows(logs)]
+    let pulls: Vec<f64> = r.model.outcomes.rows(logs).pull
     let up: Vec<f64> = []
     // Directions that say almost the same lose digits in products. The second time they say nothing of each other.
     for again in [false, true] {
