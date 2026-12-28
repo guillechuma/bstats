@@ -161,7 +161,7 @@ The whole time to read a file and answer, on one core of an Intel i7-12700:
 | `fit --counts` with 3 columns | 7 ms | 0.5 s | 6.2 s |
 
 - The whole file is read into memory, and has to be smaller than 4 GB.
-- `mixture` is the slowest: about a minute for a million rows.
+- `mixture` and `fit --counts --spread negative-binomial` are the slowest: up to about a minute for a million rows.
 - `compare` takes up to 12 groups pair by pair, and `crosstab` up to 50 categories.
 - There are no models yet for repeated amounts or repeated waits, and no plots.
 
