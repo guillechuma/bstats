@@ -79,6 +79,10 @@ for case in load("bstats"):
             others = {l: 0.0 if LIMIT < d < 1e-7 and abs(mine - outside[key][l]) < 1e-10 else d for l, d in others.items()}
         # A difference between two chances has as many digits after the point as they do.
         if ".gap" in key: others = {l: 0.0 if v is not None and abs(mine - v) < 1e-12 else others[l] for l, v in outside[key].items()}
+        # Where exact.py gives the standard error of a log, it is so large that rounding moves the estimate. What counts is how many of those errors it moves.
+        flat = outside.get(key.rsplit(".", 1)[0] + ".se", {}).get("exact")
+        if flat and mine and mine > 0 and re.match(r"(log|tri|cnt|amt)\..*\.value$", key): others = {l: 0.0 if v and v > 0 and abs(math.log(mine) - math.log(v)) < LIMIT * flat else others[l] for l, v in outside[key].items()}
+        if flat and re.match(r"(log|tri|cnt|amt)\..*\.log$", key): others = {l: 0.0 if v is not None and abs(mine - v) < LIMIT * flat else others[l] for l, v in outside[key].items()}
         # The exact answer decides where there is one.
         best = others["exact"] if "exact" in others else min(others.values())
         # Hardly anything is left inside subjects, which loses digits. tools/mixed.py says when.

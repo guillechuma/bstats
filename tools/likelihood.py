@@ -355,11 +355,17 @@ def model(columns, y, level, tail, q, some, weights):
     if some: against(climb(np.delete(design, [i + 1 for i in some], 1), y)[1] if len(some) < k else L(null), len(some), "some")
     left = {"two_sided": (1 - level) / 2, "less": 0, "greater": 1 - level}[tail]
     right = {"two_sided": (1 - level) / 2, "less": 1 - level, "greater": 0}[tail]
+    def noted(name, bends, unit=1):
+        # An estimate with an error of thousands lies in a direction that is all but flat, where no method in double precision finds many digits of it.
+        se = float(np.sqrt(abs(solve(bends, np.eye(len(bends))[0])[0]))) / float(unit)
+        if se > 1e4: out[f"{name}.se"] = se
+
     def ratio(D, unit, name):
         """About the first column of D, which is `unit` times as large as the one that is asked about."""
         b, _ = climb(D, y)
         bends = parts(D, y, b)[2]
         z = float(np.sign(b[0]) * np.sqrt(2 * max(best - climb(D[:, 1:], y)[1], 0))) / wide
+        noted(name, bends, unit)
         out.update({f"{name}.log": b[0] / unit, f"{name}.value": np.exp(b[0] / unit), f"{name}.stat": z})
         out[f"{name}.p"] = {"two_sided": 2 * errors.sf(abs(z)), "less": errors.cdf(z), "greater": errors.sf(z)}[tail]
         out[f"{name}.low"] = np.exp(end(D, y, b, best, bends, -wide * errors.isf(left)) / unit) if left else 0.0
@@ -376,5 +382,6 @@ def model(columns, y, level, tail, q, some, weights):
     D = np.hstack([ones, Z - (np.array(q, L) - middle) / spread])
     b, _ = climb(D, y)
     bends, z = parts(D, y, b)[2], wide * errors.isf((1 - level) / 2)
+    noted("at", bends)
     for name, v in (("value", b[0]), ("low", end(D, y, b, best, bends, -z)), ("high", end(D, y, b, best, bends, z))): out[f"at.{name}"] = np.exp(v) if isinstance(y, (Counts, Amounts)) else 1 / (1 + np.exp(-v))
     return {k: float(v) for k, v in out.items()}

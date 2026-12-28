@@ -1540,3 +1540,10 @@ test "a range says when it doesn't hold its own end" {
     let says = Error.OutOfRange { name: "level", value: 1.0, low: 0.0, high: 1.0 }.message()
     assert says.contains("without 1.0 itself") && !Error.OutOfRange { name: "level", value: 2.0, low: 0.0, high: 1.0 }.message().contains("itself")
 }
+
+test "an estimate with an enormous error has the p-value of its likelihood" {
+    // The odds of `far` have a standard error of 1.4 million, so 0 is only 0.000005 errors away, but the likelihood is not a parabola that far. From 60 digits.
+    let r = LogisticRegression.fit([[-20.0, -4.0, -2.0, 0.1, -0.1, 2.0, 4.0, 12.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]], [false, false, false, false, true, true, true, true])?
+    let f = r.odds_ratio_test(1)?
+    assert (f.p - 0.9999789200412956).abs() < 1.0e-11 && (f.statistic - 0.000026419810261327582).abs() < 1.0e-11
+}

@@ -222,6 +222,7 @@ def fast_apart(p, q, r, s, d):
     """The probability that one proportion is more than `d` above another, for their two beta distributions. Each half is over the
     log of the distance to its end, because the density can go up without limit there."""
     low, high = max(0.0, -d), min(1.0, 1 - d)
+    if abs(d) >= 1: return float(d < 0)
     room, spread = high - low, lambda a, b: math.sqrt(a * b / (a + b + 1)) / (a + b)
     points = [x for x in around(r / (r + s), spread(r, s)) + around(p / (p + q) - d, spread(p, q)) + list(np.linspace(low, high, 100)[1:-1])]
     total = float(special.betainc(r, s, low))
