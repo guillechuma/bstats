@@ -4,7 +4,7 @@ A statistics library (`lib/`, package `bstats`) and a program on top of it (`cli
 To answer a question about data, follow `skills/bstats/SKILL.md`. To change the code, read on.
 
 ```sh
-blood test                                               # all tests, a few seconds. -k TEXT for some
+blood test                                               # all tests, about 80 seconds, or less when little changed. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
 uv run tools/verify/run.py                               # against R, Python and NIST, 2 minutes. Needs Docker
@@ -23,7 +23,7 @@ Each file uses only those above it.
 
 ## Rules
 
-- **One word for each idea.** Names, docs and output use the terms in `GLOSSARY.md`. Read it before naming something, and add a term there when its meaning is settled.
+- **One word for each idea.** Names, docs and output use the terms in `GLOSSARY.md`. Read it before naming something, and add a term there when its meaning is settled, with its standard term. That goes in brackets in help texts, and in `TERMS` in `cli/guide.blood`.
 - **The library is pure.** `caps: []` stays empty. Files, printing and advice in words belong in `cli/`.
 - **No NaN as an answer.** Fail with a `bstats.Error` that carries the numbers.
 - **Changes come from `changes`.** Subtracting decimals directly hides ties and turns rounding into spread.
@@ -41,7 +41,7 @@ Each file uses only those above it.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
 4. Add it to a property in `tools/properties/properties_tests.blood`. When one fails, it prints a small example: make that a test in `lib/rules_tests.blood`.
 5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Before a release, run it with `--fresh 3`. When a new set disagrees, `--seed N` repeats it: find out who is right, and give that case an exact answer in `exact.py` instead of a wider limit.
-6. Offer it in `cli/commands.blood`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
+6. Offer it in `cli/commands.blood`, give its usual name in `known_as` in `cli/report.blood` and its paper in `docs/references.md`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.

@@ -108,7 +108,11 @@ def two_groups(name, a, b, tail="two_sided", level=0.95):
     out["ranks"] = want(np.median(pairs), pair_interval(pairs, tail, level, below), u.pvalue, u.statistic)
     out["superiority"] = u.statistic / (n * m)
     pooled = math.sqrt(((n - 1) * np.var(a, ddof=1) + (m - 1) * np.var(b, ddof=1)) / (n + m - 2))
-    out["hedges"] = (np.mean(a) - np.mean(b)) / pooled * float(mpmath.gammaprod([(n + m - 2) / 2], [(n + m - 3) / 2]) / mpmath.sqrt((n + m - 2) / 2))
+    unbiased = lambda df: float(mpmath.gammaprod([df / 2], [(df - 1) / 2]) / mpmath.sqrt(df / 2))
+    out["hedges"] = (np.mean(a) - np.mean(b)) / pooled * unbiased(n + m - 2)
+    # Delacre and others (2021), as in their package deffectsize.
+    v, w = np.var(a, ddof=1), np.var(b, ddof=1)
+    out["hedges_average"] = (np.mean(a) - np.mean(b)) / math.sqrt((v + w) / 2) * unbiased((n - 1) * (m - 1) * (v + w) ** 2 / ((m - 1) * v**2 + (n - 1) * w**2))
     return out
 
 
@@ -527,7 +531,7 @@ def shape(name, xs):
 
 def changed(gained, lost, n, tail="two_sided", level=0.95):
     w = change(gained, lost, n, tail, level)
-    if tail == "two_sided" and gained + lost: assert abs(mcnemar([[n - gained - lost, gained], [lost, 0]], exact=True).pvalue - w["p"]) < 1e-9
+    if tail == "two_sided" and gained != lost: assert abs(mcnemar([[n - gained - lost, gained], [lost, 0]], exact=True).pvalue - stats.binom.pmf(gained, gained + lost, 0.5) - w["p"]) < 1e-9
     return {"counts": [gained, lost, n], "tail": tail, "level": level, "want": {**w, "statistic": gained}}
 
 

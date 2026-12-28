@@ -504,7 +504,7 @@ test "paired compares yes and no" {
         std.sys.Fs.write("l.csv", std.bytes.of_str(long))?
         let (code, out) = bstats_with(["paired", "w.csv", "--before", "then", "--after", "now", "--is", "yes"])?
         assert code == 0 && out.contains("Change in proportion of yes, now minus then, 8 to yes and 1 away from it: 35% (") && out.contains(r#""changed":{"gained":8,"lost":1,"n":20}"#)
-        assert out.contains("Proportion of yes in then, 6 of 20: 30%") && out.contains(r#""method":"mc_nemar_exact","measure":"proportion_difference""#) && out.contains("p = 0.039") && out.contains("rows_left_out")
+        assert out.contains("Proportion of yes in then, 6 of 20: 30%") && out.contains(r#""method":"mcnemar","measure":"proportion_difference""#) && out.contains("p = 0.021") && out.contains("rows_left_out")
         let (_, rows) = bstats_with(["paired", "l.csv", "--value", "pass", "--subject", "who", "--time", "when", "--before", "1", "--after", "2", "--is", "yes"])?
         assert rows.contains("8 to yes and 1 away from it: 35% (") && rows.contains(r#""read":40,"used":40"#)
         // Turned around, and with a third answer.
@@ -524,7 +524,9 @@ test "paired compares yes and no" {
         }
         std.sys.Fs.write("n.csv", std.bytes.of_str("a,b\n0,1\n0,1\n0,1\n0,1\n0,1\n0,0\n0,0\n0,0\n0,0\n1,1\n"))?
         assert bstats_with(["paired", "n.csv", "--before", "a", "--after", "b"])?.1.contains("yes_or_no")
-        // 5 of 5 changed the same way: the exact p-value is 0.0625, and the interval stays above 0.
+        // 5 of 5 changed the same way: p is 0.031, and the interval stays above 0. With 4 of 4 p is 0.0625, and the interval still does.
+        assert !bstats_with(["paired", "n.csv", "--before", "a", "--after", "b", "--is", "1"])?.1.contains("p_and_interval_differ")
+        std.sys.Fs.write("n.csv", std.bytes.of_str("a,b\n0,1\n0,1\n0,1\n0,1\n0,0\n0,0\n0,0\n0,0\n1,1\n"))?
         assert bstats_with(["paired", "n.csv", "--before", "a", "--after", "b", "--is", "1"])?.1.contains("p_and_interval_differ")
     }
 }
@@ -866,7 +868,7 @@ test "fit compares how often something happens" {
         let (code, out) = bstats_with(["fit", "f.csv", "--y", "falls", "--counts", "--x", "home", "--at", "home=b"])?
         assert code == 0 && out.contains("Rate ratio of falls by home, b against a: ") && out.contains(r#""method":"quasi_poisson","measure":"rate_ratio""#) && out.contains(r#""poisson":{"events":"#) && out.contains(r#""dispersion":"#) && out.contains(r#""of":"falls""#)
         let (_, per) = bstats_with(["fit", "f.csv", "--y", "falls", "--counts", "--per", "days", "--x", "home", "--x", "age", "--at", "home=a,age=70"])?
-        assert per.contains("Rate ratio of falls for each 1 more of age, with the others equal: ") && per.contains(r#""per":"days""#) && per.contains("falls for each 1 of days") && per.contains(r#""read":41,"used":40"#)
+        assert per.contains("Rate ratio of falls for each 1 more of age, with the others equal: ") && per.contains(r#""per":"days""#) && per.contains("falls per unit of days") && per.contains(r#""read":41,"used":40"#)
         // Counts that vary far more than independent events.
         let wild = bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--spread", "poisson", "--x", "age"])?.1
         assert wild.contains("more_spread") && wild.contains(r#""method":"poisson""#) && !bstats_with(["fit", "f.csv", "--y", "wild", "--counts", "--x", "age"])?.1.contains("more_spread")
@@ -1282,7 +1284,7 @@ test "the examples in the help work" {
 
 test "each topic is a section of the whole guide" {
     let all = guide(.All)
-    for t in [Topic.Quick, .Choose, .Reports, .Methods, .Library] { assert all.contains(guide(t)) }
+    for t in [Topic.Quick, .Choose, .Reports, .Methods, .Terms, .Library] { assert all.contains(guide(t)) }
 }
 
 test "with --bayes, answers say how probable something is and from which prior" {
@@ -1455,5 +1457,22 @@ test "a refusal gives the real reason" {
             assert code == 1 && out.contains(want)
         }
         assert bstats_with("dist normal --sd 1e160".split(" "))?.1.contains("squared is too large")
+    }
+}
+
+test "text names the method, and counts have the rate of each group" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
+        std.sys.Fs.write("f.csv", std.bytes.of_str("g,falls,days\na,3,100\na,1,50\na,2,50\nb,0,100\nb,1,300\nb,1,100\n"))?
+        std.sys.Stdio.Capture.set_tty(true)
+        for (ask, want) in [
+            ("compare d.csv --value mass --by sex", "\nMethod: Welch's t-test\n"), ("compare d.csv --value mass --by sex --method mann-whitney", "\nMethod: exact Mann-Whitney U test\n")
+            ("mean d.csv --value mass", "\nMethod: interval from Student's t distribution\n"), ("mean d.csv --value mass --against 3", "\nMethod: one-sample t-test\n")
+            ("paired d.csv --before mass --after later", ", in standard deviations of the changes\nMethod: paired t-test")
+            ("fit f.csv --y falls --counts --per days --x g", "\ng=a: 6 falls in 200 days, or 0.03 per unit of days\ng=b: 2 falls in 500 days, or 0.004 per unit of days\n")
+            ("fit f.csv --y falls --counts --x g", "\ng=a: 6 falls in 3 rows, or 2 for each\ng=b: 2 falls in 3 rows, or 0.6667 for each\n"), ("fit f.csv --y falls --counts --x g", "\nMethod: quasi-Poisson regression with likelihood ratio tests")
+        ] { assert bstats_with(ask.split(" "))?.1.contains(want) }
+        std.sys.Stdio.Capture.set_tty(false)
+        assert bstats_with("fit f.csv --y falls --counts --per days --x g".split(" "))?.1.contains(r#""group":"b","n":3,"events":2,"exposure":500.0,"rate":0.004}"#)
     }
 }

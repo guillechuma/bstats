@@ -128,8 +128,9 @@ def run(c):
     elif k=="change":
         def d():
             x,y,n=c["counts"][0]
-            if t=="two-sided" and x+y: put("statsmodels",change__p=mcnemar([[n-x-y,x],[y,0]],exact=True).pvalue)
-            if x+y: put("scipy",change__p=stats.binomtest(x,x+y,alternative=t).pvalue)
+            half=stats.binom.pmf(x,x+y,.5)/2
+            if t=="two-sided" and x!=y: put("statsmodels",change__p=mcnemar([[n-x-y,x],[y,0]],exact=True).pvalue-2*half)
+            if t!="two-sided" and x+y: put("scipy",change__p=stats.binomtest(x,x+y,alternative=t).pvalue-half)
         go(d)
     elif k=="times":
         g=np.array(c["groups"])

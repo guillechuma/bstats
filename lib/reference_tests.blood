@@ -6,7 +6,7 @@ struct Want { value: f64, low: Option<f64>, high: Option<f64>, p: f64, statistic
 @derive(std.Json)
 struct SummaryCase { name: str, xs: Vec<f64>, numbers: Vec<f64>, quantiles: Vec<f64>, ranks: Vec<f64> }
 @derive(std.Json)
-struct GroupsCase { name: str, a: Vec<f64>, b: Vec<f64>, tail: dist.Tail, level: f64, welch: Want, pooled: Want, ranks: Want, superiority: f64, hedges: f64 }
+struct GroupsCase { name: str, a: Vec<f64>, b: Vec<f64>, tail: dist.Tail, level: f64, welch: Want, pooled: Want, ranks: Want, superiority: f64, hedges: f64, hedges_average: f64 }
 @derive(std.Json)
 struct PairsCase { name: str, x: Vec<f64>, y: Vec<f64>, tail: dist.Tail, level: f64, paired: Want, signed: Want, pearson: Want, spearman: Want, line: Vec<f64>, at: Vec<f64> }
 @derive(std.Json)
@@ -153,8 +153,10 @@ test "two groups match SciPy" {
         let o = TestOptions { tail: c.tail, level: c.level }
         let w = welch_test(c.a, c.b, o)?
         assert matches("${c.name} welch", w, c.welch)
-        assert matches("${c.name} pooled", pooled_test(c.a, c.b, o)?, c.pooled)
-        assert w.effect is .Some(.HedgesG(g)) && near("${c.name} g", g, c.hedges)
+        let s = pooled_test(c.a, c.b, o)?
+        assert matches("${c.name} pooled", s, c.pooled)
+        assert s.effect is .Some(.HedgesG(g)) && near("${c.name} pooled g", g, c.hedges)
+        assert w.effect is .Some(.HedgesG(g)) && near("${c.name} g", g, c.hedges_average)
         let r = mann_whitney_test(c.a, c.b, o)?
         assert matches("${c.name} ranks", r, c.ranks)
         assert r.effect is .Some(.Superiority(s)) && near("${c.name} superiority", s, c.superiority)

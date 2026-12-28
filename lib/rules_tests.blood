@@ -320,7 +320,7 @@ test "a changed proportion turns around with yes and no" {
         assert close(proportion_change_test(x, y, n, tail: .Less)?.p, proportion_change_test(y, x, n, tail: .Greater)?.p)
     }
     // Only those who changed count for p, and nobody changing says how large a change can still be.
-    assert proportion_change_test(12, 3, 80)?.p == proportion_change_test(12, 3, 8000)?.p && close(proportion_change_test(6, 0, 6)?.p, 2.0 / 64.0)
+    assert proportion_change_test(12, 3, 80)?.p == proportion_change_test(12, 3, 8000)?.p && close(proportion_change_test(6, 0, 6)?.p, 1.0 / 64.0)
     let (still, z) = (proportion_change_test(0, 0, 9)?, dist.Normal {}.quantile(0.975))
     assert still.p == 1.0 && close(still.estimate.interval.high, z * z / (9.0 + z * z))
 }

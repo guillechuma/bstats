@@ -26,7 +26,9 @@ run <- function(c) { o <- list(); lib <- "R"
     lib <- "e1071"; if (length(a) > 3) put(skew=e1071::skewness(a, type=2), kurt=e1071::kurtosis(a, type=2)) }
   if (k=="one") { r <- t.test(a, mu=c$against, alternative=t, conf.level=lv); tt("t", r, r$estimate); lib <- "effectsize"; go("g", put_("t", effect=hedges(a, mu=c$against))) }
   if (k=="two") { r <- t.test(a, b, alternative=t, conf.level=lv); tt("welch", r, r$estimate[1]-r$estimate[2]); r <- t.test(a, b, var.equal=TRUE, alternative=t, conf.level=lv); tt("pooled", r, r$estimate[1]-r$estimate[2])
-    lib <- "effectsize"; go("g", { g <- hedges(a, b); put_("welch", effect=g); put_("pooled", effect=g) }); lib <- "R"
+    lib <- "effectsize"; go("g", put_("pooled", effect=hedges(a, b)))
+    # The factor for small samples is that of the authors' package deffectsize. The one in effectsize is that of the test, which is up to 8% too low when groups have different sizes.
+    go("g", { v <- var(a); w <- var(b); n <- length(a); m <- length(b); d <- (n-1)*(m-1)*(v+w)^2/((m-1)*v^2+(n-1)*w^2); if (d >= 2) put_("welch", effect=effectsize::cohens_d(a, b, pooled_sd=FALSE, ci=NULL, verbose=FALSE)[[1]]*exp(lgamma(d/2)-log(d/2)/2-lgamma((d-1)/2))) }); lib <- "R"
     r <- wilcox.test(a, b, alternative=t, conf.int=TRUE, conf.level=lv); ex <- length(a) < 50 && length(b) < 50 && !anyDuplicated(c(a, b)); lib <- "R"; put_("mw", p=r$p.value, stat=r$statistic); lib <- if (ex) "R" else "R (search)"; e <- if (ex) ends(sort(outer(a, b, "-")), function(k) pwilcox(k, length(a), length(b)), r$conf.int) else r$conf.int; put_("mw", value=r$estimate, low=e[1], high=e[2])
     lib <- "effectsize"; go("cles", put_("mw", effect=(effectsize::rank_biserial(a, b, ci=NULL, verbose=FALSE)[[1]]+1)/2)) }
   if (k=="pairs") { r <- t.test(b, a, paired=TRUE, alternative=t, conf.level=lv); tt("paired", r, r$estimate); lib <- "effectsize"; go("g", put_("paired", effect=hedges(b - a))); lib <- "R"
@@ -123,7 +125,7 @@ run <- function(c) { o <- list(); lib <- "R"
   if (k=="fisher") { m <- do.call(rbind, lapply(c$counts, n1)); r <- fisher.test(m, alternative=t, conf.level=lv); put_("fisher", p=r$p.value); lib <- "R (search)"; put_("fisher", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]) }
   if (k=="adjust") for (m in c("holm","bonferroni","BH")) { p <- p.adjust(a, m); for (i in seq_along(p)) o[[paste0("R|", tolower(m), i-1)]] <- p[i] }
   if (k=="shape") { r <- shapiro.test(a); put_("shape", w=r$statistic, p=r$p.value); s <- qnorm(ppoints(length(a), 3/8)); for (i in seq_len(min(60, length(a)))) o[[paste0("R|score", i-1)]] <- s[i] }
-  if (k=="change") { h <- n1(c$counts); if (h[1]+h[2] > 0) { lib <- "exact2x2"; r <- exact2x2::exact2x2(matrix(c(h[3]-h[1]-h[2], h[2], h[1], 0), 2), alternative=t, paired=TRUE, conf.int=FALSE); put_("change", p=r$p.value) }
+  if (k=="change") { h <- n1(c$counts); if (h[1]+h[2] > 0) { lib <- "exact2x2"; r <- exact2x2::exact2x2(matrix(c(h[3]-h[1]-h[2], h[2], h[1], 0), 2), alternative=t, paired=TRUE, conf.int=FALSE, tsmethod="central", midp=TRUE); put_("change", p=r$p.value) }
     if (t=="two.sided" && h[1]+h[2] > 0) { lib <- "PropCIs (search)"; go("tango", { r <- PropCIs::scoreci.mp(h[1], h[2], h[3], lv)$conf.int; put_("change", low=-r[2], high=-r[1]) }) } }
   if (k=="several") { v <- n1(c$groups); g <- factor(rep(seq_along(c$groups), lengths(c$groups))); lib <- "car"; r <- car::leveneTest(v, g, center=median); put_("levene", stat=r[1,2], p=r[1,3], df=r[1,1], df2=r[2,1]) }
   if (k=="power") { n <- c$name; al <- 1-lv; one <- if (t=="two.sided") "two.sided" else "one.sided"; d <- abs(q[1]); pw <- function(l, v) o[[paste0(l, "|power ", n)]] <<- as.numeric(v)

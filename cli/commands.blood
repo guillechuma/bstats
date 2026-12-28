@@ -453,7 +453,7 @@ priv fn paired_outcomes(t: Table, a: PairedArgs, m: Times, yes: str) -> Report f
     for s in 0..n { if m.values[1][s] > m.values[0][s] { gained += 1 } else if m.values[1][s] < m.values[0][s] { lost += 1 } }
     let f = try { bstats.proportion_change_test(gained, lost, n, o)? } catch { e => fail explained(e, m.at) }
     r.changed = .Some(Changed { gained, lost, n })
-    note_differ(mut r, f, "only ${gained + lost} changed. The p-value is exact and careful, and the interval is rough for so few")
+    note_differ(mut r, f, "only ${gained + lost} changed. The p-value only counts those, and the interval is an approximation from everyone")
     r.answers.push(Answer { says: sentence("Change in proportion of $yes, ${spoken(a.time ?? "", a.after)} minus ${spoken(a.time ?? "", a.before)}, $gained to $yes and $lost away from it", f, .None, true), a: a.after.clone(), b: a.before.clone(), finding: tested(f), p_adjusted: .None })
     r
 }

@@ -254,6 +254,10 @@ pub struct WaitSummary {
     @std.Json(omit_empty) curve: Vec<bstats.WaitStep>
 }
 
+/// How often it happened in a group, straight from the data. `exposure` is there with `--per`.
+@derive(std.Json)
+pub struct GroupRate { says: str, by: str, group: str, n: u64, events: u64, @std.Json(omit_empty) exposure: Option<f64>, rate: f64 }
+
 /// The proportion that waits longer than this.
 @derive(Copy, std.Json)
 pub struct StillWaiting { after: f64, proportion: bstats.Estimate }
@@ -294,6 +298,8 @@ pub struct Report {
     @std.Json(omit_empty) numbers: Vec<Numbers>
     @std.Json(omit_empty) words: Vec<Words>
     @std.Json(omit_empty) waits: Vec<WaitSummary> = []
+    /// From `fit --counts`, for each group of each category.
+    @std.Json(omit_empty) rates: Vec<GroupRate> = []
     @std.Json(omit_empty) crosstab: Option<Counts>
     @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
@@ -413,7 +419,8 @@ priv fn told_as(what: str, f: Told, adjusted: Option<f64>, comparisons: u64) -> 
     let main = if proportion { "$what: ${percent_within(e.value, wide)} ${interval_text(e.interval) { x => percent_within(x, wide) }}" } else { "$what: ${within(e.value, wide)} ${interval_text(e.interval) { x => within(x, wide) }}" }
     let p = if f.p is .None { "" } else if adjusted is .Some(q) { ", ${p_text(q)} after correction for $comparisons comparisons" } else { ", ${p_text(f.p ?? 1.0)}" }
     // Without a value to test against, a distance from it means nothing.
-    let size = if f.effect is .Some(e) && (f.p is .Some(_) || !(e is .HedgesG(_))) && !(e is .PartialRSquared(_)) { ". ${effect_text(e)}" } else { "" }
+    let changes = f.effect is .Some(.HedgesG(_)) && f.method is .PairedT
+    let size = if f.effect is .Some(e) && (f.p is .Some(_) || !(e is .HedgesG(_))) && !(e is .PartialRSquared(_)) { ". ${effect_text(e)}${if changes { ", in standard deviations of the changes" } else { "" }}" } else { "" }
     "$main$p$size"
 }
 
@@ -424,12 +431,12 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .RSquared(r) => "R² ${share(r)}"
         .McFaddenRSquared(r) => "McFadden's R² ${share(r)}"
         .DevianceRSquared(r) => "Deviance R² ${share(r)}"
-        .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation left by the others"
-        .EventRSquared(r) => "This accounts for about ${percent(r)} of the variation in hazards"
-        .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation"
-        .PartialOmegaSquared(w) => "It accounts for about ${percent(w)} of the variation left by the rest"
-        .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks"
-        .PartialEtaSquared(w) => "Time accounts for about ${percent(w)} of the variation inside subjects"
+        .PartialRSquared(r) => "It accounts for ${percent(r)} of the variation that the others leave (partial R²)"
+        .EventRSquared(r) => "This accounts for about ${percent(r)} of the variation in hazards (R²)"
+        .OmegaSquared(w) => "The groups account for about ${percent(w)} of the variation (omega squared)"
+        .PartialOmegaSquared(w) => "It accounts for about ${percent(w)} of the variation that nothing else explains (partial omega squared)"
+        .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks (epsilon squared)"
+        .PartialEtaSquared(w) => "Time accounts for about ${percent(w)} of the variation inside subjects (partial eta squared)"
         .KendallsW(w) => "Kendall's W ${short(w)}, from 0 for no agreement between subjects to 1 for the same order in all"
         .CramersV(v) => "Cramér's V ${short(v)}, from 0 for none to 1 for complete"
     }
@@ -437,6 +444,74 @@ priv fn effect_text(e: bstats.Effect) -> str {
 
 /// The sentence for an overall test. `what` is what it looks for, such as `Any difference in mass`.
 priv fn overall_sentence(what: str, o: bstats.Overall) -> str { "$what: ${p_text(o.p)}. ${effect_text(o.effect)}" }
+
+/// The name that a method has in books and other programs. Without a p-value only its interval counts.
+priv fn known_as(m: bstats.Method, with_p: bool) -> str {
+    match m {
+        .OneSampleT => if with_p { "one-sample t-test" } else { "interval from Student's t distribution" }
+        .PairedT => "paired t-test"
+        .WelchT => "Welch's t-test"
+        .PooledT => "Student's t-test"
+        .MannWhitneyExact => "exact Mann-Whitney U test"
+        .MannWhitneyNormal => "Mann-Whitney U test"
+        .WilcoxonExact => "exact Wilcoxon signed-rank test"
+        .WilcoxonNormal => "Wilcoxon signed-rank test"
+        .BinomialExact => if with_p { "exact binomial test with Wilson's interval" } else { "Wilson's interval" }
+        .TwoProportionZ => "two-proportion z-test with Newcombe's interval"
+        .McNemar => "McNemar's mid-p test with Tango's interval"
+        .FisherExact => "Fisher's exact test"
+        .ChiSquared => "Pearson's chi-squared test"
+        .Pearson => "Pearson's correlation"
+        .Spearman => "Spearman's rank correlation"
+        .SpearmanExact => "Spearman's rank correlation with an exact p-value"
+        .WelchAnova => "Welch's analysis of variance (ANOVA)"
+        .PooledAnova => "one-way analysis of variance (ANOVA)"
+        .KruskalWallis => "Kruskal-Wallis test"
+        .WelchTwoWay => "Welch-James test"
+        .PooledTwoWay => "two-way analysis of variance (ANOVA, type III)"
+        .WelchContrast => "contrast with Welch's degrees of freedom"
+        .PooledContrast => "contrast with a pooled standard deviation"
+        .RepeatedAnova => "repeated measures analysis of variance (ANOVA) with Greenhouse and Geisser's correction"
+        .Friedman => "Friedman test"
+        .ShapiroWilk => "Shapiro-Wilk test"
+        .Levene => "Levene's test from the medians (Brown-Forsythe)"
+        .LeastSquares => "linear regression (least squares)"
+        .Logistic => "logistic regression with likelihood ratio tests"
+        .OrderedLogistic => "proportional odds logistic regression with likelihood ratio tests"
+        .PetersonHarrell => "Peterson and Harrell's test of proportional odds"
+        .Multinomial => "multinomial logistic regression with likelihood ratio tests"
+        .Poisson => "Poisson regression with likelihood ratio tests"
+        .QuasiPoisson => "quasi-Poisson regression with likelihood ratio tests"
+        .NegativeBinomial => "negative binomial regression with likelihood ratio tests"
+        .Gamma => "gamma regression with a log link and likelihood ratio tests"
+        .Binomial => "binomial regression with likelihood ratio tests"
+        .QuasiBinomial => "quasi-binomial regression with likelihood ratio tests"
+        .KenwardRoger => "linear mixed model (REML) with Kenward and Roger's correction"
+        .MixedLogistic => "mixed logistic regression with likelihood ratio tests"
+        .MixedPoisson => "mixed Poisson regression with likelihood ratio tests"
+        .MixedQuasiPoisson => "mixed Poisson regression with a measured dispersion and likelihood ratio tests"
+        .MixedBinomial => "mixed binomial regression with likelihood ratio tests"
+        .MixedQuasiBinomial => "mixed binomial regression with a measured dispersion and likelihood ratio tests"
+        .LogRank => "log-rank test"
+        .Cox => "Cox proportional hazards regression with likelihood ratio tests"
+        .RestrictedMean => "difference in restricted mean survival time"
+        .GrambschTherneau => "Grambsch and Therneau's test of proportional hazards"
+    }
+}
+
+/// The methods behind all answers, in their order, each once.
+priv fn Report.methods(r: Report) -> Vec<str> {
+    let all: Vec<str> = []
+    if r.overall is .Some(o) { all.push(known_as(o.found.method, true)) }
+    for x in r.normality { all.push(known_as(x.found.method, true)) }
+    if r.spread is .Some(s) { all.push(known_as(s.found.method, true)) }
+    if r.interaction is .Some(i) { all.push(known_as(i.found.method, true)); if i.difference is .Some(d) { all.push(known_as(d.method, true)) }; for d in i.differences { all.push(known_as(d.finding.method, true)) } }
+    for c in r.categories { all.push(known_as(c.found.method, true)) }
+    for a in r.answers { all.push(known_as(a.finding.method, a.finding.p is .Some(_))) }
+    let out: Vec<str> = []
+    for m in all { if !out.contains(m) { out.push(m.clone()) } }
+    out
+}
 
 // ---- Text
 
@@ -530,6 +605,7 @@ fn Report.to_text(r: Report) -> str {
             parts.push(aligned(table, 0))
         }
     }
+    for g in r.rates { parts.push(g.says.clone()) }
     if r.crosstab is .Some(t) {
         let table: Vec<Vec<str>> = [[""]]
         for c in t.columns { table[0].push(c.clone()) }
@@ -580,6 +656,8 @@ fn Report.to_text(r: Report) -> str {
         let (narrow, wide) = (width_of(m), width_of(n))
         parts.push("At $place: ${within(m.value, narrow)}, on average ${within(m.interval.low, narrow)} to ${within(m.interval.high, narrow)}, a single value ${within(n.interval.low, wide)} to ${within(n.interval.high, wide)}")
     }
+    let methods = r.methods()
+    if methods.len() > 0 { parts.push("Method: ${std.text.join(methods, "; ")}") }
     for n in r.notes { parts.push(problem_text("note", n)) }
     std.text.join(parts, "\n")
 }

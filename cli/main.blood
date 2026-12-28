@@ -278,14 +278,14 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "y is how long until something happened, and this column says if it did: 1 for yes, or what --is says (Cox regression)") pub event: Option<str>
     @cli.Command(value_name: "COLUMN", help: "With --event: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>
     @cli.Command(value_name: "TIME", help: "With --event and --at: predict the chance that it hasn't happened after this long. Can be repeated") pub after: Vec<f64>
-    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model). Also with --is, --counts and --of. Repeat it for several, such as pupil and class") pub subject: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model with a random intercept). Also with --is, --counts and --of. Repeat it for several, such as pupil and class") pub subject: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "With --subject: let what this --x does differ from one to the next, for the first --subject (random slope). Can be repeated") pub varying: Vec<str>
     @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Let y follow this --x along a smooth curve instead of a straight line, and test whether that is needed. Can be repeated") pub curve: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
     @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one, also of y with --several. The first in the data unless given") pub reference: Vec<str>
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Predict y at this x, or at \"age=40,sex=f\" for several. Can be repeated") pub at: Vec<str>
-    @cli.Command(value_name: "COLUMN[=FROM..TO]", help: "For a chance: by how many percentage points this --x changes it, averaged over all rows, such as treatment, treatment=placebo..tablet or age=40..60. Can be repeated") pub difference: Vec<str>
+    @cli.Command(value_name: "COLUMN[=FROM..TO]", help: "For a chance: by how many percentage points this --x changes it, averaged over all rows (risk difference, average marginal effect), such as treatment, treatment=placebo..tablet or age=40..60. Can be repeated") pub difference: Vec<str>
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(value_name: "NUMBER", help: "With --bayes, for a line: give the probability of a change no larger than this for 1 more of x, either way, which is the largest that doesn't matter") pub margin: Option<f64>
     @cli.Command(help: "For a line with one --x, or with --counts for the rates of groups: say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
@@ -298,13 +298,13 @@ pub struct SurvivalArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with how long each one waited: until it happened, or until they were last seen") pub wait: str
-    @cli.Command(value_name: "COLUMN", help: "Column that says if it happened: 1 for yes, and 0 when it hadn't by the time they were last seen") pub event: str
+    @cli.Command(value_name: "COLUMN", help: "Column that says if it happened: 1 for yes, and 0 when it hadn't by the time they were last seen (censored)") pub event: str
     @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "What --event says when it happened, such as yes or dead. Anything else counts as not yet") pub r#is: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Compare the groups of this column (log-rank test), and each pair by its hazard ratio") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group") pub group: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "With --by: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>
     @cli.Command(value_name: "TIME", help: "Give the proportion still waiting after this long. Can be repeated") pub at: Vec<f64>
-    @cli.Command(value_name: "TIME", help: "Compare the average wait up to this time instead of hazard ratios, for groups whose hazard ratio changes over time") pub until: Option<f64>
+    @cli.Command(value_name: "TIME", help: "Compare the average wait up to this time instead of hazard ratios, for groups whose hazard ratio changes over time (restricted mean survival time)") pub until: Option<f64>
     @cli.Command(help: "List every time it happened, with the proportion still waiting (Kaplan-Meier)") pub curve: bool
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
@@ -379,7 +379,7 @@ pub struct DistArgs {
     @cli.Command(help: "For binomial, geometric and negative-binomial: the chance of a success each time, from 0 to 1") pub chance: Option<f64>
     @cli.Command(help: "For negative-binomial, which counts the failures before this many successes. Give --chance or --mean as well") pub successes: Option<f64>
     @cli.Command(help: "For hypergeometric: how many there are of the kind that is counted") pub marked: Option<u64>
-    @cli.Command(help: "For hypergeometric: how many others there are") pub others: Option<u64>
+    @cli.Command(help: "For hypergeometric: how many there are of the other kind, not in total") pub others: Option<u64>
     @cli.Command(help: "For hypergeometric: how many are taken, without putting any back") pub taken: Option<u64>
     @cli.Command(help: "Print JSON") pub json: bool
 }

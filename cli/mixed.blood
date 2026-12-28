@@ -139,6 +139,7 @@ priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, pred
         }
         if per.len() > 0 { r.numbers.push(try { summary(unit, Group { name: "", missing: 0, values: per.clone() })? } catch { e => fail explained(e, if counted_events { "--per" } else { "--of" }) }) }
     }
+    if counted_events { group_rates(mut r, a.y, unit, predictors, columns, ys, per) }
     let m = try { ratios_of(a, columns, ys, per, of)? } catch { e => fail ratios_not_alike(e, a, who, of, predictors, i, columns.len()) }
     let ratio = if counted_events { "rate ratio" } else { "odds ratio" }
     let says = Wording { number: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what for each 1 more of", groups: "${if counted_events { "Rate" } else { "Odds" }} ratio of $what by", to: "against", any: "Any difference in the ${if counted_events { "rate" } else { "odds" }} of $what", of: what.clone(), ratio }
@@ -166,7 +167,7 @@ priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, pred
     for (text, xs) in asked(mut r, a, predictors, i, m.coefficients.len())? {
         if (try m.average_at(xs)) is .Ok(x) { averages.push("${if counted_events { short(x) } else { percent(x) }} at $text") }
         let e = try { m.middle_at(xs, a.level)? } catch { e => fail explained(e, "--at") }
-        r.predicted.push(if counted_events { Predicted { x: .None, at: text.clone(), rate: .Some(e), of: "$what${if unit != "" { " for each 1 of $unit" } else { "" }}" } } else if a.of is .Some(_) { Predicted { x: .None, at: text.clone(), proportion: .Some(e), of: what.clone() } } else { Predicted { x: .None, at: text.clone(), chance: .Some(e) } })
+        r.predicted.push(if counted_events { Predicted { x: .None, at: text.clone(), rate: .Some(e), of: "$what${if unit != "" { " per unit of $unit" } else { "" }}" } } else if a.of is .Some(_) { Predicted { x: .None, at: text.clone(), proportion: .Some(e), of: what.clone() } } else { Predicted { x: .None, at: text.clone(), chance: .Some(e) } })
     }
     if r.predicted.len() > 0 && m.sd > 0.0 { r.note("middle_subject", "what --at gives is for the middle `$who`: half of them have a higher ${if counted_events { "rate" } else { "chance" }}. The average over all of them is ${if counted_events { "higher" } else { "closer to 50%" }}${if averages.len() > 0 { ": ${std.text.join(averages, ", ")}" } else { "" }}", "") }
 }

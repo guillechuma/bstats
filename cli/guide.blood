@@ -2,15 +2,16 @@
 namespace bstats_cli
 
 @derive(Copy, Eq, Show, cli.Value)
-pub enum Topic { All, Quick, Choose, Reports, Methods, Library }
+pub enum Topic { All, Quick, Choose, Reports, Methods, Terms, Library }
 
 priv fn guide(topic: Topic) -> str {
     match topic {
-        .All => std.text.join([QUICK, CHOOSE, REPORTS, METHODS, LIBRARY], "\n")
+        .All => std.text.join([QUICK, CHOOSE, REPORTS, METHODS, TERMS, LIBRARY], "\n")
         .Quick => QUICK.clone()
         .Choose => CHOOSE.clone()
         .Reports => REPORTS.clone()
         .Methods => METHODS.clone()
+        .Terms => TERMS.clone()
         .Library => LIBRARY.clone()
     }
 }
@@ -33,7 +34,7 @@ them when there are more, or keep one row for each, for example with `--where ev
 needed value are left out and counted. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
 
-More: `bstats guide choose`, `reports`, `methods` or `library` for one topic, or `all`.
+More: `bstats guide choose`, `reports`, `methods`, `terms` (the standard name for each word used here) or `library` for one topic, or `all`.
 """
 
 priv const CHOOSE: str = """
@@ -101,6 +102,7 @@ priv const CHOOSE: str = """
 | Are there groups in these numbers that no column says? Is it one peak or two? | `mixture FILE --value length`. With `--at 205`, how probable each group is for that value |
 | I ran many tests elsewhere. Which hold up? | `adjust 0.01 0.04 0.03` |
 | What is the critical value or the p-value? | `dist t --df 9 --p 0.975`, `dist t --df 9 --at 2.5` |
+| I took 20 of 50 marked and 30 unmarked ones. How likely are 12 marked or more? | `dist hypergeometric --marked 50 --others 30 --taken 20 --at 12`, and read `at_least` |
 | What is the chance of 3 or more out of 10? | `dist binomial --trials 10 --chance 0.2 --at 3`, and read `at_least` |
 | I need random values to try something out | `dist normal --mean 5 --sd 2 --random 100 --seed 1` |
 
@@ -179,6 +181,7 @@ priv const REPORTS: str = """
 | Key | Meaning |
 |---|---|
 | `rows` | How many were `read` and `used` |
+| `rates` | From `fit --counts`: for each group, how many `events` in how much `exposure`, and the `rate`, straight from the data |
 | `numbers` | A summary of each group or column that was used |
 | `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram`, `density` | From `describe`. `density` has the `height` of the smooth curve at each place in `at`, the same places for every group. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
@@ -191,6 +194,7 @@ priv const REPORTS: str = """
 | `resembles` | From `resemble`: each distribution with its `parameters`, the best first. `aic_difference` is how much worse it is than the best, and below 2 that says little. `gap` is the largest difference between the proportion of the data up to a value and the probability of that. `look_up` is the command for its probabilities |
 | `mixture` | From `mixture`: `groups` with their `share`, `mean` and `sd`, from low to high. `most_probable` goes through the values from low to high and says which group is most probable up to `to`. `mixed_up` is the proportion that this puts in the wrong group. `compared` has every number of groups with its `bic_difference` from the best: below 2 says little, above 10 a lot |
 | `answers[].says` | The answer as a sentence |
+| `answers[].method` | The test or model, such as `welch_t`. Text output has its usual name after `Method:` |
 | `answers[].a`, `b` | A difference is `a` minus `b` |
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
 | `answers[].p` | Only there when something was tested. How often chance alone gives a result at least this extreme, if the true value is `against` |
@@ -229,7 +233,9 @@ upper limit when a count is 0. The time for half has none when it could still be
 ratios, rate ratios, mean ratios and hazard ratios 1 is no difference.
 
 - `hedges_g`: the difference in standard deviations. Around 0.2 is often called small, 0.5 medium and 0.8
-  large, but what matters depends on the subject.
+  large, but what matters depends on the subject. For `compare` the unit is a group that varies as much as the two do on average (the root of the mean of both
+  variances), and with `--method pooled` or `--bayes` the pooled standard deviation. For `paired` it is that of the changes, which can be much smaller
+  than that of the values, so it isn't comparable with one from `compare`.
 - `superiority`: how often a random value of `a` is above one of `b`. 0.5 is no difference.
 - `r_squared`: the share of the variation in y that x, or all columns together, account for. It goes up with
   every column, and `adjusted_r_squared` in `model` only when the column adds more than chance would.
@@ -266,8 +272,8 @@ priv const METHODS: str = """
 - **welch** doesn't take the groups to have the same spread. **pooled** does, and is there to
   reproduce older results.
 - **paired** and **repeated** treat changes that differ only by rounding as equal, such as 0.9 - 0.2 and 0.8 - 0.1.
-- **paired --is** is McNemar's test, in its exact form. Only subjects who changed count for p. The interval is Tango's,
-  about the change in the proportion of all subjects.
+- **paired --is** is McNemar's test with a mid-p value: half of the chance of what was seen counts, and all of what is more extreme. The exact form is
+  too careful, with false alarms in 1% to 4% of cases instead of 5%. Only subjects who changed count for p. The interval is Tango's, about the change in the proportion of all subjects.
 - **--bayes** for means starts from a Cauchy distribution over the difference in standard deviations, with a width of 0.707, which is
   the usual choice (Jeffreys, Zellner and Siow, as in R's `BayesFactor`): half of the probability is for smaller differences, and half for larger ones. It takes groups to have the same spread. With `--prior flat`
   each has its own (Behrens and Fisher), which for one mean or for pairs gives the interval of the t-test, and there is no Bayes factor, because
@@ -281,8 +287,9 @@ priv const METHODS: str = """
 - **check** has Shapiro and Wilk's test in Royston's version, for 3 to 5000 values, and Levene's test with distances
   from the median (Brown and Forsythe's version), which also works for long tails.
 - **mann-whitney** and **signed-rank** are exact below 50 values per group without ties, and use the normal
-  distribution with corrections for ties and steps otherwise. Their estimate is the median of all pairwise
-  differences (Hodges-Lehmann), which is not the difference of the medians.
+  distribution with corrections for ties and steps otherwise. The estimate of **mann-whitney** is the median of all differences between a value of one group and
+  one of the other, which is not the difference of the medians. That of **signed-rank** is the median of the averages of every two changes, without subjects who
+  didn't change (both Hodges-Lehmann).
 - **Three or more groups** are first tested all at once: Welch's analysis of variance for `welch`, the
   original one for `pooled`, and Kruskal-Wallis for `mann-whitney`. The pairs are compared whatever it says.
 - **Two categories** get Welch and James's test with Johansen's degrees of freedom, or with `pooled` the original
@@ -326,7 +333,7 @@ priv const METHODS: str = """
   `--subject` and without `--varying`. The likelihood is worked out in full, and not by the shortcut that `glmer` takes unless `nAGQ` is set (Laplace), so
   numbers can differ in the third digit. Tests compare likelihoods, by Student's t and F with the subjects or rows that are left, because a z-test
   gave p below 0.05 without a difference in up to 14% of simulations with few subjects, and this in 1% to 7%. Counts and hits of the same subject vary more than independent ones, which is
-  measured, unless `--spread poisson` or `--spread binomial` says not to. Ratios are for one subject, or for two that are alike. For yes or no
+  measured, unless `--spread poisson` or `--spread binomial` says not to. Measuring it is not in `glmer`, and rests on simulations made for bstats, not on a publication. Ratios are for one subject, or for two that are alike. For yes or no
   they are further from 1 than ratios of averages over all subjects (as from GEE). `--at` is for a subject in the middle.
 - **fit --is** is logistic regression. Its p-values and intervals compare likelihoods, so they can differ from
   programs that show an estimate with a standard error around it (Wald), most for strong relations and few rows.
@@ -368,6 +375,56 @@ priv const METHODS: str = """
   In `survival` it makes the log-rank test a stratified one.
 - **Several comparisons** are corrected with Holm's method unless `--adjust` says otherwise.
 - Nothing switches methods because of a test on the data. Notes point out what to check.
+
+The papers behind each method: https://github.com/guillechuma/bstats/blob/main/docs/references.md
+"""
+
+priv const TERMS: str = """
+## Terms
+
+bstats uses plain words, each for one idea. These are the names that books, papers and other programs have for them.
+
+| Here | Standard term |
+|---|---|
+| tested `against` | null hypothesis, null value |
+| `--tail` | alternative hypothesis, one-sided or two-sided |
+| interval, level | confidence interval, confidence level |
+| `--margin`, equivalence | equivalence bounds, smallest effect size of interest, TOST |
+| overall test | omnibus test |
+| predictor | independent variable, covariate, explanatory variable |
+| category, reference group | factor, baseline or reference level |
+| with the others equal | adjusted for the other variables, conditional on them |
+| what the columns leave | residual |
+| overlap | collinearity, variance inflation |
+| curve, knots | restricted (natural) cubic spline |
+| interaction | interaction, effect modification |
+| chance | predicted probability, risk |
+| difference in chances (`--difference`) | average marginal effect, risk difference by standardization (g-computation) |
+| rate ratio, `--per` | incidence rate ratio, exposure or offset |
+| dispersion above 1, clumping | overdispersion, the negative binomial's alpha (1 / theta in R) |
+| amounts, mean ratio | gamma regression with a log link, exponentiated coefficient |
+| steps of ordered categories, steady | cumulative logits, proportional odds |
+| `--subject` | random intercept, cluster, grouping factor |
+| `--varying` | random slope |
+| base of a subject | random effect, BLUP |
+| share of the variation between subjects | intraclass correlation (ICC) |
+| apart | median odds ratio, median rate ratio |
+| ratio for one subject | conditional or subject-specific effect. The other one is marginal or population-averaged |
+| wait, `--wait` | survival time, time to event |
+| `--event` that hasn't happened | right-censored observation |
+| still waiting | survival probability |
+| hazard ratio that is steady | proportional hazards |
+| average wait up to a time (`--until`) | restricted mean survival time (RMST) |
+| `--within` | stratification, strata |
+| gained and lost | discordant pairs |
+| superiority: the first is higher in x% of pairs | probability of superiority, common language effect size, AUC |
+| concordance | c-statistic, AUC, Harrell's C |
+| median difference | Hodges-Lehmann estimate, location shift |
+| mixture, hidden group | Gaussian mixture model, component or cluster |
+| gap | Kolmogorov-Smirnov distance |
+| smooth curve of a column (`--density`), its width | kernel density estimate, bandwidth |
+| credible interval, probability | posterior interval, posterior probability |
+| simulation | Monte Carlo |
 """
 
 priv const LIBRARY: str = """

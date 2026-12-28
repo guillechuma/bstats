@@ -86,8 +86,10 @@ pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, 
 }
 
 /// How much a proportion changed when the same `n` subjects answered twice: `gained` went from no to yes, and `lost`
-/// from yes to no. The p-value is exact (McNemar's test), and only about those who changed. The interval is Tango's,
-/// which also works when nobody did. `against` has to stay 0.
+/// from yes to no. This is McNemar's test with a mid-p value: it counts half of the chance of what was seen, and all of what is more
+/// extreme. Only those who changed matter for it. The exact one, which counts all of it, finds too little: with a limit of 5% it is
+/// wrong in only 1% to 4% of cases without a difference (Fagerland, Lydersen and Laake, 2013). The interval is Tango's, which also
+/// works when nobody changed. `against` has to stay 0.
 ///
 ///     bstats.proportion_change_test(12, 3, 80)?.estimate.value
 pub fn proportion_change_test(gained: u64, lost: u64, n: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
@@ -98,7 +100,10 @@ pub fn proportion_change_test(gained: u64, lost: u64, n: u64, o: TestOptions = T
     if gained > n || lost > n - gained { fail .OutOfRange { name: "gained + lost", value: gained.to_f64() + lost.to_f64(), low: 0.0, high: n.to_f64() } }
     let changed = gained + lost
     // Without a difference, everyone who changed was as likely to go either way.
-    let p = if changed == 0 { 1.0 } else { exact_p(dist.Binomial { trials: changed, p: 0.5 }, gained, o.tail) }
+    let d = dist.Binomial { trials: changed, p: 0.5 }
+    let half = 0.5 * d.pmf(gained)
+    let (less, more) = (d.cdf(gained) - half, (if gained == 0 { 1.0 } else { d.sf(gained - 1) }) - half)
+    let p = match o.tail { .Less => less, .Greater => more, .TwoSided => (2.0 * less.min(more)).min(1.0) }
     let (left, right) = o.outside()
     let interval = Interval {
         low: if left > 0.0 { let z = dist.Normal {}.upper_quantile(left); crossing(-1.0, 1.0) { d => z - change_score(gained, lost, n, d) } } else { -1.0 }
@@ -106,7 +111,7 @@ pub fn proportion_change_test(gained: u64, lost: u64, n: u64, o: TestOptions = T
         level: o.level
     }
     let estimate = Estimate { value: (gained.to_f64() - lost.to_f64()) / n.to_f64(), error: .None, interval }
-    Judgement { estimate, p, statistic: gained.to_f64() }.finding(.McNemarExact, .ProportionDifference, o, .None, .None, n)
+    Judgement { estimate, p, statistic: gained.to_f64() }.finding(.McNemar, .ProportionDifference, o, .None, .None, n)
 }
 
 /// How many standard errors the change seen is above a true change of `d`, for a `d` between -1 and 1.

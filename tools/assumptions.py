@@ -75,7 +75,7 @@ def levene(groups, read=Fraction):
 
 
 def change(gained, lost, n, tail, level):
-    """McNemar's exact p-value as a sum, and Tango's interval by searching for the likeliest shares."""
+    """McNemar's mid-p value as a sum, which counts half of what was seen, and Tango's interval by searching for the likeliest shares."""
     k = gained + lost
     with m.workdps(30):
         def beyond(x, step):
@@ -88,7 +88,8 @@ def change(gained, lost, n, tail, level):
                 x += step
             return total
         at_least = lambda x: beyond(x, 1) if 2 * x > k else 1 - beyond(x - 1, -1) if x else m.mpf(1)
-        above, below = at_least(gained), at_least(lost)
+        half = m.exp(m.loggamma(k + 1) - m.loggamma(gained + 1) - m.loggamma(lost + 1) - k * m.log(2)) / 2
+        above, below = at_least(gained) - half, at_least(lost) - half
         p = {"less": below, "greater": above, "two_sided": min(2 * min(above, below), 1)}[tail]
         def score(t):
             # The share that went from yes to no, when the share that went the other way is `t` more.

@@ -1,7 +1,8 @@
 # bstats
 
 The words bstats uses for statistical questions and their answers, where a word has several meanings
-elsewhere or several words have the same one.
+elsewhere or several words have the same one. Where books have another name for the same idea, it is given as the
+standard term: fine in a sentence for experts, and next to ours the first time in help and guides.
 
 ## Data
 
@@ -23,40 +24,45 @@ _Avoid_: Using it for two groups being compared, which is a comparison
 
 **Crosstab**:
 The number of observations with each combination of two sets of categories.
-_Avoid_: Contingency table, pivot table
+_Standard term_: Contingency table
+_Avoid_: Pivot table
 
 **Subject**:
 Whoever or whatever is measured. One subject measured several times is one observation.
 A class, a plate or a question can be one too, when rows that share it are alike.
-_Avoid_: Participant, sample, case, cluster, random effect
+_Standard term_: Cluster, random effect
+_Avoid_: Participant, sample, case
 
 **Kind of subject**:
 One of several ways in which rows belong together, such as by pupil and by class. They can lie inside each other or cross.
-_Avoid_: Grouping factor, level
+_Standard term_: Grouping factor
+_Avoid_: Level
 
 **Base**:
 How much higher or lower a subject is than others that are alike in every predictor.
-_Avoid_: Random intercept, level, which is of an interval
+_Standard term_: Random intercept
+_Avoid_: Level, which is of an interval
 
 **Varying**:
 Of a predictor: what it does differs from subject to subject, so each has a slope of its own around the one for all.
-_Avoid_: Random slope
+_Standard term_: Random slope
 
 **Subject in the middle**:
 One with a base of 0, so half of all subjects have a higher chance or rate. For chances and rates it is not the average over all subjects.
-_Avoid_: Typical subject, conditional prediction
+_Standard term_: Conditional prediction
+_Avoid_: Typical subject
 
 **Ratio for one subject**:
 How many times higher the odds or rate of a subject get, or those of another that is alike. For odds it is further from 1 than the ratio of averages over all subjects.
-_Avoid_: Conditional effect, subject-specific effect, and marginal or population-averaged for the other one
+_Standard term_: Conditional or subject-specific effect. Between averages: marginal or population-averaged
 
 **Apart**:
 Of odds or rates: how many times those of one subject are those of another that is alike in every predictor, or more, in half of all pairs.
-_Avoid_: Median odds ratio
+_Standard term_: Median odds ratio
 
 **Share**:
 Of a kind of subject: how much of the variation that the predictors leave is between its subjects, and not inside them.
-_Avoid_: Intraclass correlation, ICC
+_Standard term_: Intraclass correlation, ICC
 
 **Time**:
 One of several occasions on which the same subjects are measured.
@@ -64,35 +70,43 @@ _Avoid_: Condition, level, group
 
 **Wait**:
 How long it takes a subject to have an event, or how long the subject was seen without having it.
-_Avoid_: Survival time, time to event, duration
+_Standard term_: Survival time, time to event
+_Avoid_: Duration
 
 **Open**:
 Of a wait: the event had not happened when the subject was last seen, so the real wait is at least this long.
-_Avoid_: Censored, incomplete, missing
+_Standard term_: Censored
+_Avoid_: Incomplete, missing
 
 **Within**:
 Only comparing subjects that share a value in another column, such as a hospital, because how soon things happen can be anything from one to the next.
-_Avoid_: Strata, blocks, taking into account, which is what a predictor does
+_Standard term_: Strata, stratification
+_Avoid_: Blocks, taking into account, which is what a predictor does
 
 **Still waiting**:
 Not having had the event after a given time. The proportion that is still waiting starts at 1 and only goes down.
-_Avoid_: Survival, surviving
+_Standard term_: Survival
+_Avoid_: Surviving
 
 **Predictor**:
 A column that y is worked out from, together with the others.
-_Avoid_: Independent variable, covariate, feature
+_Standard term_: Independent variable, covariate
+_Avoid_: Feature
 
 **Category**:
 A column that says which group a row is in, as opposed to a number. As y, it is what the odds are about.
-_Avoid_: Factor, dummy variable
+_Standard term_: Factor
+_Avoid_: Dummy variable
 
 **Ordered category**:
 One of several that go from low to high, without a distance between them, such as none, mild and severe. From each to the next is a **step**.
-_Avoid_: Ordinal, level, grade, which only some of them are
+_Standard term_: Ordinal variable
+_Avoid_: Level, grade, which only some of them are
 
 **Curve**:
 A smooth relation between a number and y that can bend, unlike a straight line. The places where it can bend are its **knots**.
-_Avoid_: Spline, nonlinear effect
+_Standard term_: Spline
+_Avoid_: Nonlinear effect
 
 **Combination**:
 A group of one category together with a group of another, such as treated women.
@@ -100,7 +114,8 @@ _Avoid_: Cell
 
 **Reference group**:
 The group of a category that the other ones are compared with.
-_Avoid_: Baseline, which is also a time
+_Standard term_: Baseline or reference level
+_Avoid_: Baseline alone, which is also a time
 
 **Missing**:
 A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
@@ -122,6 +137,7 @@ _Avoid_: Risk, odds
 
 **Separated**:
 Predictors tell yes from no without a mistake, or who has an event first, or set apart rows where nothing ever happens. The ratio that fits best is then 0 or infinite.
+_Standard term_: Complete or quasi-complete separation
 _Avoid_: Perfect prediction, which sounds like good news
 
 **Too flat**:
@@ -130,19 +146,21 @@ _Avoid_: Not converged, singular
 
 **Concordance**:
 How often a random yes gets a higher chance than a random no, the higher of two ordered categories higher odds, or the one of two subjects who has the event first a higher hazard. 0.5 is guessing and 1 is always.
-_Avoid_: AUC, c-statistic
+_Standard term_: C-statistic, AUC
 
 **Overall test**:
 A test of whether there is any difference or relation at all, among several groups or categories. It has no estimate, and doesn't say where the difference is.
-_Avoid_: Omnibus test, global test
+_Standard term_: Omnibus test
+_Avoid_: Global test
 
 **Interaction**:
 What one category or predictor does depends on another one. Between two categories it is a difference between differences.
-_Avoid_: Effect modification, synergy
+_Standard term_: Effect modification
+_Avoid_: Synergy
 
 **Contrast**:
 A weighted difference between the means of several groups, with weights that add up to 0.
-_Avoid_: Planned comparison
+_Standard term_: Planned comparison
 
 **Measure**:
 What an estimate is about, such as a mean, a difference between means, or a correlation.
@@ -158,10 +176,12 @@ _Avoid_: Error alone, standard deviation
 
 **Interval**:
 A confidence interval: a range made by a method that catches the true value in a given share of samples, its level.
+_Standard term_: Confidence interval
 _Avoid_: Range, error bar, margin, which is chosen beforehand, credible interval, which is about beliefs
 
 **Level**:
 How often the method behind an interval catches the true value, such as 0.95.
+_Standard term_: Confidence level, 1 - alpha
 _Avoid_: Alpha, significance level, certainty
 
 **Effect size**:
@@ -174,6 +194,7 @@ _Avoid_: Change, for groups that are not pairs
 
 **Median difference**:
 Between groups, the median of every difference between a value of one and a value of the other. It is not the difference between their two medians.
+_Standard term_: Hodges-Lehmann estimate
 _Avoid_: Difference in medians
 
 **Coefficient**:
@@ -182,11 +203,12 @@ _Avoid_: Effect, beta, weight
 
 **Gained and lost**:
 For yes or no before and after: the subjects who went from no to yes, and those who went from yes to no.
-_Avoid_: Discordant pairs
+_Standard term_: Discordant pairs
 
 **Overlap**:
 How far a predictor can be worked out from the other ones. The more, the wider its interval.
-_Avoid_: Collinearity, confounding, which is about causes
+_Standard term_: Collinearity
+_Avoid_: Confounding, which is about causes
 
 **Geometric mean**:
 The middle of values that differ by factors: twice as much and half as much are equally far from it. Only for values above 0.
@@ -202,7 +224,8 @@ _Avoid_: Variability, scatter, and dispersion, which is about counts
 
 **Density**:
 How common values are around each place, as a smooth curve over the data itself. Its **width** is how far each value counts for its neighborhood.
-_Avoid_: Distribution, bandwidth
+_Standard term_: Kernel density estimate, its bandwidth
+_Avoid_: Distribution
 
 **Distribution**:
 How likely each value is, as a rule with a few parameters such as a mean. The normal, binomial and gamma distributions are some.
@@ -214,7 +237,8 @@ _Avoid_: Sample
 
 **Simulation**:
 Letting something with chance in it happen many times by given rules, to see what to expect. Each time is a **draw**.
-_Avoid_: Monte Carlo, iteration, replicate, and trial, which is a hit or a miss
+_Standard term_: Monte Carlo
+_Avoid_: Iteration, replicate, and trial, which is a hit or a miss
 
 **Simulation error**:
 How far an answer can be from what endlessly many draws would give. It says nothing about whether the rules describe the real thing.
@@ -222,11 +246,13 @@ _Avoid_: Using it for the uncertainty of data
 
 **Mixture**:
 A distribution made of several normal ones, each for a share of the whole.
-_Avoid_: Blend, Gaussian mixture model, GMM
+_Standard term_: Gaussian mixture model
+_Avoid_: Blend, GMM
 
 **Hidden group**:
 One of the normal distributions in a mixture: a group that no column says, and that may not be real.
-_Avoid_: Cluster, component, class
+_Standard term_: Component
+_Avoid_: Cluster, class
 
 **BIC**:
 How badly a model describes the data, with a penalty for every parameter that grows with the number of values. Only differences between models of the same data mean something, and the lowest is best.
@@ -238,7 +264,8 @@ _Avoid_: Using it for a good fit
 
 **Gap**:
 The largest difference, for any value, between the proportion of the data up to it and the probability that a distribution gives to that.
-_Avoid_: Kolmogorov-Smirnov statistic, distance
+_Standard term_: Kolmogorov-Smirnov statistic
+_Avoid_: Distance
 
 **Normal**:
 Following the bell curve that is fixed by a mean and a standard deviation. It says nothing about being usual or healthy.
@@ -262,7 +289,8 @@ _Avoid_: Relative risk, which divides proportions
 
 **Difference in chances**:
 How much higher a chance is in one case than in another, in percentage points, averaged over all rows with everything else about them as it is. From 10% to 15% is 5 points, and not 50%. The same odds ratio is a small difference where a chance is near 0% or 100%, and a large one near 50%.
-_Avoid_: Risk difference, marginal effect
+_Standard term_: Risk difference, average marginal effect
+_Avoid_: Marginal effect
 
 **Count**:
 How many times something happened, as one value of an observation: 0, 1, 2 and on. The things that are counted are **events**.
@@ -270,7 +298,7 @@ _Avoid_: Frequency
 
 **Exposure**:
 How long, or how much, a count is about, such as days or kilometers.
-_Avoid_: Offset, person-time
+_Standard term_: Person-time, offset
 
 **Rate**:
 Events for each 1 of exposure, or for each observation when there is no exposure.
@@ -278,11 +306,13 @@ _Avoid_: Using it for a proportion
 
 **Rate ratio**:
 The rate in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
-_Avoid_: Relative risk, incidence rate ratio
+_Standard term_: Incidence rate ratio
+_Avoid_: Relative risk
 
 **Amount**:
 A value above 0 whose differences make sense as factors, such as a cost, a duration or a concentration. High ones mostly vary more than low ones.
-_Avoid_: Skewed variable, positive outcome
+_Standard term_: Positive, right-skewed variable
+_Avoid_: Positive outcome, which sounds like good news
 
 **Mean ratio**:
 The mean in one case divided by that in another, such as between groups or for 1 more of a predictor. 1 is no difference.
@@ -290,7 +320,8 @@ _Avoid_: Fold change, which is mostly about geometric means
 
 **Variation**:
 Of amounts: the standard deviation of rows that are alike in every predictor, with their mean as the unit. 0.5 is a standard deviation of half the mean.
-_Avoid_: Coefficient of variation, and dispersion, which is about counts
+_Standard term_: Coefficient of variation
+_Avoid_: Dispersion, which is about counts
 
 **Hazard**:
 How often an event happens at a moment, among those still waiting. It can go up and down over time.
@@ -302,7 +333,8 @@ _Avoid_: Relative risk, times as fast
 
 **Steady**:
 Of a hazard ratio: the same at every time. Of the odds ratio of a higher category: the same at every step. One that isn't is an average.
-_Avoid_: Proportional hazards, proportional odds, parallel lines
+_Standard term_: Proportional hazards, proportional odds
+_Avoid_: Parallel lines
 
 **Trial**:
 One of the tries that a row is about, which was a **hit** or a miss, such as one of 20 seeds that germinated or not.
@@ -318,7 +350,8 @@ _Avoid_: Cluster, which is a group of rows
 
 **Clumping**:
 How much rates differ between rows that are alike in every predictor: their variance, with the square of their average as the unit. 0 is no clumps, and at 1 their standard deviation is as large as their average. The variance of a count is its average plus clumping times the square of that average.
-_Avoid_: Alpha, theta or size, which are 1 / clumping, dispersion, which is about counts and not rates
+_Standard term_: Alpha of the negative binomial distribution, which is 1 / theta or 1 / size in R
+_Avoid_: Dispersion, which is about counts and not rates
 
 ## Beliefs
 
@@ -328,7 +361,8 @@ _Avoid_: Assumption, guess
 
 **Flat**:
 Of a prior: every value is as likely, for a correlation from -1 to 1. It is a choice like any other, and not the absence of one.
-_Avoid_: Uninformative, objective, no prior
+_Standard term_: Uniform or noninformative prior
+_Avoid_: Objective, no prior
 
 **Posterior**:
 How likely each true value is after seeing the data: the prior, changed by how well each value explains the data.
@@ -350,7 +384,7 @@ _Avoid_: Probability of a difference, odds
 
 **Against**:
 The true value that a test takes for granted, to see how surprising the data then is. Usually 0.
-_Avoid_: Null hypothesis, null value
+_Standard term_: Null hypothesis, null value
 
 **P-value**:
 How often data at least this extreme would turn up if the true value were the one tested against. It is not the chance that there is no difference.
@@ -358,10 +392,12 @@ _Avoid_: Significance, probability of being wrong
 
 **Tail**:
 The direction in which data counts as extreme: greater, less, or both.
-_Avoid_: Side, alternative
+_Standard term_: Alternative hypothesis
+_Avoid_: Side
 
 **Margin**:
 The largest difference that doesn't matter. It comes from the subject, not from the data.
+_Standard term_: Equivalence bounds
 _Avoid_: Tolerance, error margin
 
 **Equivalence**:

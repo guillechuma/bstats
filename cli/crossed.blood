@@ -64,7 +64,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
         finish_pairs(mut r, "Mean difference in ${a.value}", first.name, a.adjust)?
     }
     note_missing(mut r, t.rows - used, "had no `${a.value}`, `${first.name}` or `${second.name}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
-    if two.interaction.p < 0.05 { r.note("depends_on_the_other", "the difference between groups of `${first.name}` is not the same for every `${second.name}`, so the averages in `categories` hide that", "read each answer for its own `${second.name}`") }
+    if two.interaction.p < 0.05 { r.note("depends_on_the_other", "the difference between groups of `${first.name}` is not the same for every `${second.name}`, so the averages of each category hide that", "read each answer for its own `${second.name}`") }
     // In simulations of 4 by 6 groups with 3 values each, 9% had p < 0.05 without any interaction.
     if a.how() is .Welch && least < 8 && two.interaction.df > 6.0 { r.note("small_combinations", "with this many combinations and as few as $least values in one, the p-value of the interaction is somewhat too low", "choose fewer groups with --group, or collect more") }
     if least < most { r.note("different_sizes", "combinations have from $least to $most values, and each one counts equally in the averages", "") }

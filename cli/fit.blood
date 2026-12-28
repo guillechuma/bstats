@@ -299,6 +299,7 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
         r.numbers.push(try { summary(unit, Group { name: "", missing: 0, values: per.clone() })? } catch { e => fail explained(e, "--per") })
     }
     if ys.all({ y => y == 0.0 }) { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is 0 in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
+    group_rates(mut r, a.y, unit, predictors, columns, ys, per)
     let counts = [y.to_u64() for y in ys]
     let ask = Rates { unit, predictors: predictors.to_vec(), i: i.clone(), columns: columns.clone(), ys: ys.clone(), file_rows: file_rows.to_vec() }
     if a.spread is .NegativeBinomial {
@@ -323,6 +324,18 @@ priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
         if m.n < ROWS_EACH * (m.coefficients.len() + 1) { r.note("few_rows", "${m.n} rows are few for ${counted(m.coefficients.len(), "coefficient")}, so part of this can be chance. About $ROWS_EACH rows for each would be better", "use fewer --x columns") }
         note_curved(mut r, ask.predictors, ask.i, ask.columns) { all => (try bstats.PoissonRegression.fit(all, counts, per, spread)).ok() }
     }
+}
+
+/// How often it happened in each group, without a model. The answers only compare them, which doesn't say whether it is a lot.
+priv fn group_rates(mut r: Report, y: str, unit: str, predictors: [Predictor], columns: [Vec<f64>], ys: [f64], per: [f64]) {
+    for p in predictors { if p.category && p.groups.len() <= MOST_GROUPS { for g in 0..p.groups.len() {
+        // The reference group is where all columns are 0.
+        let mine: Vec<u64> = [row for row in 0..ys.len() if (for k in 1..p.groups.len() { if columns[p.first + k - 1][row] == 1.0 { break k } } else { 0u64 }) == g]
+        let (events, exposure) = (bstats.sum([ys[row] for row in mine]), if per.len() > 0 { bstats.sum([per[row] for row in mine]) } else { mine.len().to_f64() })
+        let rate = events / exposure
+        let how = if per.len() > 0 { "in ${short(exposure)} $unit, or ${short(rate)} per unit of $unit" } else { "in ${counted(mine.len(), "row")}, or ${short(rate)} for each" }
+        r.rates.push(GroupRate { says: "${p.name}=${p.groups[g]}: ${events.to_u64()} $y $how", by: p.name.clone(), group: p.groups[g].clone(), n: mine.len(), events: events.to_u64(), exposure: if per.len() > 0 { .Some(exposure) } else { .None }, rate })
+    } } }
 }
 
 /// Hits and trials, before anything is worked out from them.
@@ -437,7 +450,7 @@ priv fn rates_from<M: Fitted + RateModel>(mut r: Report, a: FitArgs, m: M, ask: 
     if events < ROWS_EACH * many { r.note("few_events", "there are only ${counted(events, "event")} for ${counted(many, "coefficient")}. About $ROWS_EACH for each would be better", "use fewer --x columns") }
     note_not_corrected(mut r)
     for (text, xs) in asked(mut r, a, ask.predictors, ask.i, many)? {
-        r.predicted.push(try { Predicted { x: .None, at: text.clone(), rate: .Some(m.rate(xs, a.level)?), of: "${a.y}${if ask.unit != "" { " for each 1 of ${ask.unit}" } else { "" }}" } } catch { e => fail explained(e, "--at") })
+        r.predicted.push(try { Predicted { x: .None, at: text.clone(), rate: .Some(m.rate(xs, a.level)?), of: "${a.y}${if ask.unit != "" { " per unit of ${ask.unit}" } else { "" }}" } } catch { e => fail explained(e, "--at") })
     }
 }
 
