@@ -767,7 +767,7 @@ priv fn as_much_less(a: AverageDifference, b: AverageDifference) -> bool {
     close(a.estimate.value, -b.estimate.value) && close(a.estimate.error ?? 0.0, b.estimate.error ?? 1.0) && close(i.low, -j.high) && close(i.high, -j.low)
 }
 
-test "a difference in chances is that of two proportions, and turns over with them" (seed: u64) {
+test "a difference in chances is that of two proportions, and turns over with them" {
     // With one group for each row, the averages are the proportions themselves.
     let (x, y): (Vec<f64>, Vec<bool>) = ([], [])
     for (group, yes, rows) in [(1.0f64, true, 12u64), (1.0, false, 5), (0.0, true, 9), (0.0, false, 20)] { for _ in 0..rows { x.push(group); y.push(yes) } }
@@ -784,27 +784,46 @@ test "a difference in chances is that of two proportions, and turns over with th
     // Rows of several trials say the same as a row for each.
     let other = ProportionRegression.fit([[1.0, 1.0, 0.0]], [5, 7, 9], [9, 8, 29], .Binomial)?.proportion_difference([[1.0]], [[0.0]])?
     assert close(other.estimate.value, d.estimate.value) && close(other.estimate.interval.low, d.estimate.interval.low) && close(other.estimate.interval.high, d.estimate.interval.high)
+}
 
-    // With another predictor, and with yes and no the other way around.
-    let (columns, ys) = some_grades(seed)
-    let (up, down) = ([Vec.filled<f64>(80, 1.0), columns[1].clone()], [Vec.filled<f64>(80, -0.5), columns[1].clone()])
+test "a difference in chances turns over with yes and no" (seed: u64) {
+    let (columns, ys, up, down) = some_changes(seed)
     let (yes, no) = (LogisticRegression.fit(columns, [v > 1 for v in ys])?, LogisticRegression.fit(columns, [v <= 1 for v in ys])?)
     assert as_much_less(yes.chance_difference(up, down)?, no.chance_difference(up, down)?)
-    // Between categories the chances only move, and an order can be turned around.
-    let (graded, sorted) = (OrderedRegression.fit(columns, ys)?, CategoryRegression.fit(columns, ys)?)
-    let (a, b) = (graded.chance_differences(up, down)?, sorted.chance_differences(up, down)?)
-    assert sum([v.estimate.value for v in a]).abs() < 1.0e-12 && sum([v.estimate.value for v in b]).abs() < 1.0e-12
+}
+
+// Between categories the chances only move.
+test "differences in chances of ordered categories turn around with the order" (seed: u64) {
+    let (columns, ys, up, down) = some_changes(seed)
+    let a = OrderedRegression.fit(columns, ys)?.chance_differences(up, down)?
+    assert sum([v.estimate.value for v in a]).abs() < 1.0e-12
     let from_high = OrderedRegression.fit(columns, [3 - v for v in ys])?.chance_differences(down, up)?
     for k in 0..4 { assert turned_over(a[k], from_high[3 - k]) }
+}
+
+test "differences in chances of categories go with them to another place" (seed: u64) {
+    let (columns, ys, up, down) = some_changes(seed)
+    let b = CategoryRegression.fit(columns, ys)?.chance_differences(up, down)?
+    assert sum([v.estimate.value for v in b]).abs() < 1.0e-12
     let new_place: [u64; 4] = [1, 2, 0, 3]
     let moved = CategoryRegression.fit(columns, [new_place[v] for v in ys])?.chance_differences(down, up)?
     for k in 0..4 { assert turned_over(b[k], moved[new_place[k]]) }
+}
 
-    // Nothing to compare, or not the same rows.
+test "a difference in chances needs two different sets of rows" {
+    let (columns, ys, up, down) = some_changes(1)
+    let (yes, graded) = (LogisticRegression.fit(columns, [v > 1 for v in ys])?, OrderedRegression.fit(columns, ys)?)
     assert code_of(try yes.chance_difference(up, up)) == "no_spread" && code_of(try graded.chance_differences(up, up)) == "no_spread"
     assert code_of(try yes.chance_difference(up, [down[0].clone()])) == "unequal_lengths" && code_of(try yes.chance_difference(up, [[1.0], [2.0]])) == "unequal_lengths"
     assert code_of(try yes.chance_difference([[], []], [[], []])) == "too_few" && code_of(try yes.chance_difference(up, down, 95.0)) == "out_of_range"
     assert code_of(try yes.chance_difference([Vec.filled<f64>(80, std.f64.NAN), columns[1].clone()], down)) == "not_finite"
+}
+
+/// Those below, and what the first predictor is changed to and from.
+priv fn some_changes(seed: u64) -> (Vec<Vec<f64>>, Vec<u64>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let (columns, ys) = some_grades(seed)
+    let (up, down): (Vec<Vec<f64>>, Vec<Vec<f64>>) = ([Vec.filled<f64>(80, 1.0), columns[1].clone()], [Vec.filled<f64>(80, -0.5), columns[1].clone()])
+    (move columns, move ys, move up, move down)
 }
 
 /// Two predictors, and a category from 0 up to 3 that depends on the first.

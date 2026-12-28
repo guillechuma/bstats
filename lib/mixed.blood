@@ -530,6 +530,10 @@ priv fn Layout.fits_all(l: Layout) -> bool {
     last < 1.0e-5 * l.tall.to_f64() || last < 3.0 * before
 }
 
+/// Steps that gain less than this only add digits, and when they no longer become smaller for this many in a row, there are none left to add.
+priv const SO_LITTLE: f64 = 1.0e-6
+priv const MOST_LOST: u64 = 12
+
 /// The same place with another variance inside subjects.
 priv fn inside_of(at: [f64], variance: f64) -> Vec<f64> { [if i == 0 { 0.5 * variance.ln() } else { at[i] } for i in 0..at.len()] }
 
@@ -542,6 +546,8 @@ priv fn Layout.climbed(l: Layout, start: [f64], b: Bent, held: bool = false) -> 
     let (at, many) = (start.to_vec(), start.len())
     let now = l.weighed(l.variances(at), b, b.layers())
     let hold: f64 = 0.0
+    // How little the last step promised to gain at the least, and for how many steps that hasn't become less.
+    let (least, lost): (f64, u64) = (SO_LITTLE, 0)
     for _ in 0..200 {
         let v = l.variances(at)
         // This close to 0, nothing is left inside subjects.
@@ -573,12 +579,14 @@ priv fn Layout.climbed(l: Layout, start: [f64], b: Bent, held: bool = false) -> 
                     moved = true
                     if hold == 0.0 && gain < 1.0e-20 { return (now.surprise[0], Top { variances: l.tidy(at), at, nothing: false }) }
                     hold = if hold < 1.0e-6 { 0.0 } else { hold * 0.1 }
+                    if gain >= SO_LITTLE { least = SO_LITTLE; lost = 0 } else if gain < 0.5 * least { least = gain; lost = 0 } else { lost += 1 }
                     break
                 }
             }
             hold = (hold * 4.0).max(1.0e-4)
         }
-        if !moved { break }
+        // At the top, but rounding turns the steps every way.
+        if !moved || lost > MOST_LOST { break }
     }
     // On its way to 0, and stopped by rounding.
     let v = l.variances(at)

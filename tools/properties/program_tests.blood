@@ -148,7 +148,11 @@ test "the program answers or explains with --bayes for means" {
 }
 
 test "the program answers or explains with --bayes for proportions" {
-    verify.property(seed: 33, trials: 80) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
+    verify.property(seed: 33, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
+}
+
+test "the program answers or explains with --bayes for proportions, a second part" {
+    verify.property(seed: 133, trials: 40) { mut t => let command = BELIEFS[7 + t.pick(3)]; answers(mut t, command) }
 }
 
 test "the program answers or explains with --bayes for relations and rates" {
