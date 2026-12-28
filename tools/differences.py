@@ -73,9 +73,20 @@ def differences(columns, y, these, those, level, ordered=None, starts=None):
 
     def places(sign, k):
         r = np.random.default_rng(k); way = sign * (C.T @ average(beta, k)[1].astype(float)); yield way / np.linalg.norm(way) * edge
-        for _ in range(starts - 1): v = r.normal(size=len(beta)); yield outward(v / np.linalg.norm(v)) * r.uniform(.3, 1)
+        # By turns as the data lets the coefficients go, as the coefficients themselves do, and to around where they are 0. These differ when columns are
+        # almost the same. Some start at the edge itself, because an end there can have next to nothing around it that leads to it.
+        for i in range(starts - 1):
+            v = r.normal(size=len(beta))
+            if i % 3 == 1: v = np.linalg.solve(C, v)
+            if i % 3 == 2: home = np.linalg.solve(C, -beta.astype(float)); v = home / np.linalg.norm(home) + (0 if i == 2 else .3) * v / np.linalg.norm(v)
+            yield outward(v / np.linalg.norm(v)) * (1 if i % 2 == 0 else r.uniform(.3, 1))
 
     def polished(b, k):
+        there = refined(b, k)
+        # Where every chance is 0 or 1 nothing bends, and then all steps are short, also far from the edge.
+        return there if there and abs(2 * float(best - parts(D, y, there[1])[0]) / edge**2 - 1) < 1e-6 else None
+
+    def refined(b, k):
         """Where the likelihood and the average pull in opposite directions, at the edge."""
         l, up, H = parts(D, y, b); g, turn, *_ = average(b, k); force = -(up @ turn) / (turn @ turn)
         for _ in range(60):

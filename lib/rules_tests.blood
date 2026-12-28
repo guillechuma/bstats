@@ -1547,3 +1547,15 @@ test "an estimate with an enormous error has the p-value of its likelihood" {
     let f = r.odds_ratio_test(1)?
     assert (f.p - 0.9999789200412956).abs() < 1.0e-11 && (f.statistic - 0.000026419810261327582).abs() < 1.0e-11
 }
+
+test "an interval of columns that are almost the same is found" {
+    // 7 rows and 4 columns, of which 2 are nearly equal. Far out nothing bends along one direction any more. The answers have 18 digits.
+    let columns: Vec<Vec<f64>> = [
+        [6.0, 6.0, 6.0, 1.0, 5.0, 3.0, 1.0], [5.992306417874815, 5.9817883606723425, 5.738559040049812, 1.002887534493577, 4.669065259199417, 2.4514345785652893, 1.0264311841550526]
+        [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0], [0.0, 0.0, 6.0, 3.0, 0.0, 0.0, 6.0]
+    ]
+    let waits: Vec<f64> = [4.8397820223188335, 21.90394781480846, 0.12022939472680233, 0.2926469280405927, 1.446428703298965, 0.3748430070312443, 0.8749875702141264]
+    let f = CoxRegression.fit(columns, waits, [true, true, true, true, true, true, true])?.hazard_ratio_test(1)?
+    let i = f.estimate.interval
+    assert (f.p - 0.029615579685648475).abs() < 1.0e-11 && (i.high / 0.27176444379688414 - 1.0).abs() < 1.0e-9 && (i.low.ln() + 256.3960248553783).abs() < 1.0e-7
+}

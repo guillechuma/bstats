@@ -679,10 +679,20 @@ priv fn likeliest<O: Outcomes>(across: [Vec<f64>], outcomes: O, move along: Vec<
         let up = [{ let s = Sum.new(); for i in 0..n / apart { let at = i * apart + starts[j]; s.push_product(across[j][at], rows[at].pull) }; s.total() } for j in 0..many]
         let bends = outcomes.bends(across, logs, rows)
         let (step, pull, gain) = bends.climb(up, hold)
+        // Without any bend along some direction there is no telling what a step gains, also when it has long arrived. With a held sum only the place matters,
+        // so then the safe step can tell.
+        let blind = !gain.is_finite()
+        if blind && hold is .Some(_) {
+            bends = outcomes.safe_bends(across, logs, rows)
+            let safe = bends.climb(up, hold)
+            step = safe.0
+            pull = safe.1
+            gain = safe.2
+        }
         let noise = (1.0e-15 * now).max(1.0e-12)
         let stuck = gain <= enough || (gain < noise && gain >= last)
         // Where nothing bends, rounding can hide what Newton's step would gain, but not what the safe one would.
-        let lost = !gain.is_finite() || (stuck && safe_step(across, outcomes, logs, rows, up, hold).1 > noise.max(enough))
+        let lost = !gain.is_finite() || (blind && !stuck) || (stuck && safe_step(across, outcomes, logs, rows, up, hold).1 > noise.max(enough))
         if stuck && !lost {
             // So flat along some direction that it may go on for ever.
             if hold is .None && !ends && bends.too_flat() { if way_out(across, outcomes) is .Some(toward) { fail .Endless { toward } } }
