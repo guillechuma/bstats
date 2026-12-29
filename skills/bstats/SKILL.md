@@ -5,6 +5,8 @@ description: Statistics on a CSV or TSV file with the bstats command. Use to sum
 
 # bstats
 
+Without the `bstats` command, install it first: https://github.com/guillechuma/bstats#install
+
 1. Run `bstats guide quick`, then `bstats guide choose` to match the question to a command. Done when you can name the command and what one row of the data stands for.
 2. Run `bstats describe FILE`. Done when every column you will use is listed with the type, groups and missing values you expect.
 3. Run the command. Pick the method from the question and the summary, before seeing a p-value.

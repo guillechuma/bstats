@@ -24,7 +24,7 @@ note: 11 rows had no `body_mass_g` or no `sex`
 
 ## Install
 
-There are no ready-made downloads yet. [Install Blood](https://github.com/anomalyco/blood#get-started), and then:
+There are no ready-made downloads yet, and it has only been tested on Linux. [Install Blood](https://github.com/anomalyco/blood#get-started), and then:
 
 ```sh
 git clone https://github.com/guillechuma/bstats
@@ -49,6 +49,7 @@ Good to know:
 - Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` count as missing. Those rows are left out, and a note says how many. Any other text among numbers is
   an error, so a typing mistake can't change the answer unnoticed.
 - Unless you ask for something else, groups are compared with Welch's t-test, intervals are 95% ones, and p-values of several pairs are corrected by Holm's method.
+  `--method`, `--level` and `--adjust` change that.
 - Read the notes. They say what could mislead, and often what to do about it.
 
 ## What it can answer
@@ -101,7 +102,7 @@ so it always matches the version you have:
 | See how it is worked out | `bstats guide methods` |
 | Find the standard name for a word used here | `bstats guide terms` |
 
-There is also a [skill](skills/bstats/SKILL.md) that agents can load.
+There is also a [skill](skills/bstats/SKILL.md), which tells an agent when to use bstats and how. For Claude Code, copy the folder `skills/bstats` to `~/.claude/skills`.
 
 ## The library
 
@@ -138,8 +139,8 @@ bstats.bootstrap(xs) { s => my_statistic(s) }?        // an interval for anythin
 ## Is it right?
 
 Results are compared with R, SciPy and statsmodels, with the certified values of NIST, and with exact answers worked out with many
-more digits. That is more than 125,000 comparisons, on real data and on random data made to be awkward. To repeat them, which needs
-[uv](https://docs.astral.sh/uv/) and Docker:
+more digits. That is more than 125,000 comparisons, on real data and on random data made to be awkward. To repeat them, which takes 7
+minutes and needs [uv](https://docs.astral.sh/uv/) and Docker:
 
 ```sh
 uv run tools/verify/run.py
@@ -167,7 +168,9 @@ The whole time to read a file with 9 columns and answer, on an Intel i7-12700:
 - `fit --several` is the heaviest: 48 seconds and 5 GB for 100,000 rows with 20 columns. A million rows with that many can need more memory than there is.
 - Answers that are worked out at the same time take about 4 GB together at most, so large files do fewer at once.
 - `compare` takes up to 12 groups pair by pair, and `crosstab` up to 50 categories.
-- There are no models yet for repeated amounts or repeated waits, and no plots.
+- Not every option goes with every kind of y yet. `--subject` doesn't take ordered categories, kinds without an order, amounts or waits, for example. An error says
+  so, and [docs/design.md](docs/design.md#not-here-yet) has the whole list.
+- There are no plots.
 
 ## Working on it
 

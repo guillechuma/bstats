@@ -34,11 +34,17 @@ The papers and books behind each method. `bstats guide methods` says how each on
 | Interval for a difference | Newcombe (1998), Interval estimation for the difference between independent proportions: comparison of eleven methods. *Statistics in Medicine* 17, 873–890. [doi](https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917:8%3C873::AID-SIM779%3E3.0.CO;2-I) |
 | McNemar's test with a mid-p value | Fagerland, Lydersen and Laake (2013), The McNemar test for binary matched-pairs data: mid-p and asymptotic are better than exact conditional. *BMC Medical Research Methodology* 13, 91. [doi](https://doi.org/10.1186/1471-2288-13-91) |
 | Interval for a change in a proportion | Tango (1998), Equivalence test and confidence interval for the difference in proportions for the paired-sample design. *Statistics in Medicine* 17, 891–908. [doi](https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917:8%3C891::AID-SIM780%3E3.0.CO;2-B) |
+| Chi-squared test | Pearson (1900), On the criterion that a given system of deviations from the probable in the case of a correlated system of variables is such that it can be reasonably supposed to have arisen from random sampling. *Philosophical Magazine* 50, 157–175. [doi](https://doi.org/10.1080/14786440009463897) |
+| Fisher's exact test | Fisher (1935), The logic of inductive inference. *Journal of the Royal Statistical Society* 98, 39. [doi](https://doi.org/10.2307/2342435) |
 
 ## Regression
 
 | Method | Source |
 |---|---|
+| Interval for a correlation | Fisher (1921), On the "probable error" of a coefficient of correlation deduced from a small sample. *Metron* 1, 3–32 |
+| Logistic regression | Cox (1958), The regression analysis of binary sequences. *Journal of the Royal Statistical Society B* 20, 215–232. [doi](https://doi.org/10.1111/j.2517-6161.1958.tb00292.x) |
+| Counts, trials and amounts (generalized linear models) | Nelder and Wedderburn (1972), Generalized linear models. *Journal of the Royal Statistical Society A* 135, 370. [doi](https://doi.org/10.2307/2344614) |
+| Several categories, and McFadden's R² | McFadden (1974), Conditional logit analysis of qualitative choice behavior. In Zarembka (editor), *Frontiers in Econometrics*, 105–142. Academic Press |
 | Curves | Harrell (2015), *Regression Modeling Strategies*, 2nd edition. Springer. [doi](https://doi.org/10.1007/978-3-319-19425-7) |
 | Counts and trials that measure their own spread | Wedderburn (1974), Quasi-likelihood functions, generalized linear models, and the Gauss-Newton method. *Biometrika* 61, 439–447. [doi](https://doi.org/10.1093/biomet/61.3.439) |
 | Negative binomial regression | Lawless (1987), Negative binomial and mixed Poisson regression. *Canadian Journal of Statistics* 15, 209–225. [doi](https://doi.org/10.2307/3314912) |
@@ -77,6 +83,7 @@ The papers and books behind each method. `bstats guide methods` says how each on
 |---|---|
 | Quantiles (type 7) | Hyndman and Fan (1996), Sample quantiles in statistical packages. *The American Statistician* 50, 361–365. [doi](https://doi.org/10.1080/00031305.1996.10473566) |
 | Width of bins | Freedman and Diaconis (1981), On the histogram as a density estimator: L2 theory. *Zeitschrift für Wahrscheinlichkeitstheorie und verwandte Gebiete* 57, 453–476. [doi](https://doi.org/10.1007/bf01025868) |
+| Width of a smooth curve | Silverman (1986), *Density Estimation for Statistics and Data Analysis*. Chapman and Hall. [doi](https://doi.org/10.1201/9781315140919) |
 | Normality | Shapiro and Wilk (1965), An analysis of variance test for normality (complete samples). *Biometrika* 52, 591–611. [doi](https://doi.org/10.1093/biomet/52.3-4.591). The version here: Royston (1995), Remark AS R94. *Applied Statistics* 44, 547. [doi](https://doi.org/10.2307/2986146) |
 | Equal spreads | Brown and Forsythe (1974), Robust tests for the equality of variances. *Journal of the American Statistical Association* 69, 364–367. [doi](https://doi.org/10.1080/01621459.1974.10482955) |
 | Correction for several comparisons | Holm (1979), A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics* 6, 65–70 |

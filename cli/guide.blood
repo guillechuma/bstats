@@ -30,7 +30,7 @@ Say how large the difference is and how sure that is, not only whether p is low.
 "Males are 683 g heavier on average (95% interval 526 to 841)".
 
 Data needs one row per observation and a header. Only `paired`, `repeated` and `fit --subject` take several rows for one subject, so choose one of
-them when there are more, or keep one row for each, for example with `--where event=death`. Every command takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
+them when there are more, or keep one row for each, for example with `--where event=death`. Every command that reads a file takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
 needed value are left out and counted. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
 
@@ -43,7 +43,7 @@ priv const CHOOSE: str = """
 | Question | Command |
 |---|---|
 | What is in this file? | `describe FILE` |
-| The same for some of the rows only? | add `--where "sex=male"` or `--where "age>=60"` to any command |
+| The same for some of the rows only? | add `--where "sex=male"` or `--where "age>=60"` to any command that reads a file |
 | What is typical for each group? | `describe FILE --column mass --by sex` |
 | What do its values look like? What are the lowest 5%? | add `--histogram`, `--density` for a smooth curve, or `--quantile 0.05` |
 | What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
@@ -191,6 +191,7 @@ priv const REPORTS: str = """
 | `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
 | `changed` | From `paired --is`: how many `gained` the value, how many `lost` it, and out of how many |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
+| `words` | The columns of text: how many `distinct` values each has, and the most `common` ones with their number of `rows` |
 | `resembles` | From `resemble`: each distribution with its `parameters`, the best first. `aic_difference` is how much worse it is than the best, and below 2 that says little. `gap` is the largest difference between the proportion of the data up to a value and the probability of that. `look_up` is the command for its probabilities |
 | `mixture` | From `mixture`: `groups` with their `share`, `mean` and `sd`, from low to high. `most_probable` goes through the values from low to high and says which group is most probable up to `to`. `mixed_up` is the proportion that this puts in the wrong group. `compared` has every number of groups with its `bic_difference` from the best: below 2 says little, above 10 a lot |
 | `answers[].says` | The answer as a sentence |
@@ -199,6 +200,7 @@ priv const REPORTS: str = """
 | `answers[].estimate` | The `value`, its standard `error`, and the `interval` at its `level` |
 | `answers[].p` | Only there when something was tested. How often chance alone gives a result at least this extreme, if the true value is `against` |
 | `answers[].p_adjusted` | The same, corrected for the number of comparisons. Use this one when it is there |
+| `answers[].statistic`, `df`, `tail` | What `p` comes from: the test statistic, its degrees of freedom when it has them, and which direction counts as extreme (`two_sided`, `greater` or `less`) |
 | `answers[].effect` | The size without units, as its name and value, such as `{"hedges_g":0.93}`. See below |
 | `answers[].equivalence` | With `--margin`: a low `p` means that the difference is smaller than the `margin` either way. Use its `p_adjusted` when it is there. `interval` is the one that has to lie within the margin |
 | `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the group, or the value, of the other one that it is about |
@@ -222,11 +224,12 @@ priv const REPORTS: str = """
 | `mixed` | From `fit --subject`. `subjects` has, for each of those columns, how many there are (`count`), the standard deviation between them (`sd`), and which `share` of what the columns leave that is (intraclass correlation). `slopes` has how much what x does differs, and `with_base`, its correlation with how high they are at the mean of x. `residual_sd` is what still differs inside them. `r_squared` is for the columns alone, `r_squared_with_subjects` for both |
 | `mixed_ratio` | From `fit --subject` with `--is`, `--counts` or `--of`. How many subjects (`count`), the standard deviation of their own log odds or log rates (`sd`), and `apart`: how many times higher the odds or rate of one is than of another that is alike in the columns, in half of all pairs. `dispersion` is how many times as much rows of the same subject vary as independent events or trials would |
 | `binomial` | From `fit --of`. All `hits` and `trials`, and `dispersion`: how many times as much rows vary as they would with independent trials |
-| `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
+| `waits` | From `survival` for each group, and from `fit --event` for all rows. `events` is to how many it happened, `expected` how many that would be if all groups had the same hazard, and `longest` how long anyone was seen. `median` is the time by which half had it, with its `median_interval`, and is missing when fewer did. `waiting` has the `proportion` still waiting after each `--at`, `average` the average wait up to `--until`, and `curve` every time it happened, with the proportion `remaining` |
 | `cox` | From `fit --event`. How many `events`, and `concordance`: how often the one with the higher hazard had it first, with 0.5 for guessing |
 | `predicted` | From `fit --at`. `mean` is where the average y is, and `next` where a single one is. `--amounts` only has the `mean`, because single values depend on their distribution, which it doesn't assume. With `--is` there is `chance`, with `--ordered` and `--several` the `chances` of every category, with `--of` the `proportion`, with `--counts` the average count as `rate`, and with `--event` the chance of still `waiting` after each `--after` |
 | `plan` | From `power`. `n` is for each group, `total` for all, and `detectable` the smallest differences that reach the power. `events` is how many events `survival` expects |
-| `notes` | What was left out, and what could mislead |
+| `notes` | What was left out, and what could mislead. Each has a `code` that stays the same, a `message`, and often what to `suggest` |
+| `errors` | Instead of all this when `ok` is `false`: a `code`, where it went wrong (`at`), a `message`, and often what to `suggest` |
 
 An end of an interval that is `null` is open: a one-sided test only limits one side, and an odds ratio has no
 upper limit when a count is 0. The time for half has none when it could still be later than anyone was seen. An odds ratio is for the first column, first row against second. For odds

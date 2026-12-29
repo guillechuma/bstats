@@ -7,8 +7,8 @@ To answer a question about data, follow `skills/bstats/SKILL.md`. To change the 
 blood test                                               # all tests, about 80 seconds, or less when little changed. -k TEXT for some
 blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
-uv run tools/verify/run.py                               # against R, Python and NIST, 2 minutes. Needs Docker
-uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 7 minutes
+uv run tools/verify/run.py                               # against R, Python and NIST, 7 minutes. Needs Docker
+uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 18 minutes
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -24,7 +24,8 @@ Each file uses only those above it.
 ## Rules
 
 - **One word for each idea.** Names, docs and output use the terms in `GLOSSARY.md`. Read it before naming something, and add a term there when its meaning is settled, with its standard term. That goes in brackets in help texts, and in `TERMS` in `cli/guide.blood`.
-- **The library is pure.** `caps: []` stays empty. Files, printing and advice in words belong in `cli/`.
+- **The library is pure**, and stays on one core. `caps: []` stays empty. Files, printing and advice in words belong in `cli/`, and so does working out several answers at
+  the same time (`cli/ready.blood`, with a limit on memory).
 - **No NaN as an answer.** Fail with a `bstats.Error` that carries the numbers.
 - **Changes come from `changes`.** Subtracting decimals directly hides ties and turns rounding into spread.
 - **Small tails stay exact.** Use `sf` or the smaller side of `Tails`. `1 - cdf` is 0 below about 1e-16.
