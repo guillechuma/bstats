@@ -14,3 +14,6 @@ jobs:
       - run: blood lint
       - run: blood build bstats_cli.main -o target/bstats
       - run: blood test
+        env:
+          # The slowest tests take 20 seconds on a fast computer, and the usual limit is 30.
+          BLOOD_TEST_TIMEOUT_MS: 120000
