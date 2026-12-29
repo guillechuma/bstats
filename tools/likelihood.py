@@ -108,6 +108,13 @@ class Clumps(Counts):
 
     def known(self, X, a, start, beta):
         """The best coefficients for one clumping."""
+        first = self.whole(X, beta, a, start)[0] if len(beta) else 0
+        try: found = self.straight(X, a, start, beta)
+        except np.linalg.LinAlgError: return self.careful(X, a, start, beta)
+        # Straight steps can jump to where the numbers are too large, and stay there.
+        return found if not len(beta) or self.whole(X, found, a, start)[0] >= first - 1e-6 * abs(first) else self.careful(X, a, start, beta)
+
+    def straight(self, X, a, start, beta):
         for _ in range(100 if len(beta) else 0):
             now, up, bends = self.whole(X, beta, a, start)
             step, part = np.linalg.solve(bends[:-1, :-1], up[:-1]), 1.0
@@ -115,6 +122,20 @@ class Clumps(Counts):
             while part > 1e-6 and gain > 1e-9 and not self.whole(X, beta + part * step, a, start)[0] >= now: part /= 2
             beta = beta + part * step
             if gain < 1e-18: break
+        return beta
+
+    def careful(self, X, a, start, beta):
+        """The same with steps that only go up (Levenberg and Marquardt). For one clumping there is one top, so they get there from anywhere."""
+        calm, (now, up, bends) = 1.0, self.whole(X, beta, a, start)
+        for _ in range(3000):
+            step = np.linalg.solve(bends[:-1, :-1] + calm * np.eye(len(beta)), up[:-1])
+            there = self.whole(X, beta + step, a, start)
+            if there[0] >= now:
+                beta, (now, up, bends), calm = beta + step, there, calm / 10
+                if up[:-1] @ step < 1e-18: break
+            else:
+                calm *= 10
+                if calm > 1e40: break
         return beta
 
     def search(self, X, start, near=None):

@@ -312,7 +312,7 @@ for i,c in C.items():
         F1=m.mpf(f.numerator)/f.denominator; d1,d2=k-1,N-k; judge(i,"pooled.p",m.betainc(m.mpf(d2)/2,m.mpf(d1)/2,0,d2/(d2+d1*F1),regularized=True))
     if c["kind"]=="times" and len(c["groups"])>2:
         g=[[F(v) for v in z] for z in c["groups"]]; k,n=len(g),len(g[0]); cm=[sum(z)/n for z in g]; rm_=[sum(z[s] for z in g)/k for s in range(n)]; gm=sum(cm)/k; sb=n*sum((u-gm)**2 for u in cm); E=[[g[j][s]-cm[j]-rm_[s]+gm for s in range(n)] for j in range(k)]; sw=sum(v*v for z in E for v in z); S=[[sum(p*q for p,q in zip(a,b)) for b in E] for a in E]; ep=sum(S[j][j] for j in range(k))**2/((k-1)*sum(v*v for z in S for v in z)); f=sb/sw*(n-1); judge(i,"rm.stat",f); judge(i,"rm.df",(k-1)*ep); judge(i,"rm.df2",(k-1)*(n-1)*ep)
-        if n<=15: F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
+        F1,d1,d2=[m.mpf(v.numerator)/v.denominator for v in (f,(k-1)*ep,(k-1)*(n-1)*ep)]; judge(i,"rm.p",m.betainc(d2/2,d1/2,0,d2/(d2+d1*F1),regularized=True))
 for c,v in zip(moved,moves):
     for k,x in v.items(): judge(c["id"],k,x)
 libs=["bstats","scipy","statsmodels","pingouin","R","afex/car"]

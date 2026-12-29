@@ -52,6 +52,9 @@ for case in load("bstats"):
         if e == "paired no_spread" and len({Fraction(u) - Fraction(v) for u, v in zip(*lists[i])}) == 1: continue
         # And that don't differ at all.
         if e == "signed no_spread" and lists[i][0] == lists[i][1]: continue
+        # A model that goes through every row leaves only rounding to judge its errors by. exact.py says how little: less than 1e-20.
+        spread = [exact.get(i, {}).get(f"exact|{m}.dispersion") for m in ("cnt", "tri")]
+        if re.match(r"((cnt|tri)\..* )?no_spread$", e) and any(v is not None and v < 1e-20 for v in spread): continue
         failed[e] += 1
     outside = collections.defaultdict(dict)
     for source in (exact.get(i, {}), python[i], r[i] or {}):
