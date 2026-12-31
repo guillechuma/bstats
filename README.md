@@ -18,7 +18,7 @@ note: 11 rows had no `body_mass_g` or no `sex`
 ```
 
 > [!NOTE]
-> Blood is at an early stage and can change between releases. This version of bstats needs Blood 0.0.26.
+> Blood is at an early stage and can change between releases. This version of bstats needs Blood 0.0.28.
 
 [Install](#install) · [Start with your own file](#start-with-your-own-file) · [What it can answer](#what-it-can-answer) · [For agents](#for-agents) · [The library](#the-library) · [Is it right?](#is-it-right) · [Speed and limits](#speed-and-limits)
 

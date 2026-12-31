@@ -1,4 +1,4 @@
 Workspace {
     members: ["lib", "cli", "tools/verify/runner", "tools/properties"]
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
 }
