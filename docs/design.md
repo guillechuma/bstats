@@ -226,6 +226,11 @@ on one, because whoever calls it knows better what else is running.
 Each answer that is being worked out needs a copy of the columns. For a million rows with 20 of them, 20 at once took 21 seconds and 13 GB, and 4 took
 23 seconds and 5 GB. So how many run together depends on the size of the data, up to about 4 GB (`at_once` in `cli/ready.blood`).
 
+| With 20 columns | 100,000 rows | 1,000,000 rows |
+|---|---|---|
+| `fit --is` | 1.8 s, 1.3 GB | 22 s, 5 GB |
+| `fit --several` | 48 s, 5 GB | can need more memory than there is |
+
 ## Not here yet
 
 The program says so when options don't go together.

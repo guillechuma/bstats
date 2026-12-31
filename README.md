@@ -1,10 +1,15 @@
 # bstats
 
-**Ask a question about a CSV file, and get an answer you can check.**
+**General-purpose statistics from the command line, with answers you can check.**
 
-bstats is a statistics program for people and AI agents, and a library to build your own with. An answer gives the size of a
-difference and how sure that is, not only a p-value. It names the method, and says which rows were left out. It is written in
+bstats covers the usual tests, regression, mixed models, survival analysis, Bayesian answers and sample sizes, for any CSV or TSV
+file. It is one program for people and AI agents, and a library to build your own with, written in
 [Blood](https://github.com/anomalyco/blood).
+
+- **Answers in sentences.** They give the size of a difference and how sure that is, not only a p-value, and name the method.
+- **Nothing silent.** Notes say which rows were left out, and what could mislead.
+- **Checked from outside.** More than 125,000 comparisons with R, SciPy, statsmodels and the certified values of NIST. [You can repeat them](#is-it-right).
+- **Small and fast.** Once built, it is one program of 5 MB that needs no R or Python. It compares groups in a million rows in under a second.
 
 ```console
 $ bstats compare examples/penguins.csv --value body_mass_g --by sex
@@ -87,6 +92,7 @@ $ bstats fit examples/relief.csv --y relief --is full --x treatment --x age --re
 ...
 Chance of relief=full by treatment, tablet minus placebo, averaged over all 90 rows: 53% against 23.3%, a difference of
 29.7 percentage points (95% interval 5.7 to 51.6)
+...
 ```
 
 ## For agents
@@ -164,13 +170,13 @@ The whole time to read a file with 9 columns and answer, on an Intel i7-12700:
 
 - Models work out their answers on several cores. Everything else uses one, and so does the library.
 - The whole file is read into memory, and has to be smaller than 4 GB.
-- Models need more memory and time with more columns. `fit --is` with 20 takes 1.8 seconds and 1.3 GB for 100,000 rows, and 22 seconds and 5 GB for a million.
-- `fit --several` is the heaviest: 48 seconds and 5 GB for 100,000 rows with 20 columns. A million rows with that many can need more memory than there is.
-- Answers that are worked out at the same time take about 4 GB together at most, so large files do fewer at once.
+- Models need more memory and time with more columns: up to 5 GB for a million rows with 20 of them, and more for `fit --several`.
+  [docs/design.md](docs/design.md#speed) has the numbers.
 - `compare` takes up to 12 groups pair by pair, and `crosstab` up to 50 categories.
 - Not every option goes with every kind of y yet. `--subject` doesn't take ordered categories, kinds without an order, amounts or waits, for example. An error says
   so, and [docs/design.md](docs/design.md#not-here-yet) has the whole list.
-- There are no plots.
+- There are no plots, no time series or forecasts, and nothing that groups or sums up many columns, such as clustering or principal components.
+- It doesn't prepare data, other than choosing rows with `--where`: joining files and working out new columns is for another tool.
 
 ## Working on it
 
