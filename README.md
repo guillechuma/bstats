@@ -118,7 +118,7 @@ There is also a [skill](skills/bstats/SKILL.md), which tells an agent when to us
 The statistics behind the program can be used in other Blood programs. The library can't touch files or the network. Add it to `package.blood`:
 
 ```blood
-Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.0", path: "lib" }, caps: [] }
+Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.1", path: "lib" }, caps: [] }
 ```
 
 Then run `blood pkg lock`, which notes the exact version in `package.lock`.

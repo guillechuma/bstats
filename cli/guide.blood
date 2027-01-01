@@ -479,7 +479,7 @@ priv const LIBRARY: str = """
 
 Everything here is also a library without any access to files or the network. In `package.blood`, and then `blood pkg lock`:
 
-    Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.0", path: "lib" }, caps: [] }
+    Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.1", path: "lib" }, caps: [] }
 
     let f = bstats.welch_test(a, b, tail: .Greater)?
     f.estimate.interval.low
