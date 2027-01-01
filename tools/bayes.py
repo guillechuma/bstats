@@ -107,7 +107,11 @@ def flat(a, b=None):
                 z = mp.sinh(w)
                 return t_dense(z, k - 1) * mp.cosh(w) * t_tail(sign * (off + other * z) / se, n - 1)
             middle = mp.asinh(-off / other)
-            return mp.quad(f, pieces([-80, -40, -20, -10, -5, -2, -1, -.3, 0, .3, 1, 2, 5, 10, 20, 40, 80] + [middle + j for j in (-1, -.3, -.1, 0, .1, .3, 1)]))
+            # Far from the middle, most of it is where both means are off, somewhere between 0 and `middle`.
+            places = pieces([-80, -40, -20, -10, -5, -2, -1, -.3, 0, .3, 1, 2, 5, 10, 20, 40, 80] + [middle * j / 16 for j in range(1, 16)] + [middle + j for j in (-1, -.3, -.1, 0, .1, .3, 1)])
+            # `quad` stops at an error of 1e-30, however small the answer is, so the highest place counts as 1.
+            most = max(f(w) for w in places)
+            return most * mp.quad(lambda w: f(w) / most, places)
         return side(-1), side(1)
     return tails
 
@@ -184,7 +188,10 @@ def mean_case(name, a, b=None, width=None, level=0.95, against=0.0, margin=1.0):
     factor, tails = cauchy(d, width) if width else (None, flat(a, b))
     at = d[0] if width else d[0] + mp.mpf(against)
     shift = against if width else 0.0
-    around = summary(tails, level, at, se, 0.0 if width else against, margin)
+    # With a prior far narrower than the error, the answer is about as wide as the prior, and around 0.
+    spread = width * mp.sqrt(d[2] / d[3]) if width else se
+    step, at = (spread, 0.0) if spread < se / 100 else (se, at)
+    around = summary(tails, level, at, step, 0.0 if width else against, margin)
     return {"name": name, "a": a, "b": b or [], "width": width, "level": level, "against": against, "margin": margin, "factor": factor, "want": [v + shift if i < 3 else v for i, v in enumerate(around)]}
 
 
@@ -265,14 +272,15 @@ def corrected(tails, at, p, step):
     return at - ((low - p) if p <= .5 else (1 - p - high)) * step / (more - low)
 
 
-def looked(mine, tails, level, against, margin, step, share=0):
+def looked(mine, tails, level, against, margin, step, share=0, number=float):
     """What `summary` gives, for places close to the ones in `mine`. Each is moved by `step`, or by `share` of itself when that is more: a ratio can go
     from thousandths to billions."""
     moved = lambda key, p: corrected(tails, mine[key], p, max(step, share * abs(mine[key])))
     out = (1 - level) / 2
     low, high = tails(against)
     if margin is None: return dict(median=moved("median", .5), low=moved("low", out), high=moved("high", 1 - out), above=high, below=low)
-    (under, more), (less, over) = tails(against - margin), tails(against + margin)
+    # Far from 0 the two ends need a `number` with more digits than usual.
+    (under, more), (less, over) = tails(number(against) - number(margin)), tails(number(against) + number(margin))
     # From the side where both are smaller, which has more digits.
     near = less - under if less < more else more - over
     return dict(median=moved("median", .5), low=moved("low", out), high=moved("high", 1 - out), above=high, below=low, over=over, under=under, within=near)

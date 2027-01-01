@@ -51,7 +51,9 @@ def tried(c):
 def shared(c):
     # Rows of the same subjects, on all rows at once. The search starts at up to 200 places, and where bstats ended: whichever top is higher counts.
     b=B[c["id"]]; near=None if c["name"] else [b["lme.sd"],*(b[f"lme.s{j}.sd"] for j in range(len(c["counts"])))]
-    k=len(c["groups"]); o=levels.mixed(c["groups"],c["a"],[(g,[int(v) for v in c["name"]] if j==0 else []) for j,g in enumerate(c["counts"])],c["level"],c["tail"],c["b"],[k-2,k-1] if k>1 else [],c["q"],near=near)
+    k=len(c["groups"])
+    try: o=levels.mixed(c["groups"],c["a"],[(g,[int(v) for v in c["name"]] if j==0 else []) for j,g in enumerate(c["counts"])],c["level"],c["tail"],c["b"],[k-2,k-1] if k>1 else [],c["q"],near=near)
+    except ArithmeticError as e: raise ArithmeticError(f"{c['id']}: bstats has an answer, and there is none: {e}")
     se=lambda n:n[:-5]+"se" if n.endswith(".error") else n; return {se(n):v for n,v in o.items() if k>1 or not n.startswith("all.")}
 def refused(c):
     # Why bstats gave no mixed model: every row its own subject, nothing left inside them, two kinds that say the same, variances that can't be told apart,
@@ -117,7 +119,7 @@ def belief(c):
         return {**{k:x+base if k in("median","low","high") else x for k,x in o.items()},**({"factor":ln/math.log(10)} if ln is not None else {})}
     if c["kind"]=="beliefs":
         a,b,at=c["a"],c["b"] or None,c["against"]; d=bayes.distance(a,b,at); se=float(m.sqrt(d[2]/d[3]/d[1]))
-        if q[0]==0: tails=bayes.fast_flat(a,b) if b else (lambda t: lambda x:tuple(map(float,t(x))))(bayes.flat(a)); return bayes.looked(v,tails,lv,at,q[1],se*1e-3)
+        if q[0]==0: tails=bayes.fast_flat(a,b) if b else (lambda t: lambda x:tuple(map(float,t(x))))(bayes.flat(a)); return bayes.looked(v,tails,lv,at,q[1],se*1e-3,number=float if b else m.mpf)
         # Counted from what it is tested against, as the reference does.
         near={k:x-at if k in("median","low","high") else x for k,x in v.items()}; ln,tails=bayes.cauchy(d,q[0]); o=bayes.looked(near,tails,lv,0.0,q[1],se*1e-3)
         return {**{k:x+at if k in("median","low","high") else x for k,x in o.items()},"factor":ln/math.log(10)}

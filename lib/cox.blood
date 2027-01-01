@@ -379,7 +379,7 @@ pub fn CoxRegression.waiting_at(r: CoxRegression, time: f64, xs: [f64], level: f
     let (longest, open) = r.ends[at]
     if !(time >= sets.times[start].at) || (time > longest && open) { fail .OutOfRange { name: "time", value: time, low: sets.times[start].at, high: longest } }
     let logs = r.model.best.logs.view_of()
-    let place = r.model.place_of([], [xs[j] - r.model.means[j] for j in 0..xs.len()])
+    let place = r.model.place_of([], away_from(xs, r.model.means, r.model.rests))
     let log = dot(place, r.model.best.along)
     let sums = sets.sums(logs) { _ => 1.0 }
     let steps: Vec<f64> = []

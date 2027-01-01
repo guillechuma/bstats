@@ -71,7 +71,7 @@ pub fn GammaRegression.fit(columns: [Vec<f64>], values: [f64]) -> GammaRegressio
     let away = [std.f64.expm1(ys[i].log - model.best.logs[i]) for i in 0..n]
     let left = squares(away)
     // What is left when the means are the values is only rounding.
-    let dispersion = if left <= std.f64.pow(64.0 * std.f64.EPSILON, 2.0) * n.to_f64() { 0.0 } else { left / df }
+    let dispersion = if left <= std.f64.pow(model.rounding(), 2.0) * n.to_f64() { 0.0 } else { left / df }
     model.dispersion = dispersion
     model.df = .Some(df)
     let level = mean.ln()

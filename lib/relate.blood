@@ -143,6 +143,10 @@ pub fn Line.fit(xs: [f64], ys: [f64]) -> Line fails { Error } {
     if c.xx <= 0.0 { fail .NoSpread }
     let slope = c.xy / c.xx
     let left = c.left_over(xs, ys)
+    // What is left of an exact relation is only rounding, as in [[Regression.fit]].
+    let size = slope.abs() * (c.mean_x.abs() + (c.xx / c.n.to_f64()).sqrt())
+    for y in ys { size = size.max(y.abs()) }
+    if left <= std.f64.pow(8.0 * std.f64.EPSILON * size, 2.0) * c.n.to_f64() { left = 0.0 }
     Line {
         slope, intercept: (c.mean_y - slope * c.mean_x) + (c.rest_y - slope * c.rest_x), residual_sd: (left / (c.n - 2).to_f64()).sqrt()
         r_squared: if c.yy > 0.0 { (1.0 - left / c.yy).max(0.0) } else { 0.0 }

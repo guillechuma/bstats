@@ -113,7 +113,7 @@ pub fn ProportionRegression.fit(columns: [Vec<f64>], hits: [u64], trials: [u64],
         if r.bend > 0.0 { off.push(r.pull / r.bend * r.pull) }
     }
     // What is left when the chances are the proportions is only rounding.
-    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + level.abs()), 2.0) * (all + others)
+    let least = std.f64.pow(model.rounding(), 2.0) * (all + others)
     let dispersion = if off.total() <= least { 0.0 } else { off.total() / df }
     if spread is .Measured {
         model.dispersion = dispersion

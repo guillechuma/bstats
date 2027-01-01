@@ -166,6 +166,8 @@ struct Likelihood<O> {
     coefficients: Vec<f64>
     intercept: f64
     means: Vec<f64>
+    /// What rounding took from each mean, for [[away_from]].
+    rests: Vec<f64>
     /// The logs that the outcomes start from, where all predictors are at their means.
     levels: Vec<f64>
     /// The predictors around their means, as they add to the logs.
@@ -194,7 +196,7 @@ fn Likelihood.fit<O: Outcomes>(columns: [Vec<f64>], move outcomes: O, level: f64
         if c.len() != n { fail .UnequalLengths { left: c.len(), right: n } }
         check(c, many + 2)?
     }
-    let (centered, means, noise) = around_means(columns)?
+    let (centered, means, rests, noise) = around_means(columns)?
     let wide: Vec<Vec<f64>> = []
     for c in move centered { for w in move outcomes.widen(c) { wide.push(w) } }
     let shape = shape_of(wide, outcomes, noise)?
@@ -222,7 +224,7 @@ fn Likelihood.fit<O: Outcomes>(columns: [Vec<f64>], move outcomes: O, level: f64
     let start = Sum.new()
     if lead > 0 { start.push(times[0]) }
     if wide.len() == many { for j in 0..many { start.push_product(-coefficients[j], means[j]) } }
-    Likelihood { coefficients, intercept: start.total(), means, levels: times.view_of()[..lead].to_vec(), columns: wide, outcomes: move outcomes, shape, best, alone, others, beside }
+    Likelihood { coefficients, intercept: start.total(), means, rests, levels: times.view_of()[..lead].to_vec(), columns: wide, outcomes: move outcomes, shape, best, alone, others, beside }
 }
 
 /// The predictor that moves the logs most in this direction.
@@ -245,6 +247,9 @@ priv fn shape_of<O: Outcomes>(wide: [Vec<f64>], outcomes: O, noise: f64) -> Orth
     let lead = outcomes.lead()
     Orthogonal.from_columns(outcomes.front(), noise)?.with(wide, noise) catch { Error.Redundant { at } => fail .Redundant { at: std.num.max(at, lead) - lead }, e => fail e }
 }
+
+/// How much rounding there can be in the log of a row, which adds up parts that can be far larger than the log itself.
+fn Likelihood.rounding<O: Outcomes>(r: Likelihood<O>) -> f64 { let far: f64 = 0.0; for v in r.best.logs { far = far.max(v.abs()) }; 64.0 * std.f64.EPSILON * (1.0 + far) }
 
 /// The share of the surprise that the predictors take away.
 fn Likelihood.eased<O: Outcomes>(r: Likelihood<O>) -> f64 { if r.alone > 0.0 { (1.0 - r.best.surprise() / r.alone).max(0.0) } else { 0.0 } }
@@ -282,7 +287,7 @@ fn Likelihood.log_at<O: Outcomes>(r: Likelihood<O>, xs: [f64], level: f64) -> Es
 priv fn Likelihood.spot<O: Outcomes>(r: Likelihood<O>, xs: [f64]) -> Vec<f64> fails { Error } {
     if xs.len() != r.coefficients.len() { fail .UnequalLengths { left: xs.len(), right: r.coefficients.len() } }
     check_to_square(xs, 1)?
-    r.place_of(Vec.filled<f64>(r.outcomes.lead(), 1.0), [xs[j] - r.means[j] for j in 0..xs.len()])
+    r.place_of(Vec.filled<f64>(r.outcomes.lead(), 1.0), away_from(xs, r.means, r.rests))
 }
 
 /// What to weigh the directions by for each of the logs that an outcome has at these values of the predictors.
@@ -290,9 +295,9 @@ fn Likelihood.places_at<O: Outcomes>(r: Likelihood<O>, xs: [f64]) -> Vec<Vec<f64
     let (many, lead) = (r.means.len(), r.outcomes.lead())
     if xs.len() != many { fail .UnequalLengths { left: xs.len(), right: many } }
     check_to_square(xs, 1)?
-    let wide = r.coefficients.len()
+    let (wide, off) = (r.coefficients.len(), away_from(xs, r.means, r.rests))
     // One coefficient for each predictor, or one for each of the logs.
-    [r.place_of([if j == k { 1.0 } else { 0.0 } for j in 0..lead], [if wide == many { xs[j] - r.means[j] } else if j % lead == k { xs[j / lead] - r.means[j / lead] } else { 0.0 } for j in 0..wide]) for k in 0..lead]
+    [r.place_of([if j == k { 1.0 } else { 0.0 } for j in 0..lead], [if wide == many { off[j] } else if j % lead == k { off[j / lead] } else { 0.0 } for j in 0..wide]) for k in 0..lead]
 }
 
 /// Only the value of [[log_at]], which takes no search.

@@ -8,6 +8,8 @@ from scipy import optimize, stats
 L = np.longdouble
 # Evenly spaced places have an error of exp(-2 pi d / step), with d how far off the real line the likelihood stays smooth: far below 1e-18 with these steps.
 PLACES = np.arange(-13, 13.0001, 0.125, dtype=L)
+# An interval that gets to bases this far apart has no end, by the rule of lib/alike.blood. There can be one further out, at odds of 1e-20 or so.
+BOUNDLESS = 20
 
 
 class Alike:
@@ -43,6 +45,12 @@ class Alike:
             Z = np.concatenate([np.repeat(X[:, :, None], len(far), 2), np.repeat(far[None, None, :], len(i), 0)], 1); bend += np.einsum("jak,jk,jbk->ab", Z, b * w, Z)
         return (value, slope, bend) if sd is None else (value, slope[:p], bend[:p, :p])
 
+    def kept(self, free):
+        """`look`, but rising from 3 times BOUNDLESS on. Each look further out takes longer, without end, and what is there is settled already."""
+        over = abs(float(free[-1])) - 3 * BOUNDLESS
+        if over <= 0: return self.look(free)
+        sign = np.sign(float(free[-1])); free = np.append(free[:-1], sign * 3 * BOUNDLESS); v, g, H = self.look(free); g = g.copy(); g[-1] = sign * 2 * over; return v + over ** 2, g, H
+
     def best(self, start=None, hold=None, tries=(1.0, 0.2, 3.0, 6.0, 15.0)):
         """The lowest point. `hold` is a pair of weights for the unknowns and the value of that sum."""
         p = self.X.shape[1]; found = None
@@ -50,14 +58,15 @@ class Alike:
         for sd in (0.0,) + tuple(tries):
             K = np.eye(p) if hold is None else np.linalg.svd(np.array(hold[0], float)[None, :])[2][1:].T; at0 = np.zeros(p) if hold is None else np.array(hold[0], float) * float(hold[1]) / float(np.dot(hold[0], hold[0]))
             wide = K if sd == 0 else np.block([[K, np.zeros((p, 1))], [np.zeros((1, K.shape[1])), np.ones((1, 1))]]); off = at0 if sd == 0 else np.append(at0, 0)
-            f = lambda z: (lambda r: (float(r[0]), (wide.T @ r[1].astype(float))))(self.look(off + wide @ z, 0 if sd == 0 else None))
+            f = lambda z: (lambda r: (float(r[0]), (wide.T @ r[1].astype(float))))(self.look(off + wide @ z, 0) if sd == 0 else self.kept(off + wide @ z))
             z0 = wide.T @ (np.append(base, sd)[:len(off)] - off) if start is None else wide.T @ (np.append(start[:p], sd if sd == 0 else start[p] or sd)[:len(off)] - off)
             r = optimize.minimize(f, z0, jac=True, method="BFGS", options=dict(gtol=1e-6)); z = r.x.astype(L)
             for _ in range(6):
+                if sd != 0 and abs(float((off + wide @ z)[-1])) > 2.9 * BOUNDLESS: break
                 v, g, H = self.look(off.astype(L) + wide.astype(L) @ z, 0 if sd == 0 else None); g, H = wide.T @ g, (wide.T @ H @ wide).astype(float)
                 if np.linalg.eigvalsh(H)[0] <= 0: break
                 z = z - np.linalg.solve(H, g.astype(float))
-            v = self.look(off.astype(L) + wide.astype(L) @ z, 0 if sd == 0 else None)[0]; full = off + wide @ z; full = np.append(full, 0) if sd == 0 else np.append(full[:p], abs(full[p]))
+            v = (self.look(off.astype(L) + wide.astype(L) @ z, 0) if sd == 0 else self.kept(off.astype(L) + wide.astype(L) @ z))[0]; full = off + wide @ z; full = np.append(full, 0) if sd == 0 else np.append(full[:p], abs(full[p]))
             if found is None or v < found[0] - 1e-15 * abs(v): found = (v, full)
         return found
 
@@ -118,10 +127,16 @@ def solved(columns, ys, subject, counts, measured=False, level=0.95, single=Fals
         at = L(place @ f[:-1]); q = stats.t.isf((1 - level) / 2, free); found = [at]
         for way in (-1, 1):
             near, far, step = at, None, L(1); start = f
-            while far is None:
+            while far is None and start[-1] < BOUNDLESS:
                 z, there = root(place, near + way * step, start)
                 if z < q: near += way * step; start = there; step *= 2
-                else: far = near + way * step
+                else: far, beyond = near + way * step, there
+            # Which side of the rule the end is on, before looking for its digits: those far out take minutes.
+            while far is not None and start[-1] < BOUNDLESS <= beyond[-1]:
+                middle = (near + far) / 2; z, there = root(place, middle, start)
+                if z < q: near, start = middle, there
+                else: far, beyond = middle, there
+            if start[-1] >= BOUNDLESS: found.append(L(way * np.inf)); continue
             g = lambda x: float(root(place, L(x), start)[0]) - q; x = L(optimize.brentq(g, float(near), float(far), xtol=1e-9))
             for _ in range(3): d = L(1e-6); z = root(place, x, start)[0]; x -= (z - q) / ((root(place, x + d, start)[0] - root(place, x - d, start)[0]) / (2 * d))
             found.append(x)

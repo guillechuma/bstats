@@ -61,6 +61,7 @@ pub struct MixedRegression {
     pub log_likelihood: f64
     pub n: u64
     priv means: Vec<f64>
+    priv rests: Vec<f64>
     priv shape: Orthogonal
     priv scale: f64
     /// The variance that the predictors leave, between subjects and inside them, in units of `scale`.
@@ -124,7 +125,7 @@ pub fn MixedRegression.fit(columns: [Vec<f64>], ys: [f64], subjects: [Subjects])
     for k in others { crossed += counts[k] }
     if crossed > MOST_CROSSED { fail .OutOfRange { name: "subjects besides the largest kind", value: crossed.to_f64(), low: 0.0, high: MOST_CROSSED.to_f64() } }
 
-    let (centered, means, noise) = around_means(columns)?
+    let (centered, means, rests, noise) = around_means(columns)?
     let shape = Orthogonal.from_columns(centered, noise)?
     let (plain_intercept, plain, residuals) = settle(shape, columns, means, ys)
     let whole = Moments.from_slice(ys)?
@@ -182,7 +183,7 @@ pub fn MixedRegression.fit(columns: [Vec<f64>], ys: [f64], subjects: [Subjects])
     MixedRegression {
         coefficients, intercept: lift.total(), residual_sd: left.sqrt(), subjects: differing
         r_squared: told / (told + apart + left), r_squared_with_subjects: (told + apart) / (told + apart + left)
-        log_likelihood: -0.5 * long.total(), n, means, shape, scale, rest: (apart + left) / unit, doubt
+        log_likelihood: -0.5 * long.total(), n, means, rests, shape, scale, rest: (apart + left) / unit, doubt
     }
 }
 
@@ -531,40 +532,60 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
     caught.sort_by_key({ c => c.0 })
     caught.truncate(if l.tall < 1000 { FOLLOWED_NETS } else { 1 })
     if l.tall < 1000 { for e in edges { caught.push(e.clone()) } }
+    // A base and slopes that all but cancel out are where no start from the net leads to, so others have them go together in all ways. With few rows there are
+    // narrow tops in such places.
+    let rand = std.rand.seeded(1)
+    let other: Vec<(f64, Vec<f64>)> = [(0.0, [rand.normal() for _ in 0..many]) for _ in 0..(if l.own == 1 { 0u64 } else if l.tall <= CLOSELY { TOGETHER } else { TOGETHER / 5 })]
+    let few_rows = l.tall <= FEW_ROWS
+    if few_rows { for o in other { caught.push(o.clone()) } }
     let best: Option<(f64, Top)> = .None
     for (_, start) in caught {
         let (surprise, t) = l.climbed(start, b)
         if t.nothing { continue }
-        // At a top the weighted squares are as many as there are rows to spare. Where they aren't, rounding made it up.
-        if !((l.weighed(t.variances, none, 1).left / open - 1.0).abs() < 1.0e-3) { continue }
+        if !l.is_top(t, open) { continue }
         if best is .Some(so_far) && so_far.0 <= surprise + 1.0e-9 { continue }
         best = .Some((surprise, t))
     }
     let (surprise, top) = best ?? fail .Inseparable { at: 0 }
-    if l.fits_all() {
+    // When the rows don't all fit, something is left inside subjects, but with few rows it can be very little.
+    let whole = l.fits_all()
+    if whole || few_rows {
         // Nothing left inside subjects can suit the data even better, or as well. Then there is no telling chance from the rest.
         caught.push((surprise, top.at.clone()))
-        // That can take a base and slopes that all but cancel out, which no start from the net leads to. So others have them go together in all ways.
-        if l.own > 1 {
-            let rand = std.rand.seeded(1)
-            for _ in 0..(if l.tall <= CLOSELY { TOGETHER } else { TOGETHER / 5 }) { caught.push((0.0, [rand.normal() for _ in 0..many])) }
-        }
+        if !few_rows { for o in other { caught.push(o.clone()) } }
         for (_, start) in caught {
-            let (so, t) = l.climbed(inside_of(start, FEW_DIGITS), b, true)
-            if l.weighed(l.variances(t.at), none, 1).left < 1.001 * open {
-                // Still getting better at a steady pace, it does so without end.
-                let endless = l.weighed(l.variances(inside_of(t.at, 100.0 * FEW_DIGITS)), none, 1).surprise[0] > so + 1.0
-                if endless || so < surprise - 1.0e-4 { fail .Inseparable { at: 0 } }
+            let few = if whole { FEW_DIGITS } else { 100.0 * FEW_DIGITS }
+            while few == FEW_DIGITS || (few < 2.0e-4 && few < top.variances[0]) {
+                let (so, t) = l.climbed(inside_of(start, few), b, true)
+                let weight = l.weighed(l.variances(t.at), none, 1).left
+                let (better, clear) = (so < surprise - 1.0e-4, weight < 1.001 * open)
+                if few == FEW_DIGITS {
+                    // Still getting better at a steady pace, it does so without end.
+                    if clear && (better || l.weighed(l.variances(inside_of(t.at, 100.0 * few)), none, 1).surprise[0] > so + 1.0) { fail .Inseparable { at: 0 } }
+                } else if better {
+                    // With more left inside subjects there can also be a top close by, which no start from the net led to.
+                    let (found, next) = l.climbed(t.at, b)
+                    if !next.nothing && found < surprise && l.is_top(next, open) { surprise = found; top = next } else if whole && clear && weight < open - 0.5 { fail .Inseparable { at: 0 } }
+                }
+                if clear { break }
+                // When lines take over much of what sets subjects apart, rounding hides how well this fits, and more left inside them has more digits.
+                few *= 10.0
             }
         }
         let left = top.variances[0]
-        if left < 1.0e-6 && l.weighed(l.variances(inside_of(top.at, 100.0 * left)), none, 1).surprise[0] < surprise + 0.01 { fail .Inseparable { at: 0 } }
+        if whole && left < 1.0e-6 && l.weighed(l.variances(inside_of(top.at, 100.0 * left)), none, 1).surprise[0] < surprise + 0.01 { fail .Inseparable { at: 0 } }
     }
     top.variances
 }
 
+/// At a top the weighted squares are as many as there are rows to spare. Where they aren't, rounding made it up.
+priv fn Layout.is_top(l: Layout, t: Top, open: f64) -> bool { (l.weighed(t.variances, Bent { many: 0, pairs: [] }, 1).left / open - 1.0).abs() < 1.0e-3 }
+
 /// From how many places with a base and slopes that go together the search for nothing left inside subjects starts.
 priv const TOGETHER: u64 = 40
+
+/// With up to this many rows the search starts from those places too, and looks for tops with very little left inside subjects.
+priv const FEW_ROWS: u64 = 30
 
 /// A variance inside subjects as small as this next to that of the data goes on to 0. Smaller ones leave too few digits to compare.
 priv const NOTHING: f64 = 1.0e-14
@@ -914,7 +935,7 @@ pub fn MixedRegression.mean_at(r: MixedRegression, xs: [f64], level: f64 = 0.95)
     s.push(r.intercept)
     for j in 0..xs.len() { s.push_product(r.coefficients[j], xs[j]) }
     let way: Vec<f64> = [1.0 / r.n.to_f64().sqrt()]
-    for x in r.shape.solve_across([xs[j] - r.means[j] for j in 0..xs.len()]) { way.push(x) }
+    for x in r.shape.solve_across(away_from(xs, r.means, r.rests)) { way.push(x) }
     let (error, df) = r.error_of(way)?
     judge(s.total(), error, dist.StudentT { df }, TestOptions { level })?.estimate
 }

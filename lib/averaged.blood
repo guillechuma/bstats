@@ -154,7 +154,7 @@ fn Likelihood.averaged<O: Outcomes + Chances>(r: Likelihood<O>, these: [Vec<f64>
 /// A 1, and the distance of each predictor from its mean.
 priv fn Likelihood.distances_at<O: Outcomes>(r: Likelihood<O>, columns: [Vec<f64>], row: u64) -> Vec<f64> {
     let out: Vec<f64> = [1.0]
-    for j in 0..columns.len() { out.push(columns[j][row] - r.means[j]) }
+    for j in 0..columns.len() { out.push((columns[j][row] - r.means[j]) - r.rests[j]) }
     out
 }
 
@@ -169,6 +169,14 @@ priv fn Places.straight(p: Places, which: u64, best: Averaged, middle: [f64], re
         if !((p.values[k][i][which] - best.value - even).abs() <= 0.1 * reach.abs()) { return false }
     } }
     true
+}
+
+/// What counts as 1 for how close two averages are, on the side of an end. It is less than 1 when no place there is as far as 1 in 100 from the best model, as
+/// for a category that is improbable in both situations. Otherwise two ends that are far apart for such a category would look the same.
+priv fn Places.unit(p: Places, which: u64, best: f64, end: f64, side: f64) -> f64 {
+    let far = (end - best) * side
+    for row in p.values { for x in row { far = far.max((x[which] - best) * side) } }
+    if far > 0.0 { (100.0 * far).min(1.0) } else { 1.0 }
 }
 
 /// The furthest place that a search knows of, and whether it is an end: there, the data fit just well enough and the average gets no further nearby.
@@ -187,21 +195,30 @@ priv fn Likelihood.furthest<O: Outcomes + Chances>(r: Likelihood<O>, s: Situatio
         // Only where it is as far as it gets in its row.
         for i in 0..row.len() { if (i == 0 || values[i] >= values[i - 1]) && (i + 1 == row.len() || values[i] > values[i + 1]) { starts.push((-values[i], row[i].clone())) } }
     }
+    let unit = around.unit(which, s.value(r.outcomes, r.best.along, of), out.value, side)
+    // An end can be in a corner that no way through places that fit leads to. A little past the edge there is one, and the end is close to where that gets.
+    if !straight {
+        for past in PAST {
+            let (far, _) = r.climbed_from(s, of, out.along, past * edge, 10, 22, 1.0e-7 * unit)
+            let back = r.edge_toward([far[j] - r.best.along[j] for j in 0..far.len()], edge)
+            starts.push((-side * s.value(r.outcomes, back, of), back))
+        }
+    }
     starts.sort_by_key({ x => x.0 })
     let climbed: Vec<f64> = [out.value]
     for (_, start) in starts {
-        let (at, value) = r.climbed_from(s, of, start, edge, 10, 22, 1.0e-7)
+        let (at, value) = r.climbed_from(s, of, start, edge, 10, 22, 1.0e-7 * unit)
         // The same end again, unless it is a little further.
-        if (value - out.value) * side <= 1.0e-10 && climbed.any({ x => (x - value).abs() < 1.0e-6 }) { if straight && out.reached { break }; continue }
+        if (value - out.value) * side <= 1.0e-10 * unit && climbed.any({ x => (x - value).abs() < 1.0e-6 * unit }) { if straight && out.reached { break }; continue }
         climbed.push(value)
         let found = r.pulled(s, of, at, r.force_at(s, of, at), edge)
         if found is .None && (value - out.value) * side > 0.0 {
             // Where the average is all but flat, Newton's method only works from close by.
-            let (nearer, best) = r.climbed_from(s, of, at, edge, 0, 200, 1.0e-13)
+            let (nearer, best) = r.climbed_from(s, of, at, edge, 0, 200, 1.0e-13 * unit)
             found = r.pulled(s, of, nearer, r.force_at(s, of, nearer), edge)
-            if found is .None && (best - out.value) * side > 1.0e-9 { out = End { along: nearer, value: best, reached: false } }
+            if found is .None && (best - out.value) * side > 1.0e-9 * unit { out = End { along: nearer, value: best, reached: false } }
         }
-        if found is .Some(end) && (end.value - out.value) * side > (if out.reached { 0.0 } else { -1.0e-9 }) { out = end }
+        if found is .Some(end) && (end.value - out.value) * side > (if out.reached { 0.0 } else { -1.0e-9 * unit }) { out = end }
     }
     out
 }
@@ -306,6 +323,9 @@ priv fn Likelihood.as_far_as<O: Outcomes>(r: Likelihood<O>, edge: f64, toward: [
 /// In how many directions around the best model those lie, and how often the steps get half as long.
 priv const AROUND: u64 = 12
 priv const HALVINGS: u64 = 12
+
+/// How many times as far as the edge the search goes to find a way around.
+priv const PAST: [f64; 3] = [1.05, 1.15, 1.35]
 
 /// How many directions the scattered places have, each in two ways.
 priv const SCATTERED: u64 = 20

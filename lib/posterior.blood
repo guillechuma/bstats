@@ -180,16 +180,16 @@ pub fn posterior<D: dist.Continuous>(d: D, base: f64, measure: Measure, prior: P
 @derive(Copy)
 priv struct Distance { value: f64, weight: f64, squares: f64, df: f64 }
 
-/// How wide slices of a blend can get, for [[slices]], when it is asked about something this far from its middle. The parts that reach there are the unlikely
-/// ones, about the log of the distance in squared errors away from the peak. Up to about 25 errors slices are narrow enough by themselves.
-priv fn widest(far: f64, error_squared: f64) -> f64 { if far * far / error_squared > 600.0 { 6.4 } else { std.f64.INFINITY } }
+/// How wide slices of a blend can get, for [[slices]]. What lies far from the middle of a blend comes from its unlikely parts, which are far from the peak, and
+/// slices that kept growing would be too wide for them.
+priv const WIDEST_SLICE: f64 = 6.4
 
 /// Every size `g` that a difference can have in the prior, on the scale of its log, with what the data says about it. For each of them
 /// the answer is a t-distribution, and a Cauchy prior is all of them together (Zellner and Siow; Rouder and others).
-priv fn Distance.blend(d: Distance, width: f64, margin: f64) -> (dist.Blend, f64) {
+priv fn Distance.blend(d: Distance, width: f64) -> (dist.Blend, f64) {
     let t = d.value * d.value * d.weight / (d.squares / d.df)
     let worth = d.weight * width * width
-    let all = slices((t / worth).max(1.0).ln(), 700.0, 45.0, 1.0 / 16.0, widest(d.value.abs() + margin, d.squares / d.df / d.weight)) { at =>
+    let all = slices((t / worth).max(1.0).ln(), 700.0, 45.0, 1.0 / 16.0, WIDEST_SLICE) { at =>
         // How much more the data counts than the prior does.
         let more = worth * at.exp()
         0.5 * (d.df + 1.0) * std.f64.log1p(t / d.df * (more / (1.0 + more)) / (1.0 + t / d.df / (1.0 + more))) - 0.5 * (std.f64.log1p(more) + at + (-at).exp() + std.f64.TAU.ln())
@@ -204,12 +204,13 @@ priv fn Distance.blend(d: Distance, width: f64, margin: f64) -> (dist.Blend, f64
 }
 
 /// A difference between two means with spreads of their own is, for every way that the uncertainty can be split between them, a
-/// t-distribution (Behrens and Fisher).
+/// t-distribution (Behrens and Fisher). `far` is how far from the middle it is asked about. Up to about 14 errors slices are narrow enough by themselves, and
+/// with few values there would be thousands more.
 priv fn apart(x: Moments, y: Moments, far: f64) -> dist.Blend fails { Error } {
     let (k, l) = ((x.n - 1).to_f64(), (y.n - 1).to_f64())
     let (u, v) = (x.variance()? / x.n.to_f64() * k, y.variance()? / y.n.to_f64() * l)
     if u + v <= 0.0 { fail .NoSpread }
-    let all = slices((k / l).ln(), 700.0, 700.0, 1.0 / 16.0, widest(far, u / k + v / l)) { at => special.ln_split_term(0.5 * k, 0.5 * l, 1.0 / (1.0 + (-at).exp()), 1.0 / (1.0 + at.exp())) }
+    let all = slices((k / l).ln(), 700.0, 700.0, 1.0 / 16.0, if far * far / (u / k + v / l) > 100.0 { WIDEST_SLICE } else { std.f64.INFINITY }) { at => special.ln_split_term(0.5 * k, 0.5 * l, 1.0 / (1.0 + (-at).exp()), 1.0 / (1.0 + at.exp())) }
     let whole = ln_area(all)
     dist.Blend { df: k + l, parts: [dist.Part { share: (s.ln_area - whole).exp(), center: 0.0, scale: ((u * (1.0 + (-s.at).exp()) + v * (1.0 + s.at.exp())) / (k + l)).sqrt() } for s in all] }
 }
@@ -228,7 +229,7 @@ priv fn MeanBeliefs.checked(o: MeanBeliefs) -> MeanBeliefs fails { Error } {
 
 priv fn Distance.posterior(d: Distance, o: MeanBeliefs, width: f64, measure: Measure, prior: Prior, observed: f64, n: u64) -> Posterior fails { Error } {
     if !(d.squares > 0.0) { fail .NoSpread }
-    let (b, ln) = d.blend(width, o.margin ?? 0.0)
+    let (b, ln) = d.blend(width)
     posterior(b, o.against, measure, prior, observed, o.level, .Some(o.against), o.margin, .Some(factor_of(ln)), n)?
 }
 
@@ -245,7 +246,8 @@ pub fn mean_posterior(xs: [f64], options: MeanBeliefs = MeanBeliefs {}) -> Poste
         .Flat => {
             let error = m.standard_error()?
             if !(error > 0.0) { fail .NoSpread }
-            posterior(dist.Blend { df, parts: [dist.Part { share: 1.0, center: 0.0, scale: error }] }, m.mean(), .Mean, .Mean(.Flat), m.mean(), o.level, .Some(o.against), o.margin, .None, m.n)?
+            // The mean is rounded, and what that took from it is the center.
+            posterior(dist.Blend { df, parts: [dist.Part { share: 1.0, center: m.above(m.mean()), scale: error }] }, m.mean(), .Mean, .Mean(.Flat), m.mean(), o.level, .Some(o.against), o.margin, .None, m.n)?
         }
     }
     Posterior { effect: hedges(m.above(o.against) / m.sd()?, df), ..found }

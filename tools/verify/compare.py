@@ -37,6 +37,14 @@ def apart_by(key, a, b):
 
 
 compared = agree = 0
+def on_a_line(x, y):
+    """Whether the points are on one line but for rounding, by fractions."""
+    x, y = [Fraction(v) for v in x], [Fraction(v) for v in y]; n = len(x); mx, my = sum(x) / n, sum(y) / n
+    slope = sum((u - mx) * (v - my) for u, v in zip(x, y)) / sum((u - mx) ** 2 for u in x)
+    left = sum((v - my - slope * (u - mx)) ** 2 for u, v in zip(x, y)) / n
+    return float(left) ** 0.5 < 2e-15 * float(max(map(abs, y)) + abs(slope) * max(map(abs, x)))
+
+
 wrong, open_, alone, failed = [], collections.Counter(), collections.Counter(), collections.Counter()
 apart = collections.defaultdict(lambda: [0, 0.0])
 for case in load("bstats"):
@@ -48,6 +56,7 @@ for case in load("bstats"):
         if e == "welch no_spread" and not any(k.endswith("|welch.stat") and number(v) is not None for k, v in (*python[i].items(), *(r[i] or {}).items())): continue
         # Points on one line leave no spread to judge it by.
         if e in ("slope no_spread", "no_spread") and exact.get(i, {}).get("exact|line.r2") == 1.0: continue
+        if e == "no_spread" and i.startswith("slopes") and on_a_line(*lists[i]): continue
         # Pairs that all differ by exactly as much.
         if e == "paired no_spread" and len({Fraction(u) - Fraction(v) for u, v in zip(*lists[i])}) == 1: continue
         # And that don't differ at all.

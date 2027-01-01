@@ -61,10 +61,12 @@ def differences(columns, y, these, those, level, ordered=None, starts=None):
 
     def furthest(sign, k, begin):
         """The furthest average that fits, with ordinary digits from each of these places, and then with all of them: how far, where, and whether the last steps worked."""
-        tops = []
+        tops = []; begin = list(begin); middle = float(average(beta, k)[0])
+        # In units of how far it gets from the best model, because the search stops at a distance of its own.
+        far = max([sign * (float(average(at(v), k)[0]) - middle) for v in begin] + [0.0]); unit = min(1, far) or 1
         for v in begin:
             with np.errstate(all="ignore"):
-                o = optimize.minimize(lambda v: -sign * float(average(at(v), k)[0]), v, jac=lambda v: -sign * (C.T @ average(at(v), k)[1].astype(float)), constraints=[room], method="SLSQP", options=dict(ftol=1e-12, maxiter=200))
+                o = optimize.minimize(lambda v: -sign * (float(average(at(v), k)[0]) - middle) / unit, v, jac=lambda v: -sign * (C.T @ average(at(v), k)[1].astype(float)) / unit, constraints=[room], method="SLSQP", options=dict(ftol=1e-12, maxiter=200))
                 if not np.isfinite(o.x).all() or room["fun"](o.x) < -1e-3: continue
                 there = polished(at(o.x), k)
             if there: tops.append((*there, True))

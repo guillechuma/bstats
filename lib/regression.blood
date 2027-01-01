@@ -28,6 +28,7 @@ pub struct Regression {
     pub df: f64
     /// The means of the predictors.
     priv means: Vec<f64>
+    priv rests: Vec<f64>
     /// The sum of squares the predictors account for.
     priv explained: f64
     priv shape: Orthogonal
@@ -42,7 +43,7 @@ pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Erro
     check_to_square(ys, 1)?
     let n = ys.len()
     let y = Moments.from_slice(ys)?
-    let (centered, means, noise) = around_means(columns)?
+    let (centered, means, rests, noise) = around_means(columns)?
     let shape = Orthogonal.from_columns(centered, noise)?
     let (intercept, coefficients, residuals) = settle(shape, columns, means, ys)
     let unexplained = squares(residuals)
@@ -58,14 +59,14 @@ pub fn Regression.fit(columns: [Vec<f64>], ys: [f64]) -> Regression fails { Erro
     Regression {
         intercept, residual_sd: (unexplained / df).sqrt(), r_squared
         adjusted_r_squared: if whole > 0.0 { 1.0 - unexplained / df / (whole / (n - 1).to_f64()) } else { 0.0 }
-        n, df, means, explained, shape, coefficients
+        n, df, means, rests, explained, shape, coefficients
     }
 }
 
-/// The columns around their means, those means, and how small a share of a column can be only rounding.
-priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, f64) fails { Error } {
+/// The columns around their means, those means, what rounding took from each of them, and how small a share of a column can be only rounding.
+priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>, f64) fails { Error } {
     let centered: Vec<Vec<f64>> = Vec.with_capacity(columns.len())
-    let means: Vec<f64> = []
+    let (means, rests): (Vec<f64>, Vec<f64>) = ([], [])
     let noise: f64 = 1.0
     for j in 0..columns.len() {
         check_to_square(columns[j], 1)?
@@ -75,9 +76,13 @@ priv fn around_means(columns: [Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>, f64) fail
         noise = noise.max(m.least.abs().max(m.most.abs()) * (columns[j].len().to_f64() / m.m2).sqrt())
         centered.push(m.distances(columns[j]))
         means.push(m.mean())
+        rests.push(m.above(m.mean()))
     }
-    (centered, means, 8.0 * std.f64.EPSILON * noise)
+    (centered, means, rests, 8.0 * std.f64.EPSILON * noise)
 }
+
+/// How far these values of the predictors are from the means, with the digits that a mean loses when the values are large and close together.
+fn away_from(xs: [f64], means: [f64], rests: [f64]) -> Vec<f64> { [(xs[j] - means[j]) - rests[j] for j in 0..xs.len()] }
 
 /// Every column of `a` times every column of `b`: first those with `a[0]`. As predictors next to both, they let what
 /// one does depend on the other, and a test of them together is a test of that interaction. Numbers around their means
@@ -218,7 +223,7 @@ pub fn Regression.at(r: Regression, xs: [f64]) -> f64 fails { Error } {
 
 /// The variance of the average at `xs`, in units of the residual variance.
 priv fn Regression.unsure_at(r: Regression, xs: [f64]) -> f64 {
-    1.0 / r.n.to_f64() + squares(r.shape.solve_across([xs[j] - r.means[j] for j in 0..xs.len()]))
+    1.0 / r.n.to_f64() + squares(r.shape.solve_across(away_from(xs, r.means, r.rests)))
 }
 
 /// The average y where the predictors have these values, with its interval.

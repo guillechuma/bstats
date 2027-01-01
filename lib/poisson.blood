@@ -72,7 +72,7 @@ pub fn PoissonRegression.fit(columns: [Vec<f64>], counts: [u64], exposure: Vec<f
     let means = [(model.best.logs[i] + ys[i].log_exposure).exp() for i in 0..n]
     let off = sum([(ys[i].events - means[i]) / means[i] * (ys[i].events - means[i]) for i in 0..n if means[i] > 0.0])
     // What is left when the averages are the counts is only rounding.
-    let least = std.f64.pow(64.0 * std.f64.EPSILON * (1.0 + c.level.abs()), 2.0) * c.events
+    let least = std.f64.pow(model.rounding(), 2.0) * c.events
     let dispersion = if off <= least { 0.0 } else { off / df }
     if spread is .Measured {
         model.dispersion = dispersion

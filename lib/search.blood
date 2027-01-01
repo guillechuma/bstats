@@ -28,7 +28,7 @@ pub struct Slice { pub at: f64, pub ln_area: f64 }
 /// go on until `f` is `below` and `above` less than at its peak, on the lower and on the higher side of it. `first` is how wide they are to
 /// begin with, compared with the peak, and is halved until the area stays the same. Slices that something else is added up over, such as
 /// the parts of a `dist.Blend`, need 1/16, because that can change faster than `f`. Slices also get wider with the distance from the peak, until they
-/// are `widest` times `first`. That matters when something far from it is asked about.
+/// are `widest` times `first`, or that share of the peak's width when the peak is narrower than 1. That matters when something far from it is asked about.
 ///
 ///     bstats.ln_area(bstats.slices(1.0) { x => -0.5 * x * x })
 pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.25, widest: f64 = std.f64.INFINITY, f: f64 -> f64) -> Vec<Slice> {
@@ -42,6 +42,7 @@ pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.2
         let down = top - left.max(right)
         if down > 1.0 { step *= 0.5 } else if down < 0.25 { step *= 1.5 } else { break }
     }
+    let most = widest * step.min(1.0)
     // Steps that grow with the distance make the ends fall off faster than any straight line does, and for such a curve
     // halving the steps doubles the number of right digits.
     let (fine, last): (f64, f64) = (first, std.f64.INFINITY)
@@ -52,7 +53,7 @@ pub fn slices(start: f64, below: f64 = 45.0, above: f64 = 45.0, first: f64 = 0.2
                 let u = i.to_f64() * fine
                 let far = step * std.f64.sinh(u)
                 // From here on in equal steps, without a kink on the way.
-                let (off, slower): (f64, f64) = if widest < std.f64.INFINITY { (widest * asinh(far / widest), std.f64.hypot(1.0, far / widest)) } else { (far, 1.0) }
+                let (off, slower): (f64, f64) = if most < std.f64.INFINITY { (most * asinh(far / most), std.f64.hypot(1.0, far / most)) } else { (far, 1.0) }
                 let x = at + side * off
                 let y = f(x)
                 if !(y > top - enough) && i > 3 { break }

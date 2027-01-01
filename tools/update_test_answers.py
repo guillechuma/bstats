@@ -754,6 +754,9 @@ data["powers"] += [event_power(2.0, 65.0, 0.5, "two_sided", 0.95), event_power(0
 # These have random numbers of their own, so that the cases above stay as they are.
 own = random.Random(9)
 some = lambda n, mean, sd, digits=2: [round(own.gauss(mean, sd), digits) for _ in range(n)]
+# From its own seed, so that the data below stays the same.
+apart = random.Random(10)
+far = lambda n, mean, sd, digits=2: [round(apart.gauss(mean, sd), digits) for _ in range(n)]
 MEDIUM = 0.7071067811865476
 beliefs = [
     (("one, a difference", some(12, 101.5, 3)), {"width": MEDIUM, "against": 100.0}),
@@ -764,6 +767,10 @@ beliefs = [
     (("two groups, strong", some(60, 30, 2), some(80, 20, 2), 1.4142135623730951, 0.99), {"margin": 9.0}),
     (("two groups, flat, spreads of their own", some(6, 10, 5), some(30, 8, 1)), {}),
     (("two groups, flat, very few", [3.0, 4.5], [1.0, 1.75, 2.5]), {"level": 0.8}),
+    # Far from the middle only unlikely parts of the blend matter, and up to 0.11.0 the slices there were too wide: 7 or 5 digits were right.
+    (("two groups, flat, far apart", far(300, 100, 17, 0), far(100, 30, 1, 1)), {}),
+    (("one, a narrow prior and a wide margin", far(60, 0, 1), None, 1e-6), {"margin": 2.3}),
+    (("two groups, a narrow prior and a wide margin", far(50, 1, 1), far(40, 0.9, 1), 1e-5), {"margin": 3.0}),
 ]
 parts = [
     (((7, 20),), {"against": 0.5}), (((0, 15), (0.5, 0.5)), {"against": 0.1}), (((310, 1000), (2.0, 8.0), 0.9, 0.3), {}),
