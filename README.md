@@ -116,7 +116,7 @@ There is also a [skill](skills/bstats/SKILL.md), which tells an agent when to us
 The statistics behind the program can be used in other Blood programs. The library can't touch files or the network. Add it to `package.blood`:
 
 ```blood
-Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.10.0", path: "lib" }, caps: [] }
+Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.11.0", path: "lib" }, caps: [] }
 ```
 
 Use a finished test, or the parts it is made of:
