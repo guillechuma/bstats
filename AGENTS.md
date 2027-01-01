@@ -9,6 +9,7 @@ blood lint                                               # has to be clean
 blood build --release bstats_cli.main -o target/bstats
 uv run tools/verify/run.py                               # against R, Python and NIST, 7 minutes. Needs Docker
 uv run tools/verify/run.py --fresh 3                     # also on random data that is new each time, 18 minutes
+uv run tools/agents/prepare.py FOLDER                   # data to see whether an agent can use it. tools/agents/README.md says how
 blood map --sig 'bstats.*'                               # every signature
 ```
 
@@ -45,7 +46,7 @@ Each file uses only those above it.
 3. Add it to `swapping groups flips the sign` and the other rules in `lib/rules_tests.blood` that apply, and to `data without an answer fails`.
 4. Add it to a property in `tools/properties/properties_tests.blood`. When one fails, it prints a small example: make that a test in `lib/rules_tests.blood`.
 5. Add it to `tools/verify`: `runner/src/main.blood`, `cases.py`, `reference.py` and `reference.R`. Before a release, run it with `--fresh 3`. When a new set disagrees, `--seed N` repeats it: find out who is right, and give that case an exact answer in `exact.py` instead of a wider limit.
-6. Offer it in `cli/commands.blood`, give its usual name in `known_as` in `cli/report.blood` and its paper in `docs/references.md`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE` and `METHODS` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
+6. Offer it in `cli/commands.blood`, give its usual name in `known_as` in `cli/report.blood` and its paper in `docs/references.md`, add its command to `COMMANDS` in `tools/properties/program_tests.blood`, and add it to `CHOOSE`, `METHODS` and, when it is easy to misread, `MISTAKES` in `cli/guide.blood` and to the examples in `cli/main.blood`, which a test runs.
 
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.

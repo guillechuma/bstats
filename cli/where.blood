@@ -76,7 +76,7 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
     }
     let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec() }
     for row in 0..t.rows { if keep[row] {
-        out.places.push(row + 1)
+        out.lines.push(t.line(row))
         for c in 0..t.names.len() { out.cells.push(t.cell(row, c).to_owned()) }
         out.rows += 1
     } }

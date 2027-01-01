@@ -1,11 +1,19 @@
 /// Reads CSV and TSV files into cells, and cells into numbers and groups.
 namespace bstats_cli
 
-/// `chosen` has the conditions that its rows were chosen by, out of `file_rows`.
-pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], priv places: Vec<u64> = [] }
+/// `chosen` has the conditions that its rows were chosen by, out of `file_rows`. `lines` is empty when every row has one line, right after the header.
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], priv lines: Vec<u64> = [] }
 
-/// The number of a row in the file, from 1, to find it there. `places` has them when only some rows were chosen.
-fn Table.file_row(t: Table, row: u64) -> u64 { if t.places.len() > 0 { t.places[row] } else { row + 1 } }
+/// The line of the file that a row starts on, from 1, to find it there with an editor. The header is on the first one.
+fn Table.line(t: Table, row: u64) -> u64 { if t.lines.len() > 0 { t.lines[row] } else { row + 2 } }
+
+/// Counts a row whose cells were added, and where it was.
+priv fn Table.add_row(mut t: Table, line: u64) {
+    // Cells can have several lines, and empty lines are no rows.
+    if t.lines.len() == 0 && line != t.rows + 2 { t.lines = [row + 2 for row in 0..t.rows] }
+    if t.lines.len() > 0 || line != t.rows + 2 { t.lines.push(line) }
+    t.rows += 1
+}
 
 /// Reads fields split by commas, tabs or semicolons, whichever the first line has most of.
 pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
@@ -23,7 +31,10 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
     let spans: Vec<csv.FieldSpan> = []
     let table = Table { names: [], rows: 0, cells: [] }
     let blank: u64 = 0
+    let (line, next): (u64, u64) = (1, 1)
     while next_row(mut cursor, data, options, mut spans)? is .Some(row) {
+        line = next
+        next = row.line
         // An empty line has no cells. Between the values of a single column it is one without a value.
         if spans.len() == 0 { blank += 1; continue }
         if table.names.len() == 0 {
@@ -39,16 +50,15 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
             }
             continue
         }
-        if table.names.len() == 1 { for _ in 0..blank { table.cells.push(""); table.rows += 1 } }
+        if table.names.len() == 1 { for k in 0..blank { table.cells.push(""); table.add_row(line - blank + k) } }
         blank = 0
         // Neither is a line with nothing but spaces a row.
         if spans.len() == 1 && spans[0].start == spans[0].end && table.names.len() > 1 { continue }
         if spans.len() != table.names.len() {
-            fail Problem { code: "uneven_row", message: "row ${table.rows + 1} has ${spans.len()} cells, but the header has ${table.names.len()}", suggest: "quote cells that contain the separator" }
+            fail Problem { code: "uneven_row", message: "line $line has ${spans.len()} cells, but the header has ${table.names.len()}", suggest: "quote cells that contain the separator" }
         }
         for s in spans { table.cells.push(text_of(data, s)) }
-        table.rows += 1
-        let _ = row
+        table.add_row(line)
     }
     if table.names.len() == 0 { fail Problem { code: "empty_data", message: "the data has no header row" } }
     if table.rows == 0 { fail Problem { code: "no_rows", message: "the data has a header, but no rows" } }
@@ -154,23 +164,33 @@ priv fn number_in(cell: str) -> Option<f64> {
 /// leaving it out silently could change the answer.
 pub fn Table.numbers(t: Table, column: u64, at: str) -> Vec<Option<f64>> fails { Problem } {
     let out: Vec<Option<f64>> = Vec.with_capacity(t.rows)
-    let (bad, first): (u64, u64) = (0, 0)
+    let bad: u64 = 0
     for row in 0..t.rows {
         let cell = t.cell(row, column)
         if is_missing(cell) { out.push(.None); continue }
         let x = number_in(cell)
-        if x is .None { if bad == 0 { first = row }; bad += 1 }
+        if x is .None { bad += 1 }
         out.push(x)
     }
     if bad > 0 {
         let all = bad == t.rows
         fail Problem {
             code: "not_numbers", at: at.clone()
-            message: "`${t.names[column]}` has ${counted(bad, "cell")} that ${if bad == 1 { "isn't a number" } else { "aren't numbers" }}, first `${t.cell(first, column)}` in row ${t.file_row(first)}"
+            message: "`${t.names[column]}` has ${counted(bad, "cell")} that ${if bad == 1 { "isn't a number" } else { "aren't numbers" }}: ${t.strays(column)}"
             suggest: if all { "choose a column with numbers. `bstats describe FILE` lists them" } else { "correct those cells, or empty them to leave the rows out" }
         }
     }
     out
+}
+
+/// Which cells of a column have other text than a number, and the lines they are on. Only the first ones when there are many.
+fn Table.strays(t: Table, column: u64) -> str {
+    let at = [row for row in 0..t.rows if !is_missing(t.cell(row, column)) && number_in(t.cell(row, column)) is .None]
+    // A column with nothing but words is not full of mistakes.
+    let shown = std.num.min(at.len(), if at.len() == t.rows { 1 } else { 5 })
+    let parts: Vec<str> = ["`${t.cell(at[k], column)}` on line ${t.line(at[k])}" for k in 0..shown]
+    if at.len() > shown { parts.push("${at.len() - shown} more") }
+    if parts.len() < 2 { std.text.join(parts, "") } else { "${std.text.join([parts[k].clone() for k in 0..parts.len() - 1], ", ")} and ${parts[parts.len() - 1]}" }
 }
 
 /// `1 row`, `2 rows`.

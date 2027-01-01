@@ -125,6 +125,7 @@ _Avoid_: Null, invalid
 
 **Outlier**:
 A value more than 1.5 times the width of the middle half away from that half. It is unusual, not wrong.
+When that half is a single value, there is no telling.
 _Avoid_: Error, bad value
 
 ## Answers

@@ -104,7 +104,7 @@ priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>, yes: Option<str>
         if numbers[row] is .None { empty += 1; continue }
         if filled[who * k + i] is .Some(first) {
             fail Problem {
-                code: "measured_twice", at: "--subject", message: "`${subjects[who]}` has more than one number for `${times[when]}`, in rows ${t.file_row(first)} and ${t.file_row(row)}"
+                code: "measured_twice", at: "--subject", message: "`${subjects[who]}` has more than one number for `${times[when]}`, on lines ${t.line(first)} and ${t.line(row)}"
                 suggest: "check that --subject tells all subjects apart. If they were measured more than once, average that first"
             }
         }

@@ -50,7 +50,7 @@ priv fn compare_two(t: Table, a: CompareArgs) -> Report fails { Problem } {
     let by_both: Option<bstats.Finding> = if pair && other { .Some(contrast(a, flat, [1.0, -1.0, -1.0, 1.0])?) } else { .None }
 
     let depends = "Whether differences in ${a.value} between groups of ${first.name} depend on ${second.name}: ${p_text(two.interaction.p)}. ${effect_text(two.interaction.effect)}"
-    if by_both is .Some(f) { depends.push(". ${sentence("${spoken(first.name, first.groups[0])} minus ${spoken(first.name, first.groups[1])} is this much larger for ${second.says(0)} than for ${second.says(1)}", f, .None, false)}") }
+    if by_both is .Some(f) { depends.push(". ${sentence("${spoken(first.name, first.groups[0])} minus ${spoken(first.name, first.groups[1])} for ${second.says(0)}, minus the same for ${second.says(1)}", f, .None, false)}") }
     r.interaction = .Some(InteractionAnswer { says: depends, found: two.interaction.clone(), difference: by_both.clone() })
     r.categories.push(on_average(a.value, first, second, two.first.clone(), by_first.clone()))
     r.categories.push(on_average(a.value, second, first, two.second.clone(), by_second.clone()))

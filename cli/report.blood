@@ -21,8 +21,9 @@ pub struct Numbers {
     q3: f64
     max: f64
     @std.Json(omit_empty) skewness: Option<f64>
-    /// How many values are far from the middle half, as in a box plot.
-    outliers: u64
+    /// How many values are far from the middle half, as in a box plot. Left out when that half is a single value, as with many a yes or no
+    /// or count: every other value would be far from it.
+    @std.Json(omit_empty) outliers: Option<u64>
     /// The mean with its interval as a sentence, when a level was given.
     @std.Json(omit_empty) says: str = ""
     /// The interval for the mean, and what else `describe` was asked for.
@@ -583,7 +584,7 @@ fn Report.to_text(r: Report) -> str {
             row.push(within(c.mean, 4.0 * sd))
             row.push(short(sd))
             for x in [c.min, c.q1, c.median, c.q3, c.max] { row.push(within(x, 4.0 * sd)) }
-            row.push("${c.outliers}")
+            row.push(if c.outliers is .Some(n) { "$n" } else { "-" })
             table.push(move row)
         }
         parts.push(aligned(table, if grouped { 2 } else { 1 }))

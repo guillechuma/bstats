@@ -105,6 +105,7 @@ so it always matches the version you have:
 |---|---|
 | Get started | `bstats guide quick` |
 | Find the command for a question | `bstats guide choose` |
+| Know what can go wrong | `bstats guide mistakes` |
 | Understand a report | `bstats guide reports` |
 | See how it is worked out | `bstats guide methods` |
 | Find the standard name for a word used here | `bstats guide terms` |

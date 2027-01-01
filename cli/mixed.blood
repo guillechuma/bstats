@@ -124,7 +124,7 @@ priv const FURTHER: f64 = 0.8
 priv const MOST_OF_IT: f64 = 0.5
 
 /// How the chance of yes, the rate or the proportion changes with the columns, with rows of the same subject taken to be alike.
-priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_rows: [u64]) needs { std.tasks.Tasks } fails { Problem } {
+priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     let who = kinds.names[0].clone()
     let (some, n) = (bstats.sum(ys).to_u64(), ys.len())
     let counted_events = a.counts
@@ -133,7 +133,7 @@ priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, pred
         if some == 0 || some == n { fail Problem { code: "no_spread", at: "--is", message: "`${a.y}` is ${if some == 0 { "never" } else { "always" }} `$yes` in the rows that are used, so there is nothing to tell apart", suggest: "check --is, or leave out the --x with most missing" } }
         r.words.push(Words { column: a.y.clone(), n, missing: 0, distinct: 2, common: [Count { value: yes.clone(), rows: some }, Count { value: "not $yes", rows: n - some }] })
     } else {
-        if a.of is .Some(all) { check_trials(a, all, ys, per, file_rows)? } else {
+        if a.of is .Some(all) { check_trials(a, all, ys, per, file_lines)? } else {
             check_counts(a, ys, per)?
             if some == 0 { fail Problem { code: "no_spread", at: "--y", message: "`${a.y}` is 0 in every row that is used, so there is nothing to compare", suggest: "check that this is the right column" } }
         }

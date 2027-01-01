@@ -35,7 +35,7 @@ priv fn summary(column: str, g: Group) -> Numbers fails { bstats.Error } {
     let (q1, q3) = s.quartiles()
     Numbers {
         column: column.clone(), group: g.name.clone(), n: m.count(), missing: g.missing, mean: m.mean(), sd: (try m.sd()).ok(), standard_error: (try m.standard_error()).ok()
-        min: s.min(), q1, median: s.median(), q3, max: s.max(), skewness: (try m.skewness()).ok(), outliers: s.outliers().len()
+        min: s.min(), q1, median: s.median(), q3, max: s.max(), skewness: (try m.skewness()).ok(), outliers: if q3 > q1 { .Some(s.outliers().len()) } else { .None }
     }
 }
 
@@ -51,6 +51,14 @@ priv fn groups_of(t: Table, values: Vec<Option<f64>>, by: u64) -> Vec<Group> {
         if values[row] is .Some(x) { out[at].values.push(x) } else { out[at].missing += 1 }
     }
     out
+}
+
+/// Groups that are all numbers, such as visits, from low to high, and others as they are. Only to look at: which group is subtracted from
+/// which depends on the order elsewhere.
+priv fn low_first(move groups: Vec<Group>) -> Vec<Group> {
+    if groups.any({ g => number_in(g.name) is .None }) { return groups }
+    groups.sort_by_key({ g => number_in(g.name) ?? 0.0 })
+    groups
 }
 
 // ---- describe
@@ -73,6 +81,7 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
     r.rows = .Some(Rows { read: t.rows, used: t.rows - nowhere })
     note_missing(mut r, nowhere, "had no `${a.by ?? ""}`, and are not in any group")
     let not_split: Vec<str> = []
+    let only_words: Option<str> = .None
     let chosen: Vec<u64> = if a.column.len() > 0 { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len() if Option.Some(i) != by] }
     for c in chosen {
         let name = t.names[c].clone()
@@ -85,12 +94,12 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             // A few stray words in a column of numbers are probably mistakes.
             let numbers: u64 = 0
             for row in 0..t.rows { if number_in(t.cell(row, c)) is .Some(_) { numbers += 1 } }
-            if numbers * 2 > w.n { r.note("mostly_numbers", "`$name` has numbers in $numbers of ${counted(w.n, "cell")}, and other text in the rest", "correct or empty the cells that aren't numbers") }
+            if numbers * 2 > w.n { r.note("mostly_numbers", "`$name` has numbers in $numbers of ${counted(w.n, "cell")}, and other text in the rest: ${t.strays(c)}", "correct or empty those cells") } else if by is .Some(_) && only_words is .None { only_words = .Some(name.clone()) }
             r.words.push(move w)
             not_split.push(name)
             continue
         }
-        let groups: Vec<Group> = if by is .Some(b) { groups_of(t, values, b) } else {
+        let groups: Vec<Group> = if by is .Some(b) { low_first(groups_of(t, values, b)) } else {
             let present = [v ?? 0.0 for v in values if v is .Some(_)]
             [Group { name: "", missing: t.rows - present.len(), values: move present }]
         }
@@ -136,7 +145,7 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
     }
     // About for a column of words, or for groups, these would be ignored without a word.
     if not_split.len() > 0 && (a.by is .Some(_) || (a.column.len() > 0 && (a.histogram || a.density || a.geometric || a.level is .Some(_) || a.quantile.len() > 0))) {
-        r.note("only_counts", "${listed(not_split)} ${if not_split.len() == 1 { "is" } else { "are" }} not numbers, so only the counts of all rows are given, whatever else was asked", if a.by is .Some(b) { "bstats crosstab FILE --rows ${word(b)} --columns ${word(not_split[0])}" } else { "" })
+        r.note("only_counts", "${listed(not_split)} can't be taken as numbers, so only the counts of all rows are given, whatever else was asked", if a.by is .Some(b) && only_words is .Some(w) { "bstats crosstab FILE --rows ${word(b)} --columns ${word(w)}" } else { "" })
     }
     r
 }

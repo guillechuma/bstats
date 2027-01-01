@@ -2,13 +2,14 @@
 namespace bstats_cli
 
 @derive(Copy, Eq, Show, cli.Value)
-pub enum Topic { All, Quick, Choose, Reports, Methods, Terms, Library }
+pub enum Topic { All, Quick, Choose, Mistakes, Reports, Methods, Terms, Library }
 
 priv fn guide(topic: Topic) -> str {
     match topic {
-        .All => std.text.join([QUICK, CHOOSE, REPORTS, METHODS, TERMS, LIBRARY], "\n")
+        .All => std.text.join([QUICK, CHOOSE, MISTAKES, REPORTS, METHODS, TERMS, LIBRARY], "\n")
         .Quick => QUICK.clone()
         .Choose => CHOOSE.clone()
+        .Mistakes => MISTAKES.clone()
         .Reports => REPORTS.clone()
         .Methods => METHODS.clone()
         .Terms => TERMS.clone()
@@ -25,6 +26,7 @@ priv const QUICK: str = """
 4. Read every `says`: `overall` or `interaction`, `categories` and `curves` when they are there, and then `answers`. For a category with several groups, or a
    `--curve`, whether it matters at all is in `categories`, and `answers` only compares two groups or places.
 5. Read every entry in `notes`. A note can change the conclusion.
+6. Before you answer, read the first part of `bstats guide mistakes`, and the one for your command.
 
 Say how large the difference is and how sure that is, not only whether p is low. For example:
 "Males are 683 g heavier on average (95% interval 526 to 841)".
@@ -34,7 +36,7 @@ them when there are more, or keep one row for each, for example with `--where ev
 needed value are left out and counted. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
 
-More: `bstats guide choose`, `reports`, `methods`, `terms` (the standard name for each word used here) or `library` for one topic, or `all`.
+More: `bstats guide choose`, `mistakes`, `reports`, `methods`, `terms` (the standard name for each word used here) or `library` for one topic, or `all`.
 """
 
 priv const CHOOSE: str = """
@@ -108,7 +110,34 @@ priv const CHOOSE: str = """
 
 Choose before looking at p-values. Trying methods until one gives a low p-value makes it meaningless.
 
-Watch out for:
+`bstats guide mistakes` says what can go wrong with each of them.
+"""
+
+priv const MISTAKES: str = """
+## Mistakes that are easy to make
+
+Read the first part, and the one for your command.
+
+### Any question
+
+- **Several questions about the same data find something by chance.** Of 20 questions where nothing is going on, one gives p below 0.05 on average.
+  Say how many were asked, and give their p-values to `bstats adjust`. Commands only correct for the answers of one run.
+- **Comparing only those who bought, healed or answered is not a fair comparison**, also when groups were chosen at random, because what was
+  done to a group can change who is left in it. To compare everyone, give the others their value too, such as 0 for what they spent.
+- **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
+  would matter, the data can't tell. To show that there is none that matters, give the largest one that doesn't with `--margin`,
+  and read `equivalence`. Choose it before looking at the data, from what matters.
+- **Choose rows by what was known from the start**, and before looking at p-values. Trying one part of the data after another finds
+  something by chance. A low p-value in one part and a high one in another doesn't show that they differ, and `--interaction` tests that.
+- **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
+  third thing is.
+- **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
+  and deeper within every species. When there are groups, look inside each one too, or add them to `fit`.
+- **Taking something into account can also hide an effect.** Leave out of `fit` what the treatment itself
+  changes, such as blood pressure when asking whether a pressure drug prevents strokes.
+- **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
+
+### Rows of the same subject
 
 - **The same subject in several rows.** Tests take rows to be independent. Average each subject first, or
   use `paired` or `repeated`. Those take one column for each time, or one row for each measurement with
@@ -117,19 +146,18 @@ Watch out for:
   `week`, was below 0.05 without a real effect in 23% of simulations where it did differ, and with it in 4% to 6%. A note says when the data shows it. What stays the
   same for all rows of a subject, such as a treatment for each patient, needs no `--varying`, and only as many subjects count, not rows.
 - **`--subject` is for a sample of many.** For three hospitals that are all there is, use `--x hospital`.
+
+### Interactions
+
 - **A difference in one group and none in another is not an interaction.** Low p for men and high p for women
   can happen by chance. `interaction` tests whether the two differences differ. A high p there doesn't show that
   they are the same either: finding an interaction as large as the difference itself takes about four times as
   many rows.
-- **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
-  simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
-  another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
-- **`mixture` finds normal groups, also where there is one group that isn't normal.** With 500 skewed values it always found 2 to 4. So does one
-  that is flat. Every answer with groups has a note about that. When a column does say the group, use `compare`.
-- **`resemble` always has a first place**, also when no distribution fits. Look at its `gap` and the notes. With few
-  rows most of them fit, and with many none does exactly. What is known about where values come from counts for more.
-- **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
-  worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
+- **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
+  when the chances are higher to begin with. Compare `--at` for each combination before saying that something works better.
+
+### `fit`
+
 - **An odds ratio of 2 is not twice the chance.** From 50% it goes to 67%, and from 1% to nearly 2%. Use `--at` to
   say what it means as chances. For a number it is for 1 more of it: with grams, 1.006 can be a strong relation.
 - **A rate ratio is for each 1 more.** 1.04 for each year of age is 1.04 to the power of 10 for ten years, which is 1.48.
@@ -140,8 +168,11 @@ Watch out for:
   class, have something in common, so a table with a row for each of them and `--is` makes p-values much too low.
 - **Counts need `--counts`, not a proportion or a straight line.** Rows with 0 stay in. One row for each subject, not
   for each event.
-- **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
-  when the chances are higher to begin with. Compare `--at` for each combination before saying that something works better.
+- **A curve has no single slope.** Read whether there is any relation, whether it bends, and the differences between the
+  quartiles, or use `--at` for several places. Near the lowest and highest values it is the least sure.
+
+### `survival` and `fit --event`
+
 - **Waits that are not over are not missing.** Someone who had not healed after 60 days waited at least 60. Leaving them out, or
   using `compare` on the days, makes waits look shorter than they are. Give the time they were last seen, and an `--event` that says
   it hadn't happened. This only works when they were lost for reasons that say nothing about the event.
@@ -150,17 +181,9 @@ Watch out for:
   number hides that, and `--until` compares average waits instead.
 - **Groups have to be known from the start.** Those who got a second treatment had to wait long enough to get it, so
   comparing them with the rest makes that treatment look good whatever it does.
-- **Choose rows by what was known from the start**, and before looking at p-values. Trying one part of the data after another finds
-  something by chance. A low p-value in one part and a high one in another doesn't show that they differ, and `--interaction` tests that.
-- **Going together is not causing.** `relate` and `fit` can't tell which one is the cause, or whether a
-  third thing is.
-- **Groups can hide or reverse a relation.** In the penguin data longer bills are less deep over all rows,
-  and deeper within every species. When there are groups, look inside each one too, or add them to `fit`.
-- **Taking something into account can also hide an effect.** Leave out of `fit` what the treatment itself
-  changes, such as blood pressure when asking whether a pressure drug prevents strokes.
-- **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
-  would matter, the data can't tell. To show that there is none that matters, give the largest one that doesn't with `--margin`,
-  and read `equivalence`. Choose it before looking at the data, from what matters.
+
+### `--bayes`
+
 - **`--bayes` answers from a prior**, which is what was likely before the data. Always say which one, and what the note says
   about others. Choose it by what is known about the subject, never by the answer. A probability of 97% that a difference is above 0
   is no proof of a large one: give `--margin` or read the credible interval.
@@ -170,9 +193,18 @@ Watch out for:
   0 has a probability of 99.5% whatever the prior. But the Bayes factor is 3 against a difference with a flat prior, which expects 10% against 80% just
   as much, and 5 for one with `--prior 4,96`, which expects about 4%. Go by the probabilities, and set the prior from what was known before.
 - **Don't run both and report the nicer one.** Decide between a test and `--bayes` before looking at either.
-- **A curve has no single slope.** Read whether there is any relation, whether it bends, and the differences between the
-  quartiles, or use `--at` for several places. Near the lowest and highest values it is the least sure.
-- **One-sided tests** (`--tail greater`) only when the other direction was ruled out in advance.
+
+### `check`, `power`, `resemble` and `mixture`
+
+- **`check` is not for choosing a test.** Letting it choose between tests gave 10% false alarms instead of 5% in a
+  simulation with uneven groups, and always using `welch` gave 5%. It is for describing data, and for checking what
+  another program or a colleague took for granted. A high p-value doesn't show that values are normally distributed.
+- **Power is for planning.** Use the smallest difference that would matter, not the one the data showed: power
+  worked out from a finished study only repeats its p-value. Add rows for the ones you expect to lose.
+- **`resemble` always has a first place**, also when no distribution fits. Look at its `gap` and the notes. With few
+  rows most of them fit, and with many none does exactly. What is known about where values come from counts for more.
+- **`mixture` finds normal groups, also where there is one group that isn't normal.** With 500 skewed values it always found 2 to 4. So does one
+  that is flat. Every answer with groups has a note about that. When a column does say the group, use `compare`.
 """
 
 priv const REPORTS: str = """
@@ -182,7 +214,7 @@ priv const REPORTS: str = """
 |---|---|
 | `rows` | How many were `read` and `used` |
 | `rates` | From `fit --counts`: for each group, how many `events` in how much `exposure`, and the `rate`, straight from the data |
-| `numbers` | A summary of each group or column that was used |
+| `numbers` | A summary of each group or column that was used. `outliers` is how many values are far from the middle half, and is left out when that half is a single value, as with many a yes or no or count |
 | `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram`, `density` | From `describe`. `density` has the `height` of the smooth curve at each place in `at`, the same places for every group. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
 | `interaction` | From `compare` with two categories, or `fit --interaction`: whether what one does depends on the other. `difference` says by how much when that is one number. With more groups, `differences` has it for each pair of them, from all rows together. Read it first |
@@ -318,10 +350,10 @@ priv const METHODS: str = """
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright). For ranks of up to 12 rows the p-value
   counts every possible order, also with ties. Above that it comes from Student's t, as in SciPy.
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
-  is compared with its first group in the data, or the one in `--reference`. It takes relations to be straight without `--curve`,
+  is compared with its first group in the data, or the one in `--reference`. Groups that are numbers, such as visits, come after it from low to high. It takes relations to be straight without `--curve`,
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
 - **fit --interaction** adds the products of two columns. The answers are about the first one, inside each group of the
-  second, or at its quartiles when it has numbers. All rows count for each of them, so they are not the same as fitting parts of the file.
+  second. When that has numbers, it is done at each of them, or at the quartiles of the rows used when there are more than 7, and a note says which. All rows count for each of them, so they are not the same as fitting parts of the file.
   To compare two groups of three, read `differences` in `interaction`, and don't leave the third out with `--where`: how much subjects differ is known less well then.
 - **fit --curve** is a natural cubic spline with 4 knots at the places Harrell advises, so it is straight at both ends. Without it, a note
   says when a curve would fit clearly better.

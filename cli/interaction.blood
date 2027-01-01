@@ -60,26 +60,32 @@ priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predi
     try {
         let ((left, middle_a), (right, middle_b)) = (around(p, columns)?, around(q, columns)?)
         let i = Interaction { a: at_a, b: at_b, first: columns.len(), from_a: p.first, from_b: q.first, wide_a: left.len(), wide_b: right.len(), middle_a, middle_b, places: [] }
+        let view = if q.category { "each `${q.name}`" } else { "each value of `${q.name}`" }
         if q.category { for g in 0..q.groups.len() { i.places.push(("${q.name}=${q.groups[g]}", [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..right.len()])) } } else {
-            let places = typical(bstats.Sorted.from_slice(columns[q.first])?)
+            let (places, all) = typical(bstats.Sorted.from_slice(columns[q.first])?)
             let wide = places[places.len() - 1] - places[0]
             for x in places { i.places.push(("${q.name}=${given_within(x, wide)}", [x - middle_b])) }
+            // Two parts of the data have other quartiles, and their answers would seem to differ because of that.
+            if !all { view = "the quartiles of `${q.name}` in the rows that are used, which are ${std.text.join([given_within(x, wide) for x in places], ", ")}. Other rows, such as a part chosen with --where, can have other ones" }
         }
         for c in bstats.products(left, right)? { columns.push(c.clone()) }
-        r.note("one_view", "the answers are about `${p.name}` for ${if q.category { "each `${q.name}`" } else { "some values of `${q.name}`" }}", "--interaction ${quoted("${q.name},${p.name}")} for the other way around")
+        r.note("one_view", "the answers are about `${p.name}` for $view", "--interaction ${quoted("${q.name},${p.name}")} for the other way around")
         i
     } catch { e => fail explained(e, "--interaction") }
 }
 
-/// Values to look at: all of them when there are up to 3, and otherwise the median and the quartiles.
-priv fn typical(s: bstats.Sorted) -> Vec<f64> {
+/// More values than this are not looked at one by one. Visits and scores mostly have fewer.
+priv const MOST_VALUES: u64 = 7
+
+/// Values to look at, from low to high, and whether they are all there are. Otherwise they are the median and the quartiles.
+priv fn typical(s: bstats.Sorted) -> (Vec<f64>, bool) {
     let seen: Vec<f64> = []
-    for x in s.as_slice() { if !seen.contains(x) { seen.push(x) }; if seen.len() > 3 { break } }
-    if seen.len() <= 3 { return seen }
+    for x in s.as_slice() { if !seen.contains(x) { seen.push(x) }; if seen.len() > MOST_VALUES { break } }
+    if seen.len() <= MOST_VALUES { return (seen, true) }
     let (q1, q3) = s.quartiles()
     let out: Vec<f64> = []
     for x in [q1, s.median(), q3] { if !out.contains(x) { out.push(x) } }
-    out
+    (out, false)
 }
 
 /// Every combination of two categories needs rows, since its difference is asked about.
@@ -149,6 +155,6 @@ priv fn more_there(says: Wording, p: Predictor, q: Predictor, k: u64, from: u64,
     let what = if p.category { "${p.groups[k + 1]} ${says.to} ${p.groups[0]}" } else if says.ratio != "" { "The ${says.ratio} for each 1 more of ${p.name}" } else { "The change for each 1 of ${p.name}" }
     let more = if says.ratio != "" {
         if q.category { "is this many times as large for ${q.name}=${q.groups[to]} as for ${q.name}=${q.groups[from]}" } else { "is multiplied by this for each 1 more of ${q.name}" }
-    } else if q.category { "is this much larger for ${q.name}=${q.groups[to]} than for ${q.name}=${q.groups[from]}" } else { "changes by this much for each 1 of ${q.name}" }
+    } else if q.category { "for ${q.name}=${q.groups[to]}, minus the same for ${q.name}=${q.groups[from]}" } else { "changes by this much for each 1 of ${q.name}" }
     "$what $more"
 }
