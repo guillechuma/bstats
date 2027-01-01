@@ -541,7 +541,8 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
     let few_rows = l.tall <= FEW_ROWS
     if few_rows { for o in other { caught.push(o.clone()) } }
     let whole = l.fits_all()
-    let ways = if whole || few_rows { DESCENTS } else if l.tall < 1000 { DESCENTS / 5 } else { 0u64 }
+    // Without slopes that vary no top is that narrow.
+    let ways = if l.own == 1 { 0u64 } else if whole || few_rows { DESCENTS } else if l.tall < 1000 { DESCENTS / 5 } else { 0u64 }
     let (best, tried, lowest): (Option<(f64, Top)>, u64, f64) = (.None, 0, std.f64.INFINITY)
     // With many rows a top is hardly ever missed, so the longer way is only for when there seems to be none.
     for more in [ways, if ways == 0 { DESCENTS / 5 } else { 0u64 }] {
@@ -620,7 +621,7 @@ priv const MUCH: f64 = 0.1
 priv const NEXT_TO_NOTHING: f64 = 1.0e-10
 
 /// From how many starts the search goes that way.
-priv const DESCENTS: u64 = 10
+priv const DESCENTS: u64 = 5
 
 /// At a top the weighted squares are as many as there are rows to spare. Where they aren't, rounding made it up.
 priv fn Layout.is_top(l: Layout, t: Top, open: f64) -> bool { (l.weighed(t.variances, Bent { many: 0, pairs: [] }, 1).left / open - 1.0).abs() < 1.0e-3 }

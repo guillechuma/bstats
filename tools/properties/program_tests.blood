@@ -136,15 +136,27 @@ test "every command with --bayes answers for a file that suits it" {
 }
 
 test "the program answers or explains" {
-    provide { std.tasks.PoolTasks } { verify.property(seed: 20, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 20, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains, a second part" {
-    provide { std.tasks.PoolTasks } { verify.property(seed: 120, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 120, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains, a third part" {
-    provide { std.tasks.PoolTasks } { verify.property(seed: 220, trials: 2000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+    provide { std.tasks.PoolTasks } { verify.property(seed: 220, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+}
+
+test "the program answers or explains, a fourth part" {
+    provide { std.tasks.PoolTasks } { verify.property(seed: 320, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+}
+
+test "the program answers or explains, a fifth part" {
+    provide { std.tasks.PoolTasks } { verify.property(seed: 420, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
+}
+
+test "the program answers or explains, a sixth part" {
+    provide { std.tasks.PoolTasks } { verify.property(seed: 520, trials: 1000) { mut t => let command = COMMANDS[t.pick(COMMANDS.len())]; answers(mut t, command) } }
 }
 
 test "the program answers or explains with --bayes for means" {
