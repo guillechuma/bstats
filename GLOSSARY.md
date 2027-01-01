@@ -30,7 +30,7 @@ _Avoid_: Pivot table
 **Subject**:
 Whoever or whatever is measured. One subject measured several times is one observation.
 A class, a plate or a question can be one too, when rows that share it are alike.
-_Standard term_: Cluster, random effect
+_Standard term_: Cluster, or level of a grouping factor. Its random effect is its **base**
 _Avoid_: Participant, sample, case
 
 **Kind of subject**:
@@ -61,8 +61,10 @@ Of odds or rates: how many times those of one subject are those of another that 
 _Standard term_: Median odds ratio
 
 **Share**:
+A part of a whole that is not a count of observations, from 0 to 1, such as the variation that a predictor accounts for, or how much of a mixture is one hidden group.
 Of a kind of subject: how much of the variation that the predictors leave is between its subjects, and not inside them.
-_Standard term_: Intraclass correlation, ICC
+_Standard term_: For a kind of subject, intraclass correlation, ICC
+_Avoid_: Using it for a proportion of observations
 
 **Time**:
 One of several occasions on which the same subjects are measured.
@@ -155,7 +157,7 @@ _Avoid_: Global test
 
 **Interaction**:
 What one category or predictor does depends on another one. Between two categories it is a difference between differences.
-_Standard term_: Effect modification
+_Standard term_: The same. Effect modification is close, but is about one cause whose effect differs between groups
 _Avoid_: Synergy
 
 **Contrast**:
@@ -196,6 +198,11 @@ _Avoid_: Change, for groups that are not pairs
 Between groups, the median of every difference between a value of one and a value of the other. It is not the difference between their two medians.
 _Standard term_: Hodges-Lehmann estimate
 _Avoid_: Difference in medians
+
+**Superiority**:
+How often a random value of the first group is above one of the second, with half of the ties. 0.5 is no difference. It says nothing about being better.
+_Standard term_: Probability of superiority, common language effect size
+_Avoid_: Using it for a study that has to show that something is better
 
 **Coefficient**:
 How much y changes for 1 more of a predictor, with the other predictors equal. For a category, the difference with the reference group.

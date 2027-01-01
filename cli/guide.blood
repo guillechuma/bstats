@@ -400,7 +400,7 @@ bstats uses plain words, each for one idea. These are the names that books, pape
 | what the columns leave | residual |
 | overlap | collinearity, variance inflation |
 | curve, knots | restricted (natural) cubic spline |
-| interaction | interaction, effect modification |
+| interaction | the same; effect modification is close, but is about a cause |
 | chance | predicted probability, risk |
 | difference in chances (`--difference`) | average marginal effect, risk difference by standardization (g-computation) |
 | rate ratio, `--per` | incidence rate ratio, exposure or offset |
