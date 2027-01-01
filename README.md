@@ -9,7 +9,7 @@ file. It is one program for people and AI agents, and a library to build your ow
 - **Answers in sentences.** They give the size of a difference and how sure that is, not only a p-value, and name the method.
 - **Nothing silent.** Notes say which rows were left out, and what could mislead.
 - **Checked from outside.** More than 125,000 comparisons with R, SciPy, statsmodels and the certified values of NIST. [You can repeat them](#is-it-right).
-- **Small and fast.** Once built, it is one program of 5 MB that needs no R or Python. It compares groups in a million rows in under a second.
+- **Small and fast.** It is one program of 5 MB that needs no R or Python. It compares groups in a million rows in under a second.
 
 ```console
 $ bstats compare examples/penguins.csv --value body_mass_g --by sex
@@ -23,14 +23,29 @@ note: 11 rows had no `body_mass_g` or no `sex`
 ```
 
 > [!NOTE]
-> Blood is at an early stage and can change between releases. This version of bstats needs Blood 0.0.30.
+> Blood is at an early stage and can change between releases. Building this version of bstats takes Blood 0.0.30. The [download](#install) doesn't need it.
 > When yours is newer and refuses to build it, put `BLOOD_TOOLCHAIN=0.0.30` in front of the command.
 
 [Install](#install) · [Start with your own file](#start-with-your-own-file) · [What it can answer](#what-it-can-answer) · [For agents](#for-agents) · [The library](#the-library) · [Is it right?](#is-it-right) · [Speed and limits](#speed-and-limits)
 
 ## Install
 
-There are no ready-made downloads yet, and it has only been tested on Linux. [Install Blood](https://github.com/anomalyco/blood#get-started), and then:
+On Linux, with an Intel or AMD processor from about 2013 or later:
+
+```sh
+curl -LO https://github.com/guillechuma/bstats/releases/latest/download/bstats-linux-x64.tar.gz
+tar -xzf bstats-linux-x64.tar.gz
+mkdir -p ~/.local/bin && cp bstats-linux-x64/bstats ~/.local/bin
+bstats --version
+```
+
+It is one program that needs nothing else, and it runs on old and new systems alike. When the shell can't find `bstats`, add `~/.local/bin` to your `PATH`.
+"Illegal instruction" means that the processor is too old for it. Each [release](https://github.com/guillechuma/bstats/releases) also has a `.sha256` file, to check
+the download with `sha256sum --check`.
+
+### Build it yourself
+
+There is no download for macOS or ARM yet, and bstats has only been tested on Linux. [Install Blood](https://github.com/anomalyco/blood#get-started), and then:
 
 ```sh
 git clone https://github.com/guillechuma/bstats
@@ -38,7 +53,7 @@ cd bstats
 blood build --release bstats_cli.main -o target/bstats
 ```
 
-That makes one program, `target/bstats`. Copy it to a folder on your `PATH`, such as `~/.local/bin`, to run it from anywhere.
+That makes the same program, `target/bstats`, to copy to `~/.local/bin`.
 
 ## Start with your own file
 
