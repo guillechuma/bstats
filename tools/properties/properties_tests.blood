@@ -371,7 +371,7 @@ test "waits within strata" {
             (try bstats.Waits.from_lists([waits[i] for i in rows], [happened[i] for i in rows])).ok()
         } for g in 0..2u64] for s in 0..3u64]
         if !overall(try bstats.log_rank_within_test(strata)) { return false }
-        let r = (try bstats.CoxRegression.fit_within(columns, waits, happened, within)).ok() ?? return true
+        let r = (try bstats.CoxRegression.fit(columns, waits, happened, within)).ok() ?? return true
         let (at, time, group) = (numbers(mut t, columns.len()), waits[t.pick(n)], t.pick(3))
         t.show("at", at)
         t.show("time and group", (time, group))

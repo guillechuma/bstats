@@ -538,7 +538,7 @@ test "mixed ratios of very few subjects have no end instead of a search without 
 test "steady ratios keep their digits when one subject has nearly all the weight" {
     // The average of those waiting is then within a hundred-thousandth of the one with the event. The answer has 50 digits behind it.
     let events = yes_where([0, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1])
-    let r = CoxRegression.fit_within([[-0.31102928110271844, 1.5730792546235666, -1.4464699922653224, 3.071528236958533, -2.5028724730415117, 3.976382768145771, -1.0109770569898113, 1.032850491097579, -0.45337006378925576, 1.7331712280242315, 4.399939102113702, 0.14908189446412937, -0.4378731320625874, 0.9615403141137803, 3.067804276398083], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]], [20.37544717576968, 11.523378964817226, 5.242468530100536, 88.08941373643638, 0.8782361613936753, 16.203810213534364, 1.2729931646170825, 14.660352614853888, 2.007565255764881, 0.4029139084575528, 33.87308282889827, 4.067890014344695, 5.691198162741529, 35.214171247947206, 122.3260233685614], events, [1, 0, 0, 1, 1, 2, 0, 2, 0, 1, 1, 0, 1, 1, 1])?
+    let r = CoxRegression.fit([[-0.31102928110271844, 1.5730792546235666, -1.4464699922653224, 3.071528236958533, -2.5028724730415117, 3.976382768145771, -1.0109770569898113, 1.032850491097579, -0.45337006378925576, 1.7331712280242315, 4.399939102113702, 0.14908189446412937, -0.4378731320625874, 0.9615403141137803, 3.067804276398083], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]], [20.37544717576968, 11.523378964817226, 5.242468530100536, 88.08941373643638, 0.8782361613936753, 16.203810213534364, 1.2729931646170825, 14.660352614853888, 2.007565255764881, 0.4029139084575528, 33.87308282889827, 4.067890014344695, 5.691198162741529, 35.214171247947206, 122.3260233685614], events, [1, 0, 0, 1, 1, 2, 0, 2, 0, 1, 1, 0, 1, 1, 1])?
     assert (r.steady_test([0, 1])?.statistic / 1.14560301598215519 - 1.0).abs() < 1.0e-11
     // The end of this interval is next to the smallest number there is.
     assert (r.hazard_ratio_test(0)?.estimate.interval.low / 1.5342605657333e-306 - 1.0).abs() < 1.0e-8
@@ -566,7 +566,7 @@ test "mixed regression keeps its digits when lines take over most of a variance"
 test "hazard ratios keep their digits where the likelihood is flat" {
     // Hazards of one row are up to e^500 times those of another, so the last digit of a log moves the top. The answers have 50 digits behind them.
     let columns: Vec<Vec<f64>> = [[0.5200586230665225, -0.8269447688870988, 1.8910390801012928, 0.5573452336131822, 0.20190740949707262, -1.6314676154551169, -15.917959256638872, 3.607908123558856, -0.841517098458453, 0.3933527626350011, -1.1489562548274508, -0.3118307640002143, 0.09766753435209342, 11.890951588852733, -0.6332713134428443], [0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0], [8.817144717832086, -0.6871494453817665, 3.282813804078977, -0.17176654125059687, -1.3960492844255588, -2.188376100341453, 0.5318999284942244, 23.16462464192612, -0.350599865145946, 2.786308002430525, -24.327906779721335, 0.2367815178480661, -0.011340234241726624, -0.32193057714799317, 0.490931388934372]]
-    let r = CoxRegression.fit_within(columns, [262.38847237551704, 4.941373160967566, 228.55047961978386, 6.025592758912625, 13.758513929520964, 0.0013692240053995261, 0.6321908370043514, 68.85533162621253, 4.275284457514975, 1102.8115582561452, 2.672413517223687, 4.880955250681674, 43.410209160469314, 569.1474744438906, 14.60821677086849], yes_where([0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1]), [1, 1, 2, 1, 2, 0, 0, 0, 0, 2, 2, 0, 2, 1, 1])?
+    let r = CoxRegression.fit(columns, [262.38847237551704, 4.941373160967566, 228.55047961978386, 6.025592758912625, 13.758513929520964, 0.0013692240053995261, 0.6321908370043514, 68.85533162621253, 4.275284457514975, 1102.8115582561452, 2.672413517223687, 4.880955250681674, 43.410209160469314, 569.1474744438906, 14.60821677086849], yes_where([0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1]), [1, 1, 2, 1, 2, 0, 0, 0, 0, 2, 2, 0, 2, 1, 1])?
     assert (r.coefficients[1] / -23.286107458953115 - 1.0).abs() < 1.0e-9
     assert (r.waiting_at(4.880955250681674, [0.3565522189311136, 0.9, 1.1570256782591997], 0.9, .Some(0))?.value / 0.26152304699076884 - 1.0).abs() < 2.0e-9
 }
@@ -1032,22 +1032,22 @@ test "comparing within strata" {
     // One stratum is none, and what the strata are called doesn't matter.
     assert log_rank_within_test([[.Some(one.clone()), .Some(two.clone())]])? == log_rank_test([one.clone(), two.clone()])?
     let whole = CoxRegression.fit([first.clone()], waits, happened)?
-    assert CoxRegression.fit_within([first.clone()], waits, happened, [0u64 for _ in waits])? == whole
+    assert CoxRegression.fit([first.clone()], waits, happened, [0u64 for _ in waits])? == whole
     let half: Vec<u64> = [i % 2 for i in 0..n]
-    let (r, s) = (CoxRegression.fit_within([first.clone()], waits, happened, half)?, CoxRegression.fit_within([first.clone()], waits, happened, [1 - h for h in half])?)
+    let (r, s) = (CoxRegression.fit([first.clone()], waits, happened, half)?, CoxRegression.fit([first.clone()], waits, happened, [1 - h for h in half])?)
     assert close(r.hazard_ratio_test(0)?.p, s.hazard_ratio_test(0)?.p) && close(r.concordance, s.concordance) && close(r.steady_test([0])?.p, s.steady_test([0])?.p)
     assert close(r.waiting_at(9.0, [1.0], 0.95, .Some(1))?.value, s.waiting_at(9.0, [1.0], 0.95, .Some(0))?.value)
     // Waits in another unit in one stratum are never compared with the others, so nothing changes but whether ratios are steady.
-    let t = CoxRegression.fit_within([first.clone()], [if half[i] == 1 { 1024.0 * waits[i] } else { waits[i] } for i in 0..n], happened, half)?
+    let t = CoxRegression.fit([first.clone()], [if half[i] == 1 { 1024.0 * waits[i] } else { waits[i] } for i in 0..n], happened, half)?
     assert close(t.hazard_ratio_test(0)?.p, r.hazard_ratio_test(0)?.p) && close(t.waiting_at(9.0 * 1024.0, [0.0], 0.95, .Some(1))?.interval.low, r.waiting_at(9.0, [0.0], 0.95, .Some(1))?.interval.low)
     // A stratum with a single subject adds nothing.
     let alone = [if i == 0 { 2 } else { half[i] } for i in 0..n]
     let rest: Vec<u64> = [i for i in 1..n]
-    let (u, v) = (CoxRegression.fit_within([first.clone()], waits, happened, alone)?, CoxRegression.fit_within([[first[i] for i in rest]], [waits[i] for i in rest], [happened[i] for i in rest], [half[i] for i in rest])?)
+    let (u, v) = (CoxRegression.fit([first.clone()], waits, happened, alone)?, CoxRegression.fit([[first[i] for i in rest]], [waits[i] for i in rest], [happened[i] for i in rest], [half[i] for i in rest])?)
     assert close(u.coefficients[0], v.coefficients[0])
-    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths) && (try CoxRegression.fit_within([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange)
+    assert (try CoxRegression.fit([first.clone()], waits, happened, [0])) is .Err(.UnequalLengths) && (try CoxRegression.fit([first.clone()], waits, happened, [n + i for i in 0..n])) is .Err(.OutOfRange)
     // Nobody is ever compared with anyone.
-    assert (try CoxRegression.fit_within([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, .Some(2))) is .Err(.OutOfRange)
+    assert (try CoxRegression.fit([first.clone()], waits, happened, [i for i in 0..n])) is .Err(.NoSpread) && (try r.waiting_at(9.0, [1.0], 0.95, .Some(2))) is .Err(.OutOfRange)
     assert code_of_overall(try log_rank_within_test([])) == "too_few" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None, .Some(two.clone())]])) == "no_spread" && code_of_overall(try log_rank_within_test([[.Some(one.clone()), .None], [.None]])) == "unequal_lengths"
 }
 
@@ -1160,10 +1160,10 @@ test "what never differs inside a stratum has no hazard ratio" {
     let x = [((i * 7) % 11).to_f64() for i in 0..n]
     let beds = [[120.0f64, 300.0, 80.0, 410.0][i % 4] for i in 0..n]
     let mixed = [x[i] + 3.0 * within[i].to_f64() for i in 0..n]
-    let alone = CoxRegression.fit_within([x.clone()], waits, happened, within)?
+    let alone = CoxRegression.fit([x.clone()], waits, happened, within)?
     assert alone.overall_test().df == 1.0
     for (columns, want) in [([x.clone(), beds.clone()], 1u64), ([beds.clone(), x.clone()], 0), ([x.clone(), mixed.clone()], 1)] {
-        assert match (try CoxRegression.fit_within(columns, waits, happened, within)) { .Err(.Redundant { at }) => at == want, _ => false }
+        assert match (try CoxRegression.fit(columns, waits, happened, within)) { .Err(.Redundant { at }) => at == want, _ => false }
         // Compared with everyone, they do differ.
         assert (try CoxRegression.fit(columns, waits, happened)) is .Ok(_)
     }

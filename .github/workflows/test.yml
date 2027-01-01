@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Reads the version from `toolchain` in workspace.blood.
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.28
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
       - run: blood pkg fetch
       - run: blood lint
       - run: blood build bstats_cli.main -o target/bstats

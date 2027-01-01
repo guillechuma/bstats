@@ -489,7 +489,7 @@ The parts the tests are made of are there to build with:
 | `ProportionRegression` | The proportion of hits from several columns, when rows have a number of trials, with odds ratios, the same tests and `proportion_difference` |
 | `Waits` | How long until an event, also when it hasn't happened to some: the curve, `waiting_at`, `median`, `quantile` and `average_until` |
 | `log_rank_test`, `average_wait_test`, `expected_events` | Compare waits between groups. `log_rank_within_test` and `expected_events_within` do so inside each stratum |
-| `CoxRegression` | How soon it happens from several columns, with hazard ratios and the same tests, `waiting_at` for the chance of still waiting, and `steady_test` for whether ratios change over time. `fit_within` gives each stratum a hazard of its own |
+| `CoxRegression` | How soon it happens from several columns, with hazard ratios and the same tests, `waiting_at` for the chance of still waiting, and `steady_test` for whether ratios change over time. `within` gives each stratum a hazard of its own |
 | `products` | Columns that let one predictor depend on another. `weighted_test` of any regression then gives what it does at some place |
 | `Orthogonal` | Least squares and overlap for columns of your own |
 | `bootstrap`, `permutation_test` | Intervals and tests for any statistic, given as a closure |

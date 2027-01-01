@@ -488,7 +488,7 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
         // The second list in `counts`, if there is one, has the strata, and the prediction is for stratum 0.
         "hazards" => {
             let within: Vec<u64> = if c.counts.len() > 1 { c.counts[1].clone() } else { [] }
-            let r = match (try bstats.CoxRegression.fit_within(c.groups, c.a, [x == 1 for x in c.counts[0]], within)) { .Ok(r) => r, .Err(e) => { o.errors.push("hazards ${e.code()}"); return } }
+            let r = match (try bstats.CoxRegression.fit(c.groups, c.a, [x == 1 for x in c.counts[0]], within)) { .Ok(r) => r, .Err(e) => { o.errors.push("hazards ${e.code()}"); return } }
             let k = c.groups.len()
             o.put("cox.r2", r.r_squared)
             o.put("cox.log", r.log_likelihood)

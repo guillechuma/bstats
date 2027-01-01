@@ -174,7 +174,7 @@ priv fn pairs_of_waits(mut r: Report, a: SurvivalArgs, what: str, groups: [Waite
             let within = groups[i].within.clone()
             for s in groups[j].within { within.push(s) }
             for k in 0..groups[j].lengths.len() { lengths.push(groups[j].lengths[k]); happened.push(groups[j].happened[k]); first.push(0.0) }
-            let m = (try bstats.CoxRegression.fit_within([first], lengths, happened, numbered(within))).ok() ?? { r.note("no_pair", "`$x` against `$y` has no hazard ratio that is a number, because one of them had all its events before the other had any, or had none at all${if a.within is .Some(w) { ", or they were never together in the same `$w`" } else { "" }}", "--until with a time, to compare average waits"); continue }
+            let m = (try bstats.CoxRegression.fit([first], lengths, happened, numbered(within))).ok() ?? { r.note("no_pair", "`$x` against `$y` has no hazard ratio that is a number, because one of them had all its events before the other had any, or had none at all${if a.within is .Some(w) { ", or they were never together in the same `$w`" } else { "" }}", "--until with a time, to compare average waits"); continue }
             if (try m.steady_test([0])) is .Ok(s) && s.p < 0.05 / pairs.to_f64() { note_changing(mut r, "`$x` against `$y`", s.p, "--at with a few times, or --until with one, to see how they differ") }
             try { m.hazard_ratio_test(0, level: a.level)? } catch { e => fail explained(e, "--wait") }
         }
@@ -203,7 +203,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     let what = ends.what.clone()
     if !happened.contains(true) { fail Problem { code: "no_spread", at: "--event", message: "$what never happens in the rows that are used, so there is nothing to compare", suggest: "check --event, or leave out the --x with most missing" } }
     let within: Vec<u64> = if strata is .Some(s) { s.of.clone() } else { [] }
-    let m = try { bstats.CoxRegression.fit_within(columns, waits, happened, within)? } catch {
+    let m = try { bstats.CoxRegression.fit(columns, waits, happened, within)? } catch {
         bstats.Error.Separated { at } => {
             let (who, p) = blamed(predictors, i, at)
             fail Problem { code: "separated", at: "--x", message: "in some rows these columns tell for whom $what happens first without a mistake, or that it never does. $who does most of it, so its hazard ratio would be 0 or infinite", suggest: if p.category { "join groups. `bstats survival --by ${word(p.name)}` shows the events of each" } else { "leave it out" } }
@@ -219,7 +219,7 @@ priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor
     }
     r.waits.push(described(mut r, WaitDetails { level: a.level }, what, "", Waited { name: "", lengths: waits.clone(), happened: happened.clone() }.whole()?, .None)?)
     let says = Wording { number: "Hazard ratio of $what for each 1 more of", groups: "Hazard ratio of $what by", to: "against", any: "Any difference in how soon $what happens", of: what.clone(), ratio: "hazard ratio" }
-    let bent = answer(mut r, a, m, says, predictors, i, columns) { all => (try bstats.CoxRegression.fit_within(all, waits, happened, within)).ok() }?
+    let bent = answer(mut r, a, m, says, predictors, i, columns) { all => (try bstats.CoxRegression.fit(all, waits, happened, within)).ok() }?
     let found = m.overall_test()
     r.overall = .Some(OverallAnswer { says: "Any relation of how soon $what happens with ${together(predictors)}${if strata is .Some(s) { ", compared inside each ${s.name}" } else { "" }}: ${p_text(found.p)}. The one with the higher hazard has it first in ${percent(m.concordance)} of pairs, where 50% is guessing", found: move found })
     r.cox = .Some(CoxModel { events: m.events, n: m.n, r_squared: m.r_squared, concordance: m.concordance })

@@ -12,7 +12,7 @@ namespace bstats
 ///
 /// Rows can be of groups with a hazard of their own, such as hospitals (strata). Then only rows of the same one are compared:
 ///
-///     bstats.CoxRegression.fit_within([treated], days, relapsed, hospital)?
+///     bstats.CoxRegression.fit([treated], days, relapsed, hospital)?
 ///
 /// Categories go in as they do for [[Regression]]. Tests and intervals compare likelihoods, as in
 /// [[LogisticRegression]]. Events at the same time are taken together by Efron's method.
@@ -225,11 +225,8 @@ impl Outcomes for RiskSets {
 /// for [[Waits]]. Needs at least 2 more rows than predictors. Fails with `.Separated` when a group has no events, or a
 /// predictor tells who has them first without a mistake, since hazard ratios then have no end.
 /// Fails with `.TooFlat` when rounding hides which coefficients fit best, mostly because of a value extremely far from all others.
-pub fn CoxRegression.fit(columns: [Vec<f64>], waits: [f64], happened: [bool]) -> CoxRegression fails { Error } { CoxRegression.fit_within(columns, waits, happened, [])? }
-
-/// The same when rows are only compared with others of the same group. `within` has the number of that group for each row, from
-/// 0, or nothing when all are compared.
-pub fn CoxRegression.fit_within(columns: [Vec<f64>], waits: [f64], happened: [bool], within: [u64]) -> CoxRegression fails { Error } {
+/// `within` has the number of a group for each row, from 0, when rows are only compared with others of the same one.
+pub fn CoxRegression.fit(columns: [Vec<f64>], waits: [f64], happened: [bool], within: Vec<u64> = []) -> CoxRegression fails { Error } {
     let n = waits.len()
     let order = wait_order(waits, happened)?
     if within.len() > 0 && within.len() != n { fail .UnequalLengths { left: within.len(), right: n } }

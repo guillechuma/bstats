@@ -515,7 +515,7 @@ test "curves match exact fractions" {
 
 test "regressions of hazards match a solver with more digits" {
     for c in answers()?.hazards {
-        let r = CoxRegression.fit_within(c.columns, c.waits, c.happened, c.within)?
+        let r = CoxRegression.fit(c.columns, c.waits, c.happened, c.within)?
         let k = c.columns.len()
         let o = TestOptions { tail: c.tail, level: c.level }
         for i in 0..k {
