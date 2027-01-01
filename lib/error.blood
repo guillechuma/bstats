@@ -36,7 +36,7 @@ pub enum Error {
     /// There aren't this many groups in the values: one of them would have fewer than 5 values, or hardly any spread, or two would be the same.
     NotApart { groups: u64 }
     /// There is no telling how much the subjects of the kind at this position differ, because each has a single row, because they are the same
-    /// ones as of another kind, or because nothing is left that differs between the rows of one.
+    /// ones as of another kind, or because nothing, or with slopes that vary hardly anything, is left that differs between the rows of one.
     Inseparable { at: u64 }
     /// So few subjects say too little about how much subjects differ to tell how sure this is.
     FewSubjects { got: u64 }
@@ -81,7 +81,7 @@ pub fn Error.message(e: Error) -> str {
         .Beyond { power } => "the best estimate is about 10 to the power of ${power.round()}, which is too far to work with"
         .NoExtraSpread { mean, variance } => "counts with a mean of $mean and a variance of $variance vary no more than independent events do, which Poisson describes"
         .NotApart { groups } => "these values don't fall into $groups groups that each have at least 5 of them and a spread"
-        .Inseparable { at } => "how much subjects of kind ${at + 1} differ can't be told from the rest, because each has a single row, they are the same as another kind, or nothing is left that differs between the rows of one"
+        .Inseparable { at } => "how much subjects of kind ${at + 1} differ can't be told from the rest, because each has a single row, they are the same as another kind, or hardly anything is left that differs between the rows of one"
         .FewSubjects { got } => "$got subjects say too little about how much subjects differ to tell how sure this is"
         .Unreachable { power } => "nothing in range gives a power of $power"
     }

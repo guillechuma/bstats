@@ -56,7 +56,7 @@ for case in load("bstats"):
         if e == "welch no_spread" and not any(k.endswith("|welch.stat") and number(v) is not None for k, v in (*python[i].items(), *(r[i] or {}).items())): continue
         # Points on one line leave no spread to judge it by.
         if e in ("slope no_spread", "no_spread") and exact.get(i, {}).get("exact|line.r2") == 1.0: continue
-        if e == "no_spread" and i.startswith("slopes") and on_a_line(*lists[i]): continue
+        if e == "no_spread" and i.startswith(("slopes", "relations")) and on_a_line(*lists[i]): continue
         # Pairs that all differ by exactly as much.
         if e == "paired no_spread" and len({Fraction(u) - Fraction(v) for u, v in zip(*lists[i])}) == 1: continue
         # And that don't differ at all.

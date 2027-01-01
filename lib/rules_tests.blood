@@ -1302,6 +1302,15 @@ test "counts that the rates fit exactly leave nothing to measure" {
     assert r.dispersion == 0.0 && (try r.overall_test()) is .Err(.NoSpread) && (try r.rate_ratio_test(0)) is .Err(.NoSpread)
 }
 
+test "a mixed model with next to nothing left inside subjects is found, or refused when that is too little" {
+    // The best one is in a place so narrow that hardly any start leads straight there. Up to 0.12.0 the first gave another one, far worse, and the second was
+    // refused. The answers are from 60 starts with 18 digits.
+    let (a, b) = (best_mixed([[0.749f64, -0.995, 0.837, -1.559, -0.83, -0.105, -0.121, -0.253, 0.486, -0.561, -0.828, 1.203, 2.061, -1.207, -0.123, 0.107].to_vec(), [-1.67f64, -0.52, 2.07, -0.91, -1.67, -0.52, 2.07, -0.91, -1.67, -0.52, 2.07, -0.91, -1.67, -0.52, 2.07, -0.91].to_vec()], [-0.596001f64, -0.817874, 0.08068, -1.21803, -1.132078, -0.607443, -0.298413, -0.826247, -0.68367, -0.714151, -0.376821, -0.389491, -0.149392, -0.867237, -0.296697, -0.718173], [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3], [1, 1, 0, 1, 2, 2, 1, 1, 2, 2, 2, 1, 1, 1, 2, 1])?, best_mixed([[1.459f64, -1.131, 0.089, -0.741, 0.335, 0.666, -0.076, 0.212, 0.623].to_vec(), [-1.09f64, 2.68, 0.24, -1.09, 2.68, 0.24, -1.09, 2.68, 0.24].to_vec()], [3.370131f64, 0.00851, 1.172814, 1.559146, -0.338282, 1.371844, 2.105361, -0.307443, 1.357123], [0, 1, 2, 0, 1, 2, 0, 1, 2], [1, 0, 1, 0, 1, 1, 2, 2, 2])?)
+    assert (a.log_likelihood - 55.93893906021984).abs() < 1.0e-5 && (b.log_likelihood - 16.38239548062487).abs() < 1.0e-5
+    // With 3e-10 of the variance left there is a best one too, but no digits to judge it by.
+    assert (try best_mixed([[0.084f64, -0.829, -0.099, -0.802, 2.103, -0.031, 0.311, 0.99, -0.996, 0.661, -0.853, 0.236, 0.838, -0.259, -0.419, -0.226, -0.43, 1.397, 0.268, 0.886].to_vec(), [0.35f64, -0.44, 0.2, 0.85, 0.35, -0.44, 0.2, 0.85, 0.35, -0.44, 0.2, 0.85, 0.35, -0.44, 0.2, 0.85, 0.35, -0.44, 0.2, 0.85].to_vec()], [1.00633f64, 1.378371, -1.279841, -1.062165, 2.312703, 2.43994, -1.991579, -2.139161, 0.638729, 2.5114, -0.737995, -1.615731, 1.382542, 1.838695, -1.049865, -1.338042, 0.868221, 3.593319, -1.543608, -1.589271], [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3], [0, 1, 2, 0, 2, 2, 1, 0, 1, 0, 2, 1, 1, 1, 2, 1, 1, 2, 2, 2])) is .Err(.Inseparable { .. })
+}
+
 test "a mixed model is the best one there is, and refused when there is none" {
     // Each has a top that is easy to miss: up to 0.11.0 the first two gave a lower one. The answers are from 200 starts with 18 digits.
     let (a, b) = (best_mixed([[0.528f64, -0.89, 1.524, -0.87, -0.439, 0.709, -1.374, -1.129, -1.733, -0.875, -2.535, -1.324].to_vec(), [-0.33f64, 0.78, 0.25, -0.61, -0.33, 0.78, 0.25, -0.61, -0.33, 0.78, 0.25, -0.61].to_vec()], [-2.855f64, -0.126, -0.197, 0.504, -1.667, 0.743, 1.335, 0.607, -1.264, -0.106, 0.891, 1.072], [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3], [])?, best_mixed([[-0.942f64, 1.683, 0.782, 0.792, -0.906, -0.635, 0.804, -0.515, -0.487].to_vec(), [0.39f64, -2.41, 0.22, 0.39, -2.41, 0.22, 0.39, -2.41, 0.22].to_vec()], [0.78989f64, -0.08491, 0.25108, 0.85887, -0.87389, -0.54737, 0.87083, -0.76, -0.45614], [0, 1, 2, 0, 1, 2, 0, 1, 2], [1, 1, 1, 1, 2, 0, 0, 0, 2])?)
@@ -1346,9 +1355,11 @@ test "points on one line leave nothing to measure, also when they are rounded" {
     assert l.residual_sd == 0.0 && l.r_squared == 1.0 && (l.slope - 3.0).abs() < 1.0e-14
     assert (try l.slope_test()) is .Err(.NoSpread) && (try l.slope_posterior()) is .Err(.NoSpread) && (try l.mean_at(0.5)) is .Err(.NoSpread)
     assert (try Regression.fit([xs.clone()], ys)?.coefficient_test(0)) is .Err(.NoSpread)
+    let r = pearson_test(xs, ys)?
+    assert r.estimate.value == 1.0 && r.p == 0.0 && (try correlation_posterior(xs, ys)) is .Err(.NoSpread)
     // A distance that isn't rounding counts, however small.
     ys[2] += 1.0e-12
-    assert (try Line.fit(xs, ys)?.slope_test()) is .Ok(_)
+    assert (try Line.fit(xs, ys)?.slope_test()) is .Ok(_) && (try correlation_posterior(xs, ys)) is .Ok(_)
 }
 
 test "a steep line far from 0 keeps its digits" {

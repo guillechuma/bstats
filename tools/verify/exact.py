@@ -63,7 +63,8 @@ def refused(c):
     M=levels.Model(c["groups"],c["a"],of)
     try:
         v=M.fit()
-        if v[0]<1e-6: return True
+        # Less than lib/mixed.blood goes on with.
+        if v[0]<(1.01e-7 if max(len(v) for _,v in of) else 1e-10): return True
         levels.mixed(c["groups"],c["a"],of,at=c["q"],variances=v)
     except ArithmeticError: return True
     return M.nothing_left(v)

@@ -1598,7 +1598,7 @@ test "a refusal gives the real reason" {
         for (ask, want) in [
             ("power compare --difference 1 --sd 1 --n 18446744073709551615", "has to be at most 1000000000000"), ("power compare --mean 1 --mean 2 --mean 3 --sd 1 --n 9223372036854775808", "has to be at most")
             ("power compare --difference 1e-9 --sd 1", "takes more than 1000000000000"), ("power compare --difference 1 --sd 1 --tail less", "--tail points the other way"), ("power compare --difference 0 --sd 1", "no difference to find")
-            ("dist hypergeometric --marked 5 --others 5 --taken 5 --random 18446744073709551615", "has to be at most 100000"), ("fit l.csv --x x --y y", "`x` gives `y` exactly"), ("fit l.csv --x x --y k", "`k` is 5 in every row")
+            ("dist hypergeometric --marked 5 --others 5 --taken 5 --random 18446744073709551615", "has to be at most 100000"), ("fit l.csv --x x --y y", "`x` gives `y` exactly"), ("relate l.csv --x x --y y --bayes", "`x` gives `y` exactly"), ("fit l.csv --x x --y k", "`k` is 5 in every row")
             ("fit l.csv --x x --y c --counts", r#""at":"--y""#), ("describe cr.csv", "carriage return"), ("describe none.csv", "columns 2 and 3 have no name"), ("describe other.csv", "there is no file")
         ] {
             let (code, out) = bstats_with(ask.split(" "))?

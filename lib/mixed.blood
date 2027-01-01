@@ -140,6 +140,8 @@ pub fn MixedRegression.fit(columns: [Vec<f64>], ys: [f64], subjects: [Subjects])
     // Bases and slopes that fit every row leave nothing to tell chance by.
     if l.free <= 0.0 { fail .Inseparable { at: first } }
     let found = l.most_likely()?
+    // This is a best model, but what is known about it would have few right digits, or none.
+    if l.own > 1 && found[0] < HARDLY_ANYTHING { fail .Inseparable { at: first } }
     let b = bends_of(found.len())
     // Bases and slopes that go together are hard to tell apart, and along the axes of what they have in common they don't.
     let (axes, straight, w, variances) = l.finished(found, b)
@@ -538,17 +540,28 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
     let other: Vec<(f64, Vec<f64>)> = [(0.0, [rand.normal() for _ in 0..many]) for _ in 0..(if l.own == 1 { 0u64 } else if l.tall <= CLOSELY { TOGETHER } else { TOGETHER / 5 })]
     let few_rows = l.tall <= FEW_ROWS
     if few_rows { for o in other { caught.push(o.clone()) } }
-    let best: Option<(f64, Top)> = .None
-    for (_, start) in caught {
-        let (surprise, t) = l.climbed(start, b)
-        if t.nothing { continue }
-        if !l.is_top(t, open) { continue }
-        if best is .Some(so_far) && so_far.0 <= surprise + 1.0e-9 { continue }
-        best = .Some((surprise, t))
+    let whole = l.fits_all()
+    let ways = if whole || few_rows { DESCENTS } else if l.tall < 1000 { DESCENTS / 5 } else { 0u64 }
+    let (best, tried, lowest): (Option<(f64, Top)>, u64, f64) = (.None, 0, std.f64.INFINITY)
+    // With many rows a top is hardly ever missed, so the longer way is only for when there seems to be none.
+    for more in [ways, if ways == 0 { DESCENTS / 5 } else { 0u64 }] {
+        if best is .Some(_) { break }
+        for h in 0..std.num.min(caught.len(), more) {
+            let (least, tops) = l.passed(caught[h].1, b, open)
+            lowest = lowest.min(least)
+            for at in tops { caught.push((0.0, at.clone())) }
+        }
+        while tried < caught.len() {
+            let (surprise, t) = l.climbed(caught[tried].1, b)
+            tried += 1
+            if t.nothing { continue }
+            if !l.is_top(t, open) { continue }
+            if best is .Some(so_far) && so_far.0 <= surprise + 1.0e-9 { continue }
+            best = .Some((surprise, t))
+        }
     }
     let (surprise, top) = best ?? fail .Inseparable { at: 0 }
     // When the rows don't all fit, something is left inside subjects, but with few rows it can be very little.
-    let whole = l.fits_all()
     if whole || few_rows {
         // Nothing left inside subjects can suit the data even better, or as well. Then there is no telling chance from the rest.
         caught.push((surprise, top.at.clone()))
@@ -575,14 +588,45 @@ priv fn Layout.most_likely(l: Layout) -> Vec<f64> fails { Error } {
         let left = top.variances[0]
         if whole && left < 1.0e-6 && l.weighed(l.variances(inside_of(top.at, 100.0 * left)), none, 1).surprise[0] < surprise + 0.01 { fail .Inseparable { at: 0 } }
     }
+    // Something that no climb got to fits better, where too little is left inside subjects to tell how much.
+    if lowest < surprise - 0.01 { fail .Inseparable { at: 0 } }
     top.variances
 }
+
+/// The tops on the way from much to nothing left inside subjects, from this start. Where little is left they are so narrow that hardly any start leads
+/// straight to them, but with more left they are wide, and move little from one step to the next. With how surprising the data is at the least on that way.
+priv fn Layout.passed(l: Layout, start: [f64], b: Bent, open: f64) -> (f64, Vec<Vec<f64>>) {
+    let (out, walk, held): (Vec<Vec<f64>>, Vec<f64>, f64) = ([], start.to_vec(), MUCH)
+    let (before, lowest) = (false, std.f64.INFINITY)
+    while held > NEXT_TO_NOTHING {
+        // A variance that became 0 would stay 0, also where it should grow again.
+        let least = 0.3 * held.sqrt()
+        let from: Vec<f64> = [if walk[k].abs() < least { least } else { walk[k] } for k in 0..start.len()]
+        let (surprise, t) = l.climbed(inside_of(from, held), b, true)
+        lowest = lowest.min(surprise)
+        // With more weighted squares than rows to spare, more should be left inside subjects.
+        let past = l.weighed(l.variances(t.at), Bent { many: 0, pairs: [] }, 1).left > open
+        if past && !before { out.push(t.at.clone()) }
+        before = past
+        walk = t.at.clone()
+        held *= 0.3
+    }
+    out.push(walk)
+    (lowest, out)
+}
+
+/// What is left inside subjects at the first step of that way, next to the variance of the data, and the least that it goes to.
+priv const MUCH: f64 = 0.1
+priv const NEXT_TO_NOTHING: f64 = 1.0e-10
+
+/// From how many starts the search goes that way.
+priv const DESCENTS: u64 = 10
 
 /// At a top the weighted squares are as many as there are rows to spare. Where they aren't, rounding made it up.
 priv fn Layout.is_top(l: Layout, t: Top, open: f64) -> bool { (l.weighed(t.variances, Bent { many: 0, pairs: [] }, 1).left / open - 1.0).abs() < 1.0e-3 }
 
 /// From how many places with a base and slopes that go together the search for nothing left inside subjects starts.
-priv const TOGETHER: u64 = 40
+priv const TOGETHER: u64 = 10
 
 /// With up to this many rows the search starts from those places too, and looks for tops with very little left inside subjects.
 priv const FEW_ROWS: u64 = 30
@@ -613,6 +657,9 @@ priv fn Layout.fits_all(l: Layout) -> bool {
 /// Steps that gain less than this only add digits, and when they no longer become smaller for this many in a row, there are none left to add.
 priv const SO_LITTLE: f64 = 1.0e-6
 priv const MOST_LOST: u64 = 12
+
+/// With slopes that vary, and less than this left inside subjects next to the variance around the lines, numbers of 16 digits can't tell the errors.
+priv const HARDLY_ANYTHING: f64 = 1.0e-7
 
 /// The same place with another variance inside subjects.
 priv fn inside_of(at: [f64], variance: f64) -> Vec<f64> { [if i == 0 { 0.5 * variance.ln() } else { at[i] } for i in 0..at.len()] }

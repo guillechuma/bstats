@@ -97,7 +97,9 @@ priv fn from_each<P>(prior: P, others: Vec<P>, asked: About, ask: P -> bstats.Po
 /// The correlation of two columns.
 priv fn believed_correlation(mut r: Report, a: RelateArgs, b: Both, x: str, y: str) fails { Problem } {
     let width = correlation_prior(a.prior)?
-    r.posteriors.push(try { from_each(width, bstats.other_correlation_widths(width), About { what: "Correlation of $x and $y", a: x.clone(), b: y.clone() }) { w => bstats.correlation_posterior(b.x, b.y, bstats.CorrelationBeliefs { width: w, level: a.level, margin: a.margin })? }? } catch { e => fail explained(e, if !all_same(b.x) && all_same(b.y) { "--y" } else { "--x" }) })
+    r.posteriors.push(try { from_each(width, bstats.other_correlation_widths(width), About { what: "Correlation of $x and $y", a: x.clone(), b: y.clone() }) { w => bstats.correlation_posterior(b.x, b.y, bstats.CorrelationBeliefs { width: w, level: a.level, margin: a.margin })? }? } catch { e =>
+        fail if e is .NoSpread && !all_same(b.x) && !all_same(b.y) { gives_exactly(y, "`$x` gives `$y` exactly", "it isn't") } else { explained(e, if !all_same(b.x) && all_same(b.y) { "--y" } else { "--x" }) }
+    })
     note_priors(mut r)
 }
 

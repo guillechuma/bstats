@@ -85,11 +85,13 @@ priv fn in_steps(ranks: [f64]) -> Vec<u64> {
     [x / std.num.max(shared, 1) for x in out]
 }
 
-/// The sum of squared distances from the best line.
+/// The sum of squared distances from the best line. What is left of an exact relation is only rounding, and then it is 0, as in [[Regression.fit]].
 fn Comoments.left_over(c: Comoments, xs: [f64], ys: [f64]) -> f64 {
     let (slope, left) = (c.xy / c.xx, Sum.new())
     for i in 0..xs.len() { let e = ((ys[i] - c.mean_y) - c.rest_y) - slope * ((xs[i] - c.mean_x) - c.rest_x); left.push(e * e) }
-    left.total()
+    let size = slope.abs() * (c.mean_x.abs() + (c.xx / c.n.to_f64()).sqrt())
+    for y in ys { size = size.max(y.abs()) }
+    if left.total() <= std.f64.pow(8.0 * std.f64.EPSILON * size, 2.0) * c.n.to_f64() { 0.0 } else { left.total() }
 }
 
 /// The interval comes from Fisher's transform, where a correlation has nearly normal errors. `left` is 1 - r², which has no digits
@@ -143,10 +145,6 @@ pub fn Line.fit(xs: [f64], ys: [f64]) -> Line fails { Error } {
     if c.xx <= 0.0 { fail .NoSpread }
     let slope = c.xy / c.xx
     let left = c.left_over(xs, ys)
-    // What is left of an exact relation is only rounding, as in [[Regression.fit]].
-    let size = slope.abs() * (c.mean_x.abs() + (c.xx / c.n.to_f64()).sqrt())
-    for y in ys { size = size.max(y.abs()) }
-    if left <= std.f64.pow(8.0 * std.f64.EPSILON * size, 2.0) * c.n.to_f64() { left = 0.0 }
     Line {
         slope, intercept: (c.mean_y - slope * c.mean_x) + (c.rest_y - slope * c.rest_x), residual_sd: (left / (c.n - 2).to_f64()).sqrt()
         r_squared: if c.yy > 0.0 { (1.0 - left / c.yy).max(0.0) } else { 0.0 }

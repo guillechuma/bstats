@@ -361,8 +361,9 @@ pub fn correlation_posterior(xs: [f64], ys: [f64], options: CorrelationBeliefs =
     if !(o.width >= NARROWEST && o.width <= 2.0) { fail .OutOfRange { name: "width of the prior", value: o.width, low: NARROWEST, high: 2.0 } }
     let c = Comoments.from_slices(xs, ys)?
     let r = c.correlation()?
-    // An exact line is one up to rounding, as all are that don't happen to have nothing left.
-    let left = (c.left_over(xs, ys) / c.yy).max(std.f64.EPSILON * std.f64.EPSILON).min(1.0)
+    // With all points on one line the data is infinitely more probable with a relation, except for very few of them.
+    let left = (c.left_over(xs, ys) / c.yy).min(1.0)
+    if left == 0.0 { fail .NoSpread }
     let known = dist.TrueCorrelation.new(r, left, c.n, 1.0 / o.width)
     posterior(known, 0.0, .Correlation, .Correlation(o.width), r, o.level, .Some(0.0), o.margin, .Some(factor_of(known.ln_whole)), c.n)?
 }

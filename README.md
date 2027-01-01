@@ -121,6 +121,8 @@ The statistics behind the program can be used in other Blood programs. The libra
 Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.0", path: "lib" }, caps: [] }
 ```
 
+Then run `blood pkg lock`, which notes the exact version in `package.lock`.
+
 Use a finished test, or the parts it is made of:
 
 ```blood
