@@ -1,0 +1,46 @@
+# Builds the download when a version is tagged, and puts it in a draft of the release. The notes are written by hand, and then it is published.
+# Started by hand it builds and tries the download, and publishes nothing.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.30
+        with:
+          # What is published is never built with something from a cache.
+          cache: 'false'
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-dev
+      - run: blood pkg fetch
+      - run: tools/release/pack.sh
+      - run: tools/release/try.sh
+      - name: The tag has to be the version of the program
+        if: github.ref_type == 'tag'
+        run: test "v$(target/release/bstats-linux-x64/bstats --version)" = "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download
+          path: target/release/bstats-linux-x64.tar.gz*
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only this job can change anything, and it runs nothing but this.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: download
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" bstats-linux-x64.tar.gz bstats-linux-x64.tar.gz.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}

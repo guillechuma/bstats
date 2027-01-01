@@ -51,6 +51,15 @@ Each file uses only those above it.
 A distribution goes in `lib/dist.blood` instead, with `tails` for both sides, and its answers in `tools/update_dist_answers.py`.
 Give it a `draw` when looking for a quantile each time is slow, a `fit` in `lib/fitted.blood`, and a name in `DistName`.
 
+## Releasing
+
+1. Run `uv run tools/verify/run.py --fresh 3`, and the test with agents when the program changed (`tools/agents`).
+2. Change the version in both `package.blood` files, `VERSION` in `cli/main.blood`, and the tag in `README.md` and `cli/guide.blood`. Commit, push, and wait for the tests.
+3. Push the tag, such as `v0.12.1`. `.github/workflows/release.yml` builds the download and puts it in a draft of the release.
+4. Write the notes and publish: `gh release edit v0.12.1 --notes-file FILE --draft=false`.
+
+`tools/release/pack.sh` makes the same download here, and `tools/release/try.sh` runs it on old and new systems.
+
 ## Blood 0.0.30
 
 What the compiler's messages don't make obvious:
