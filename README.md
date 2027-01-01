@@ -99,7 +99,7 @@ Chance of relief=full by treatment, tablet minus placebo, averaged over all 90 r
 
 ## For agents
 
-Output is text in a terminal and JSON when piped. Errors are JSON too, and say what went wrong and often what to try. The guide is part of the program,
+Output is text in a terminal and JSON when piped, unless you add `--text`. Errors are JSON too, and say what went wrong and often what to try. The guide is part of the program,
 so it always matches the version you have:
 
 | To | Run |
@@ -118,7 +118,7 @@ There is also a [skill](skills/bstats/SKILL.md), which tells an agent when to us
 The statistics behind the program can be used in other Blood programs. The library can't touch files or the network. Add it to `package.blood`:
 
 ```blood
-Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.11.0", path: "lib" }, caps: [] }
+Dep { name: "bstats", source: .Git { url: "https://github.com/guillechuma/bstats", tag: "v0.12.0", path: "lib" }, caps: [] }
 ```
 
 Use a finished test, or the parts it is made of:
