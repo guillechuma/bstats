@@ -27,8 +27,8 @@ priv fn check_several(a: FitArgs) fails { Problem } {
     let other = if a.r#is is .Some(_) && a.event is .None { "--is" } else if a.counts { "--counts" } else if a.amounts { "--amounts" } else if a.of is .Some(_) { "--of" } else if a.event is .Some(_) { "--event" } else if a.bayes { "--bayes" } else { "" }
     if other != "" { fail Problem { code: "conflicting_options", at: this, message: "$other and $this are different ways to look at `${a.y}`", suggest: "leave out one of them" } }
     if a.subject.len() > 0 { fail Problem { code: "conflicting_options", at: "--subject", message: "--subject doesn't work with $this yet", suggest: "--is with one of the categories instead of $this, or use one row for each `${a.subject[0]}`" } }
-    if a.several && (a.interaction is .Some(_) || a.curve.len() > 0) {
-        let with = if a.interaction is .Some(_) { "--interaction" } else { "--curve" }
+    if a.several && (a.interaction.len() > 0 || a.curve.len() > 0) {
+        let with = if a.interaction.len() > 0 { "--interaction" } else { "--curve" }
         fail Problem { code: "conflicting_options", at: with, message: "$with doesn't work with --several yet", suggest: "--is with one of the categories instead of --several" }
     }
 }
@@ -108,7 +108,7 @@ priv fn in_given_order(mut r: Report, t: Table, a: FitArgs, column: u64, s: Sort
 }
 
 /// The rest of `fit` for either option.
-priv fn several_sorts(mut r: Report, t: Table, a: FitArgs, column: u64, used: [u64], predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
+priv fn several_sorts(mut r: Report, t: Table, a: FitArgs, column: u64, used: [u64], predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     let s = Sorts.read(t, column, used)
     if s.names.len() > MOST_GROUPS { fail Problem { code: "too_many_categories", at: a.categories_option(), message: "`${a.y}` has ${s.names.len()} different values, and at most $MOST_GROUPS are taken as categories", suggest: if a.ordered is .Some(_) { "leave out --ordered to take it as a number, or join categories" } else { "join categories" } } }
     if a.ordered is .Some(text) {
@@ -142,7 +142,7 @@ priv fn check_sorts(a: FitArgs, s: Sorts) fails { Problem } {
 }
 
 /// What goes wrong with either model.
-priv fn no_sorts(e: bstats.Error, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
+priv fn no_sorts(e: bstats.Error, a: FitArgs, predictors: [Predictor], i: Vec<Interaction>, coefficients: u64) -> Problem {
     if e is .Separated { at } {
         let (who, p) = blamed(predictors, i, at)
         let what = "tell${if predictors.len() > 1 { "" } else { "s" }} ${if a.several { "some categories of `${a.y}` apart" } else { "low from high `${a.y}`" }} without a mistake, at least in some rows"
@@ -160,7 +160,7 @@ priv fn Sorts.told(s: Sorts, mut r: Report, name: str) {
 }
 
 /// How probable every category is at each `--at`.
-priv fn sorts_at(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, coefficients: u64, chances: [f64] -> Result<Vec<bstats.Estimate>, bstats.Error>) fails { Problem } {
+priv fn sorts_at(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Vec<Interaction>, coefficients: u64, chances: [f64] -> Result<Vec<bstats.Estimate>, bstats.Error>) fails { Problem } {
     for (text, xs) in asked(mut r, a, predictors, i, coefficients)? {
         let all = match chances(xs) { .Ok(all) => all, .Err(e) => fail explained(e, "--at") }
         r.predicted.push(Predicted { x: .None, at: text.clone(), chances: [CategoryChance { category: s.names[k].clone(), chance: all[k] } for k in 0..all.len()] })
@@ -168,7 +168,7 @@ priv fn sorts_at(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i
 }
 
 /// The odds of a higher category, by proportional odds logistic regression.
-priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
+priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     s.told(mut r, a.y)
     let m = try { bstats.OrderedRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, i, columns.len()) }
     let says = Wording { number: "Odds ratio of a higher ${a.y} for each 1 more of", groups: "Odds ratio of a higher ${a.y} by", to: "against", any: "Any difference in ${a.y}", of: a.y.clone(), ratio: "odds ratio" }
@@ -185,7 +185,7 @@ priv fn graded(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], i: 
     for p in predictors {
         // A combination goes with the first of the two.
         match (try m.steady_test([c for c in p.first..p.first + p.columns()])) {
-            .Ok(f) => if f.p < 0.05 / predictors.len().to_f64() { r.note("not_steady", "the odds ratio of `${p.name}` is not the same at every step of `${a.y}` (${p_text(f.p)}), so the one here is an average${if a.at.len() > 0 { ", and the chances of each category are off too" } else { "" }}", if a.interaction is .None && a.curve.len() == 0 { "--is ${word(s.names[s.names.len() - 1])} instead of --ordered for that one against all others, or --several for the odds of each category rather than another" } else { "" }) }
+            .Ok(f) => if f.p < 0.05 / predictors.len().to_f64() { r.note("not_steady", "the odds ratio of `${p.name}` is not the same at every step of `${a.y}` (${p_text(f.p)}), so the one here is an average${if a.at.len() > 0 { ", and the chances of each category are off too" } else { "" }}", if a.interaction.len() == 0 && a.curve.len() == 0 { "--is ${word(s.names[s.names.len() - 1])} instead of --ordered for that one against all others, or --several for the odds of each category rather than another" } else { "" }) }
             .Err(_) => unknown.push(p.name.clone())
         }
     }
@@ -201,7 +201,7 @@ priv struct Rather { m: bstats.CategoryRegression, of: u64 }
 /// The odds of each category rather than the first, by multinomial logistic regression.
 priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor], columns: Vec<Vec<f64>>) needs { std.tasks.Tasks } fails { Problem } {
     s.told(mut r, a.y)
-    let m = try { bstats.CategoryRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, .None, columns.len()) }
+    let m = try { bstats.CategoryRegression.fit(columns, s.of)? } catch { e => fail no_sorts(e, a, predictors, [], columns.len()) }
     let equal = if predictors.len() > 1 { ", with the others equal" } else { "" }
     // Every answer, for each category and column, on all cores. The curves come first, because they take longest.
     let asks: Vec<(u64, u64)> = [(0, 0)]
@@ -234,11 +234,11 @@ priv fn sorted_out(mut r: Report, a: FitArgs, s: Sorts, predictors: [Predictor],
     for k in 0..m.sizes.len() { if m.sizes[k] < m.sizes[least] { least = k } }
     if m.sizes[least] < ROWS_EACH * columns.len() { r.note("few_rows", "there ${if m.sizes[least] == 1 { "is" } else { "are" }} only ${counted(m.sizes[least], "row")} with ${a.y}=${s.names[least]} for ${counted(columns.len(), "coefficient")}. About $ROWS_EACH for each would be better, because odds ratios come out too strong with fewer", "use fewer --x columns, or join categories") }
     note_not_corrected(mut r)
-    note_curved(mut r, predictors, done[0].0, .None)
+    note_curved(mut r, predictors, done[0].0, [])
     // Curves don't work here yet.
     for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--is with one of the categories instead of --several takes --curve" } }
-    differences(mut r, a, predictors, .None, columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?
-    sorts_at(mut r, a, s, predictors, .None, columns.len()) { xs => try m.chances_at(xs, a.level) }?
+    differences(mut r, a, predictors, [], columns, ["${a.y}=$n" for n in s.names]) { these, those => try m.chance_differences(these, those, a.level) }?
+    sorts_at(mut r, a, s, predictors, [], columns.len()) { xs => try m.chances_at(xs, a.level) }?
 }
 
 impl Fitted for bstats.OrderedRegression {

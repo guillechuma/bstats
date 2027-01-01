@@ -62,7 +62,7 @@ priv fn subjects_in(t: Table, used: [u64], column: u64) -> Vec<u64> {
 }
 
 /// How y changes with the columns, with rows of the same subject taken to be alike.
-priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } fails { Problem } {
+priv fn alike(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<Vec<u64>>, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } fails { Problem } {
     let varying: Vec<u64> = []
     for p in predictors {
         if !a.varying.contains(p.name) { continue }
@@ -124,7 +124,7 @@ priv const FURTHER: f64 = 0.8
 priv const MOST_OF_IT: f64 = 0.5
 
 /// How the chance of yes, the rate or the proportion changes with the columns, with rows of the same subject taken to be alike.
-priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
+priv fn alike_ratios(mut r: Report, a: FitArgs, kinds: Kinds, of: Vec<u64>, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, names: [str], file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     let who = kinds.names[0].clone()
     let (some, n) = (bstats.sum(ys).to_u64(), ys.len())
     let counted_events = a.counts
@@ -180,7 +180,7 @@ priv fn ratios_of(a: FitArgs, columns: [Vec<f64>], ys: [f64], per: [f64], of: [u
     bstats.MixedRatioRegression.of_trials(columns, counts, [x.to_u64() for x in per], of, if a.spread is .Binomial { .Binomial } else { .Measured })?
 }
 
-priv fn ratios_not_alike(e: bstats.Error, a: FitArgs, who: str, of: [u64], predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
+priv fn ratios_not_alike(e: bstats.Error, a: FitArgs, who: str, of: [u64], predictors: [Predictor], i: Vec<Interaction>, coefficients: u64) -> Problem {
     let most: u64 = 0
     for s in of { most = std.num.max(most, s + 1) }
     match e {
@@ -285,7 +285,7 @@ priv fn changes_inside(xs: [f64], who: [u64]) -> bool {
     for row in 0..xs.len() { if first.lookup(who[row]) is .Some(seen) { if seen != xs[row] { break true } } else { first.insert(who[row], xs[row]) } } else { false }
 }
 
-priv fn not_alike(e: bstats.Error, kinds: Kinds, of: [Vec<u64>], a: FitArgs, varying: [u64], predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>]) -> Problem {
+priv fn not_alike(e: bstats.Error, kinds: Kinds, of: [Vec<u64>], a: FitArgs, varying: [u64], predictors: [Predictor], i: Vec<Interaction>, columns: [Vec<f64>]) -> Problem {
     if e is .TooFew { need: 2, got: 1 } { for k in 0..of.len() { if of[k].all({ s => s == of[k][0] }) { return Problem { code: "too_few", at: "--subject", message: "`${kinds.names[k]}` is the same in all rows that are used, so there is nothing to compare between them", suggest: "leave out --subject ${word(kinds.names[k])}" } } } }
     match e {
         .Inseparable { at } => {
@@ -295,7 +295,7 @@ priv fn not_alike(e: bstats.Error, kinds: Kinds, of: [Vec<u64>], a: FitArgs, var
             if most == of[at].len() { return Problem { code: "inseparable", at: "--subject", message: "every `$name` has a single row, so there is no telling how alike rows of the same one are", suggest: "leave out --subject ${word(name)}" } }
             if varying.len() > 0 {
                 if varying.len() > 1 && !told_apart(varying, columns, of[0]) { return Problem { code: "inseparable", at: "--varying", message: "${together_in_words(a.varying)} go together inside each `${kinds.names[0]}`, so there is no telling which of them does something else from one to the next", suggest: "--varying with only one of them" } }
-                return Problem { code: "inseparable", at: "--varying", message: "how much `$name` differ can't be told from the rest: with slopes of their own for each `${kinds.names[0]}`, hardly anything is left to tell it by", suggest: if varying.len() > 1 { "--varying with fewer columns" } else { "leave out --varying" } }
+                return Problem { code: "inseparable", at: "--varying", message: "how much `$name` differ can't be told from the rest: with slopes of their own for each `${kinds.names[0]}`, hardly anything is left to tell it by", suggest: if a.varying.len() > 1 { "--varying with fewer columns" } else if varying.len() > 1 && !a.interaction.any({ i => i.contains(a.varying[0]) }) { "leave out --varying, or --category ${word(a.varying[0])} if its groups are numbers, which takes one slope instead of ${varying.len()}" } else if varying.len() > 1 { "leave out --varying. --category ${word(a.varying[0])} takes ${varying.len()} slopes for each, and without it there is one, if its groups are numbers" } else { "leave out --varying" } }
             }
             if kinds.names.len() > 1 { return Problem { code: "inseparable", at: "--subject", message: "how much `$name` differ can't be told from the rest: either nothing is left that differs inside them, or another --subject says the same", suggest: "leave out one of the --subject columns" } }
             // Columns that only differ between subjects need more subjects than there are of them.

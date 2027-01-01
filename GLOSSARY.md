@@ -119,8 +119,13 @@ The group of a category that the other ones are compared with.
 _Standard term_: Baseline or reference level
 _Avoid_: Baseline alone, which is also a time
 
+**Starting value**:
+What a subject had before anything was done to it, such as its pain at week 0. Subjects that started the same can be compared later.
+_Standard term_: Baseline value. Taking it into account is baseline adjustment, or analysis of covariance (ANCOVA)
+_Avoid_: Baseline alone, which is also a reference group
+
 **Missing**:
-A value that is known to be absent. Unexpected text among numbers is not missing, it is a mistake in the data.
+A value that is known to be absent, unless `--missing` says what an empty cell means. Unexpected text among numbers is not missing, it is a mistake in the data.
 _Avoid_: Null, invalid
 
 **Outlier**:
@@ -157,7 +162,7 @@ _Standard term_: Omnibus test
 _Avoid_: Global test
 
 **Interaction**:
-What one category or predictor does depends on another one. Between two categories it is a difference between differences.
+What one category or predictor does depends on another one. Between two categories it is a difference between differences. That can depend on a third one in turn.
 _Standard term_: The same. Effect modification is close, but is about one cause whose effect differs between groups
 _Avoid_: Synergy
 

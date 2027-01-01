@@ -9,7 +9,7 @@ Without the `bstats` command, install it first: https://github.com/guillechuma/b
 
 1. Run `bstats guide quick`, then `bstats guide choose` to match the question to a command. Done when you can name the command and what one row of the data stands for.
 2. Run `bstats describe FILE`. Done when every column you will use is listed with the type, groups and missing values you expect.
-3. Run the command. Pick the method from the question and the summary, before seeing a p-value.
+3. Run the command, with `--text` when sentences are enough. Pick the method from the question and the summary, before seeing a p-value.
 4. Run `bstats guide mistakes`, and read its first part and the one for your command. Done when none of them applies, or you have dealt with it.
 5. Report the estimate with its interval and unit first, then p (`p_adjusted` when present). Done when every entry in `notes` is either dealt with or passed on to the user.
 

@@ -48,7 +48,7 @@ priv fn ends_of(range: str, known: str -> bool) -> Option<(str, str)> {
 }
 
 /// What the columns of a category have for one of its groups.
-priv fn Predictor.group_row(p: Predictor, g: u64) -> Vec<f64> { [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..p.columns()] }
+fn Predictor.group_row(p: Predictor, g: u64) -> Vec<f64> { [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..p.columns()] }
 
 priv fn Predictor.group_like(p: Predictor, name: str) -> Option<u64> { p.groups.find_index({ n => alike_names(n, name) }) }
 
@@ -85,21 +85,21 @@ priv fn numbers_apart(mut r: Report, p: Predictor, range: str, columns: [Vec<f64
 }
 
 /// The columns if every row had this for a predictor, products and all.
-priv fn if_all_had(columns: [Vec<f64>], p: Predictor, own: [f64], i: Option<Interaction>) -> Vec<Vec<f64>> {
+priv fn if_all_had(columns: [Vec<f64>], p: Predictor, own: [f64], i: Vec<Interaction>) -> Vec<Vec<f64>> {
     let out = columns.to_vec()
     for k in 0..own.len() { out[p.first + k] = Vec.filled<f64>(columns[0].len(), own[k]) }
-    if i is .Some(both) {
+    if i.len() > 0 {
         for row in 0..columns[0].len() {
             let xs: Vec<f64> = [c[row] for c in out]
-            both.fill(mut xs)
-            for j in both.first..xs.len() { out[j][row] = xs[j] }
+            for both in i { both.fill(mut xs) }
+            for j in i[0].first..xs.len() { out[j][row] = xs[j] }
         }
     }
     out
 }
 
 /// Answers for every --difference. `outcomes` are what the chances are of, and `apart` gives a difference for each.
-priv fn differences(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], outcomes: [str], apart: ([Vec<f64>], [Vec<f64>]) -> Result<Vec<bstats.AverageDifference>, bstats.Error>) fails { Problem } {
+priv fn differences(mut r: Report, a: FitArgs, predictors: [Predictor], i: Vec<Interaction>, columns: [Vec<f64>], outcomes: [str], apart: ([Vec<f64>], [Vec<f64>]) -> Result<Vec<bstats.AverageDifference>, bstats.Error>) fails { Problem } {
     if a.difference.len() == 0 { return }
     let n = columns[0].len()
     let kind = if a.of is .Some(_) { "Proportion" } else { "Chance" }
@@ -119,9 +119,10 @@ priv fn differences(mut r: Report, a: FitArgs, predictors: [Predictor], i: Optio
                 of: outcomes[k].clone(), a: c.a.clone(), b: c.b.clone(), by: c.p.name.clone(), chance_a: d.these, chance_b: d.those, difference: e
             })
         }
-        if i is .Some(both) && !r.notes.any({ n => n.code == "mixed_difference" }) && (predictors[both.a].name == c.p.name || predictors[both.b].name == c.p.name) {
-            let other = if predictors[both.a].name == c.p.name { predictors[both.b].clone() } else { predictors[both.a].clone() }
-            r.note("mixed_difference", "with --interaction, what `${c.p.name}` does depends on `${other.name}`, and the difference in chances is an average over all rows", "--at with values of all columns gives the chances for each `${other.name}`")
+        let others: Vec<str> = []
+        for both in i { let names = both.names(predictors); if names.contains(c.p.name) { for name in names { if name != c.p.name && !others.contains(name) { others.push(name.clone()) } } } }
+        if others.len() > 0 && !r.notes.any({ n => n.code == "mixed_difference" }) {
+            r.note("mixed_difference", "with --interaction, what `${c.p.name}` does depends on ${together_in_words(others)}, and the difference in chances is an average over all rows", "--at with values of all columns gives the chances for each of them")
         }
     }
 }

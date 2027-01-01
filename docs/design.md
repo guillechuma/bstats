@@ -64,7 +64,10 @@ Some of these are what most programs do, and some are not. The simulations are o
 | Choice | Why |
 |---|---|
 | A text column in `fit` is a category, and numbers are only with `--category` | Codes such as 1, 2 and 3 can be either, so a note asks |
-| An interaction is asked for, one at a time | Trying them all finds some by chance, and with two of them no single place describes what a column does |
+| Interactions are asked for, by name | Trying them all finds some by chance. What a column does is given for every combination of the places of those it depends on, because with two of them no single place describes it. More than 45 such answers are left out, with a note |
+| Three columns in an interaction, and no more | The products of each two come along, without answers of their own: their tests would only be about one place of the third. Four can hardly be put in words |
+| `--start` takes the starting value into account, and doesn't subtract it | The change from the start goes together with the start itself: who starts high by chance drops more. Comparing those who started the same avoids that, and has narrower intervals |
+| `--missing` takes one column and one value | An empty cell can mean 0 or unknown, and only who made the file knows which. A note repeats what was taken as what |
 | With more than two groups, an interaction gives the difference of every pair | The answers are for each group, and a low p in one next to a high one in another says nothing about their difference. Leaving groups out to get at one pair gave p = 0.022 where all rows gave 0.081 |
 | No choosing of predictors | Keeping the ones with a low p-value makes the rest look surer than they are |
 | A curve is asked for, and a note says when it would fit better | Bending by itself because of a test would be a method that switches itself. The note needs p < 0.05 after correction and at least 1% more of the variation, because with many rows every relation bends a little |
@@ -239,6 +242,7 @@ The program says so when options don't go together.
   subject, slopes that vary, and differences in chances.
 - **Categories without an order**: curves and interactions.
 - **Interactions** with a curve, and two categories by ranks.
+- **`--start`** with waits, trials, exposures, ordered categories and kinds without an order.
 - **Beliefs** about regressions with several predictors.
 - **Equivalence of proportions**, other than with `--bayes`.
 - **Distributions**: fitting beta and uniform ones, and how uncertain the parameters of a fitted one are.

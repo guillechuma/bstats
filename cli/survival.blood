@@ -198,7 +198,7 @@ priv fn note_changing(mut r: Report, who: str, p: f64, suggest: str) {
 }
 
 /// How soon something happens from the columns, by Cox regression.
-priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, strata: Option<Strata>) needs { std.tasks.Tasks } fails { Problem } {
+priv fn hazards(mut r: Report, a: FitArgs, ends: Endings, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, waits: Vec<f64>, happened: Vec<bool>, strata: Option<Strata>) needs { std.tasks.Tasks } fails { Problem } {
     check_waits(a.y, "--y", waits)?
     let what = ends.what.clone()
     if !happened.contains(true) { fail Problem { code: "no_spread", at: "--event", message: "$what never happens in the rows that are used, so there is nothing to compare", suggest: "check --event, or leave out the --x with most missing" } }

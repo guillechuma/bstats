@@ -1,0 +1,64 @@
+/// `fit --start`: what each subject had at the start, taken into account.
+namespace bstats_cli
+
+/// The rows after the start, with one more column and --x for what each subject had there, and what to say about that.
+struct Started { table: Table, args: FitArgs, notes: Vec<Problem> }
+
+/// Moves the rows that are like `week=0` into a column of their own.
+fn from_start(t: Table, a: FitArgs, text: str) -> Started fails { Problem } {
+    let other = if a.event is .Some(_) { "--event" } else if a.of is .Some(_) { "--of" } else if a.per is .Some(_) { "--per" } else if a.categories_option() != "" { a.categories_option() } else if a.bayes { "--bayes" } else { "" }
+    if other != "" { fail Problem { code: "conflicting_options", at: "--start", message: "--start doesn't work with $other yet", suggest: "leave out one of them" } }
+    if a.subject.len() == 0 { fail Problem { code: "missing_option", at: "--subject", message: "say whose starting value it is", suggest: "--subject with the column that says who or what was measured" } }
+    let (when, value) = split_name(text, t.names) ?? fail Problem { code: "unreadable_option", at: "--start", message: "`$text` has no `=`", suggest: "--start with the column that says when, and its first value, such as week=0" }
+    let (time, subject, y) = (t.find(when, "--start")?, t.find(a.subject[0], "--subject")?, t.find(a.y, "--y")?)
+    if when == a.y || when == a.subject[0] { fail Problem { code: "same_column", at: "--start", message: "`$when` is there twice", suggest: "--start with the column that says when" } }
+    let first = t.same_as(time, value)
+    if !first.contains(true) { fail Problem { code: "value_not_found", at: "--start", message: "no row has `$value` in `$when`. The most common values are ${listed([w.value.clone() for w in words(t, time).common])}" } }
+    // Before the cells are moved, because their lines are known here.
+    if a.r#is is .None { let _ = t.numbers(y, "--y")? }
+
+    let started: Map<str, u64> = Map.new()
+    for row in 0..t.rows {
+        let who = t.cell(row, subject).to_owned()
+        if !first[row] || is_missing(who) || is_missing(t.cell(row, y)) { continue }
+        if started.lookup(who) is .Some(before) { fail Problem { code: "repeated_subject", at: "--start", message: "`${a.subject[0]}` $who has more than one row with $when=$value, on lines ${t.line(before)} and ${t.line(row)}", suggest: "average them first, or keep one" } }
+        started.insert(who, row)
+    }
+    let name = "${a.y} at $when $value"
+    if t.names.contains(name) { fail Problem { code: "duplicate_column", at: "--start", message: "there is a column `$name` already", suggest: "leave out --start, and add --x ${word(name)}" } }
+    let (names, lines): (Vec<str>, Vec<u64>) = (t.names.clone(), [])
+    names.push(name.clone())
+    let out = Table { names, rows: 0, cells: [], file_rows: t.file_rows, chosen: t.chosen.clone(), filled: t.filled.clone() }
+    let (moved, without): (u64, Vec<str>) = (0, [])
+    // How many rows each subject has left that can be used.
+    let (left, most): (Map<str, u64>, u64) = (Map.new(), 0)
+    for row in 0..t.rows {
+        if first[row] { moved += 1; continue }
+        let who = t.cell(row, subject).to_owned()
+        let own = if started.lookup(who) is .Some(at) { t.cell(at, y).to_owned() } else { "" }
+        if own == "" && !is_missing(who) && !without.contains(who) { without.push(who.clone()) }
+        if own != "" && !is_missing(t.cell(row, y)) { let n = (left.lookup(who) ?? 0) + 1; left.insert(who, n); most = std.num.max(most, n) }
+        lines.push(t.line(row))
+        for c in 0..t.names.len() { out.cells.push(t.cell(row, c).to_owned()) }
+        out.cells.push(own)
+        out.rows += 1
+    }
+    if out.rows == 0 { fail Problem { code: "no_rows", at: "--start", message: "every row has $when=$value, so there is nothing after the start", suggest: "--start with the first value of a column that has several" } }
+    out.put_lines(lines)
+    let args = a.clone()
+    args.x.push(name.clone())
+    let notes: Vec<Problem> = [Problem { code: "starting_values", message: "the ${counted(moved, "row")} with $when=$value ${if moved == 1 { "is" } else { "are" }} not compared, but taken into account as the column `$name`. The answers are about the rows after that, between subjects that started the same", suggest: "--interaction ${quoted("$when,$name")} as well, if what the start says can fade with `$when`" }]
+    if !a.x.contains(when) || args.interaction.any({ i => i.contains(name) }) { notes[0].suggest = "" }
+    if number_in(value) is .Some(zero) {
+        let earlier = [row for row in 0..t.rows if (number_in(t.cell(row, time)) ?? zero) < zero].len()
+        if earlier > 0 { notes.push(Problem { code: "before_the_start", message: "${counted(earlier, "row")} ${if earlier == 1 { "has" } else { "have" }} a lower `$when` than $value, so ${if earlier == 1 { "it is" } else { "they are" }} from before the start, and compared all the same", suggest: "--start with the first value of `$when`, or --where ${quoted("$when>=$value")}" }) }
+    }
+    if without.len() > 0 { notes.push(Problem { code: "no_start", message: "${counted(without.len(), "subject")} ${if without.len() == 1 { "has" } else { "have" }} no `${a.y}` with $when=$value, and ${if without.len() == 1 { "its" } else { "their" }} rows are left out: ${listed(without)}", suggest: "" }) }
+    if most == 1 {
+        // One row for each is what other models are for.
+        args.subject = [a.subject[k].clone() for k in 1..a.subject.len()]
+        if a.varying.len() > 0 { fail Problem { code: "conflicting_options", at: "--varying", message: "after $when=$value every `${a.subject[0]}` has one row, so there is no slope for each", suggest: "leave out --varying" } }
+        notes.push(Problem { code: "one_row_each", message: "after $when=$value every `${a.subject[0]}` has one row, so --subject is not needed and these rows are taken to be independent", suggest: "" })
+    }
+    Started { table: move out, args: move args, notes: move notes }
+}

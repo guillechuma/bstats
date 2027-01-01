@@ -103,6 +103,8 @@ pub struct Answer {
     @std.Json(omit_empty) outcome: str = ""
     /// The only group of the other category that this is about, such as `dose=1`.
     @std.Json(omit_empty) within: str = ""
+    /// In an interaction: what is compared between `a` and `b`, such as `arm, drug minus placebo`.
+    @std.Json(omit_empty) of: str = ""
     @std.Json(flatten) finding: Told
     @std.Json(omit_empty) p_adjusted: Option<f64>
     /// Whether the difference is too small to matter, when a margin was given.
@@ -192,10 +194,11 @@ pub struct CategoryAnswer {
 @derive(std.Json)
 pub struct CurveAnswer { says: str, column: str, knots: Vec<f64>, @std.Json(flatten) found: bstats.Overall }
 
-/// Whether the difference one category makes depends on the other.
+/// Whether what the first of these columns does depends on the others.
 @derive(std.Json)
 pub struct InteractionAnswer {
     says: str
+    columns: Vec<str>
     @std.Json(flatten) found: bstats.Overall
     /// How much larger the difference is in the first group of the other category than in the second, when both
     /// categories have two groups.
@@ -305,7 +308,7 @@ pub struct Report {
     @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
     @std.Json(omit_empty) overall: Option<OverallAnswer>
-    @std.Json(omit_empty) interaction: Option<InteractionAnswer> = .None
+    @std.Json(omit_empty) interactions: Vec<InteractionAnswer> = []
     @std.Json(omit_empty) normality: Vec<NormalityAnswer> = []
     /// Whether groups differ in spread, which is not about their means.
     @std.Json(omit_empty) spread: Option<OverallAnswer> = .None
@@ -353,7 +356,8 @@ priv fn short(x: f64) -> str { within(x, std.f64.INFINITY) }
 /// Like [[short]], with enough digits to tell apart numbers in a range this wide: 299.852 when others are
 /// 299.837 and 299.868, and not 299.9 for all three.
 priv fn within(x: f64, width: f64) -> str {
-    if x == 0.0 { return "0" }
+    // Next to an interval that wide, this is what rounding leaves of 0.
+    if x == 0.0 || (width.is_finite() && x.abs() < 1.0e-12 * width) { return "0" }
     if !x.is_finite() { return if x.is_nan() { "?" } else if x > 0.0 { "infinity" } else { "-infinity" } }
     let size = x.abs().log10().floor()
     if size < -4.0 || size > 14.0 { return std.text.fmt_f64_sci(x, 3) }
@@ -506,7 +510,7 @@ priv fn Report.methods(r: Report) -> Vec<str> {
     if r.overall is .Some(o) { all.push(known_as(o.found.method, true)) }
     for x in r.normality { all.push(known_as(x.found.method, true)) }
     if r.spread is .Some(s) { all.push(known_as(s.found.method, true)) }
-    if r.interaction is .Some(i) { all.push(known_as(i.found.method, true)); if i.difference is .Some(d) { all.push(known_as(d.method, true)) }; for d in i.differences { all.push(known_as(d.finding.method, true)) } }
+    for i in r.interactions { all.push(known_as(i.found.method, true)); if i.difference is .Some(d) { all.push(known_as(d.method, true)) }; for d in i.differences { all.push(known_as(d.finding.method, true)) } }
     for c in r.categories { all.push(known_as(c.found.method, true)) }
     for a in r.answers { all.push(known_as(a.finding.method, a.finding.p is .Some(_))) }
     let out: Vec<str> = []
@@ -630,7 +634,7 @@ fn Report.to_text(r: Report) -> str {
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
     for x in r.normality { parts.push(x.says.clone()) }
     if r.spread is .Some(s) { parts.push(s.says.clone()) }
-    if r.interaction is .Some(i) { parts.push(i.says.clone()); for d in i.differences { parts.push(d.says.clone()) } }
+    for i in r.interactions { parts.push(i.says.clone()); for d in i.differences { parts.push(d.says.clone()) } }
     for c in r.categories { parts.push(c.says.clone()) }
     for c in r.curves { parts.push(c.says.clone()) }
     for a in r.answers { parts.push(a.says.clone()) }

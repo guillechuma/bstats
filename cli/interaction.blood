@@ -1,48 +1,136 @@
-/// `fit --interaction`: what one column does can depend on another one.
+/// `fit --interaction`: what one column does can depend on another one, and that on a third.
 namespace bstats_cli
 
-/// Two predictors, `a` and `b`, whose products are columns from `first` on. Numbers go into the products as distances
-/// from `middle`, which keeps their digits. `places` are the groups, or some values, of `b` to look at `a` for, each with what `b` has in
-/// the products there.
-struct Interaction { a: u64, b: u64, first: u64, from_a: u64, from_b: u64, wide_a: u64, wide_b: u64, middle_a: f64, middle_b: f64, places: Vec<(str, Vec<f64>)> }
+/// Two or three predictors, `of`, whose products are columns from `first` on, with the last one changing fastest. `from` and `wide` are where the
+/// columns of each start, and how many it has. Numbers go into the products as distances from `middles`, which keeps their digits.
+/// `asked` is false for the pairs inside three, which have to be there but have no answer of their own.
+struct Interaction { of: Vec<u64>, asked: bool, first: u64, from: Vec<u64>, wide: Vec<u64>, middles: Vec<f64> }
 
-/// 1 more in `column`, the one with number `k` of `a`, where `b` has `there` in the products.
-fn Interaction.weights(i: Interaction, column: u64, k: u64, there: [f64], many: u64) -> Vec<f64> {
-    let weights = only(column, many)
-    for j in 0..there.len() { weights[i.first + k * there.len() + j] = there[j] }
-    weights
+fn Interaction.count(i: Interaction) -> u64 { let n: u64 = 1; for w in i.wide { n *= w }; n }
+
+/// Which column of each predictor is in product `c`.
+priv fn Interaction.parts(i: Interaction, c: u64) -> Vec<u64> {
+    let out = Vec.filled<u64>(i.wide.len(), 0)
+    let rest = c
+    for back in 0..i.wide.len() { let f = i.wide.len() - 1 - back; out[f] = rest % i.wide[f]; rest /= i.wide[f] }
+    out
 }
 
 /// The products for predictors with these values.
 fn Interaction.fill(i: Interaction, mut xs: Vec<f64>) {
-    for k in 0..i.wide_a { for j in 0..i.wide_b { xs[i.first + k * i.wide_b + j] = (xs[i.from_a + k] - i.middle_a) * (xs[i.from_b + j] - i.middle_b) } }
+    for c in 0..i.count() {
+        let at = i.parts(c)
+        let product = 1.0
+        for f in 0..at.len() { product *= xs[i.from[f] + at[f]] - i.middles[f] }
+        xs[i.first + c] = product
+    }
 }
 
+/// The product that each of these gives, one list for each predictor, such as one group minus another.
+priv fn Interaction.weigh(i: Interaction, each: [Vec<f64>], mut weights: Vec<f64>) {
+    for c in 0..i.count() {
+        let at = i.parts(c)
+        let product = 1.0
+        for f in 0..at.len() { product *= each[f][at[f]] }
+        weights[i.first + c] = product
+    }
+}
+
+/// The predictors that what this one does depends on.
+fn partners(all: [Interaction], at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in all { if i.of.contains(at) { for other in i.of { if other != at && !out.contains(other) { out.push(other) } } } }
+    out
+}
+
+/// Whether the answers about a predictor are given at each place of its [[partners]]. They are for the first one of each interaction.
+fn is_viewed(all: [Interaction], at: u64) -> bool { all.any({ i => i.asked && i.of[0] == at }) }
+
+/// What to look at a predictor for: every combination of the places of its partners, with the one that was named first changing fastest.
+/// Each has the weights of 1 more in every column of the predictor there. Empty when there are too many.
+fn views(predictors: [Predictor], all: [Interaction], at: u64, many: u64) -> Vec<(str, Vec<Vec<f64>>)> {
+    let with = partners(all, at)
+    let p = predictors[at].clone()
+    if too_many_views(predictors, all, at) { return [] }
+    let total: u64 = 1
+    for w in with { total *= predictors[w].places.len() }
+    let out: Vec<(str, Vec<Vec<f64>>)> = []
+    for c in 0..total {
+        let there: Vec<Vec<f64>> = [[] for _ in predictors]
+        let names: Vec<str> = []
+        let rest = c
+        for w in with {
+            let (name, own) = predictors[w].places[rest % predictors[w].places.len()].clone()
+            rest /= predictors[w].places.len()
+            names.push(name)
+            there[w] = move own
+        }
+        let each: Vec<Vec<f64>> = []
+        for k in 0..p.columns() {
+            let weights = only(p.first + k, many)
+            there[at] = only(k, p.columns())
+            for i in all { if i.of.contains(at) { i.weigh([there[j].clone() for j in i.of], mut weights) } }
+            each.push(move weights)
+        }
+        out.push((std.text.join(names, ", "), move each))
+    }
+    out
+}
+
+priv fn too_many_views(predictors: [Predictor], all: [Interaction], at: u64) -> bool {
+    let with = partners(all, at)
+    let total = predictors[at].columns()
+    for w in with { total *= predictors[w].places.len() }
+    with.len() > 1 && total > MOST_DIFFERENCES
+}
+
+/// The interaction that a column is a product of.
+fn product_of(all: [Interaction], column: u64) -> Option<Interaction> {
+    for i in all { if column >= i.first && column < i.first + i.count() { return .Some(i.clone()) } }
+    .None
+}
+
+fn Interaction.names(i: Interaction, predictors: [Predictor]) -> Vec<str> { [predictors[at].name.clone() for at in i.of] }
+
 /// The intercept where the predictors are 0, and not their products.
-priv fn at_zero(intercept: f64, coefficients: [f64], predictors: [Predictor], i: Option<Interaction>) -> f64 {
+priv fn at_zero(intercept: f64, coefficients: [f64], predictors: [Predictor], all: [Interaction]) -> f64 {
     let xs = Vec.filled<f64>(coefficients.len(), 0.0)
     for p in predictors { if !p.category { p.put(p.row(0.0), mut xs) } }
-    if i is .Some(both) { both.fill(mut xs) }
+    for i in all { i.fill(mut xs) }
     let s = bstats.Sum.new()
     s.push(intercept)
     for j in 0..xs.len() { s.push_product(coefficients[j], xs[j]) }
     s.total()
 }
 
-/// Which two --x columns `treatment,age` means. Names can have commas too.
-priv fn pair_of(text: str, a: FitArgs) -> (u64, u64) fails { Problem } {
-    let pieces = text.split(",")
-    for cut in 1..pieces.len() {
-        let (left, right) = (std.text.join([pieces[k].clone() for k in 0..cut], ",").trim(), std.text.join([pieces[k].clone() for k in cut..pieces.len()], ",").trim())
-        if a.x.find_index({ x => x == left }) is .Some(i) && a.x.find_index({ x => x == right }) is .Some(j) {
-            if i == j { fail Problem { code: "repeated_column", at: "--interaction", message: "both are `$left`", suggest: "name the column that `$left` could depend on" } }
-            return (i, j)
-        }
+/// The names that these pieces are when they are put together again, since names can have commas too.
+priv fn names_in(pieces: [str], from: u64, names: [str]) -> Option<Vec<u64>> {
+    if from == pieces.len() { return .Some([]) }
+    for to in from + 1..pieces.len() + 1 {
+        if from == 0 && to == pieces.len() { break }
+        let name = std.text.join([pieces[k].clone() for k in from..to], ",").trim()
+        let at = names.find_index({ x => x == name }) ?? continue
+        if names_in(pieces, to, names) is .Some(rest) { let out: Vec<u64> = [at]; for r in rest { out.push(r) }; return .Some(out) }
     }
-    let example = if a.x.len() > 1 { "--interaction ${quoted("${a.x[0]},${a.x[1]}")}" } else { "add an --x for the other one" }
-    if pieces.len() < 2 { fail Problem { code: "unreadable_option", at: "--interaction", message: "`$text` is one column, and an interaction is between two", suggest: example } }
-    fail Problem { code: "unknown_column", at: "--interaction", message: "`$text` is not two of the --x columns, which are ${listed(a.x)}", suggest: example }
+    .None
 }
+
+/// Which --x columns `treatment,age` means.
+priv fn columns_of(text: str, a: FitArgs) -> Vec<u64> fails { Problem } {
+    let pieces = text.split(",")
+    let example = if a.x.len() > 1 { "--interaction ${quoted("${a.x[0]},${a.x[1]}")}" } else { "add an --x for the other one" }
+    if pieces.len() < 2 { fail Problem { code: "unreadable_option", at: "--interaction", message: "`$text` is one column, and an interaction is between two or three", suggest: example } }
+    let found = names_in(pieces, 0, a.x) ?? {
+        let missing: Vec<str> = [piece.trim() for piece in pieces if !a.x.contains(piece.trim())]
+        fail Problem { code: "unknown_column", at: "--interaction", message: "${listed(missing)} ${if missing.len() == 1 { "is" } else { "are" }} not among the --x columns, which are ${listed(a.x)}", suggest: example }
+    }
+    for i in 0..found.len() { for j in 0..i { if found[i] == found[j] { fail Problem { code: "repeated_column", at: "--interaction", message: "`${a.x[found[i]]}` is there twice", suggest: "name the columns that `${a.x[found[i]]}` could depend on" } } } }
+    if found.len() > 3 { fail Problem { code: "too_many_columns", at: "--interaction", message: "`$text` is ${found.len()} columns, and an interaction of more than three can hardly be read", suggest: "--interaction ${quoted("${a.x[found[0]]},${a.x[found[1]]}")}, and another --interaction for the next pair" } }
+    found
+}
+
+/// Whether all of `some` are in `all`.
+priv fn inside(some: [u64], all: [u64]) -> bool { some.all({ x => all.any({ y => y == x }) }) }
 
 /// The columns of a predictor as they go into products, and what was taken off.
 priv fn around(p: Predictor, columns: [Vec<f64>]) -> (Vec<Vec<f64>>, f64) fails { bstats.Error } {
@@ -51,27 +139,77 @@ priv fn around(p: Predictor, columns: [Vec<f64>]) -> (Vec<Vec<f64>>, f64) fails 
     ([m.distances(columns[p.first])], m.mean())
 }
 
-/// Adds the products of two predictors to the columns.
-priv fn add_interaction(mut r: Report, a: FitArgs, text: str, predictors: [Predictor], mut columns: Vec<Vec<f64>>) -> Interaction fails { Problem } {
-    let (at_a, at_b) = pair_of(text, a)?
-    let (p, q) = (predictors[at_a].clone(), predictors[at_b].clone())
-    for x in [p.clone(), q.clone()] { if x.curve is .Some(_) { fail Problem { code: "conflicting_options", at: "--curve", message: "`${x.name}` is in --interaction, which is only for straight relations", suggest: "leave out --curve ${word(x.name)}, or --interaction" } } }
-    if p.category && q.category { check_combinations(mut r, p, q, columns)? }
-    try {
-        let ((left, middle_a), (right, middle_b)) = (around(p, columns)?, around(q, columns)?)
-        let i = Interaction { a: at_a, b: at_b, first: columns.len(), from_a: p.first, from_b: q.first, wide_a: left.len(), wide_b: right.len(), middle_a, middle_b, places: [] }
-        let view = if q.category { "each `${q.name}`" } else { "each value of `${q.name}`" }
-        if q.category { for g in 0..q.groups.len() { i.places.push(("${q.name}=${q.groups[g]}", [if g == k + 1 { 1.0 } else { 0.0 } for k in 0..right.len()])) } } else {
-            let (places, all) = typical(bstats.Sorted.from_slice(columns[q.first])?)
-            let wide = places[places.len() - 1] - places[0]
-            for x in places { i.places.push(("${q.name}=${given_within(x, wide)}", [x - middle_b])) }
-            // Two parts of the data have other quartiles, and their answers would seem to differ because of that.
-            if !all { view = "the quartiles of `${q.name}` in the rows that are used, which are ${std.text.join([given_within(x, wide) for x in places], ", ")}. Other rows, such as a part chosen with --where, can have other ones" }
-        }
-        for c in bstats.products(left, right)? { columns.push(c.clone()) }
-        r.note("one_view", "the answers are about `${p.name}` for $view", "--interaction ${quoted("${q.name},${p.name}")} for the other way around")
-        i
-    } catch { e => fail explained(e, "--interaction") }
+/// Adds the products for every --interaction to the columns, and the places to look at to the predictors. Three columns also need the products of
+/// each two of them, because those mean something else without.
+priv fn add_interactions(mut r: Report, a: FitArgs, mut predictors: Vec<Predictor>, mut columns: Vec<Vec<f64>>) -> Vec<Interaction> fails { Problem } {
+    let sets: Vec<Vec<u64>> = []
+    for text in a.interaction {
+        let set = columns_of(text, a)?
+        if sets.any({ s => s.len() == set.len() && inside(s, set) }) { fail Problem { code: "repeated_option", at: "--interaction", message: "${together_in_words([a.x[k].clone() for k in set])} are there twice", suggest: "leave out --interaction ${quoted(text)}" } }
+        sets.push(set)
+    }
+    for set in sets { for at in set { if predictors[at].curve is .Some(_) { fail Problem { code: "conflicting_options", at: "--curve", message: "`${a.x[at]}` is in --interaction, which is only for straight relations", suggest: "leave out --curve ${word(a.x[at])}, or --interaction" } } } }
+    // What to multiply, pairs first, and whether it was asked for by itself.
+    let all: Vec<(Vec<u64>, bool)> = []
+    for set in sets { if set.len() == 2 {
+        let whole = sets.find({ s => s.len() == 3 && inside(set, s) })
+        if whole is .Some(three) { r.note("part_of_another", "whether `${a.x[set[0]]}` depends on `${a.x[set[1]]}` has no answer of its own, because with ${listed([a.x[k].clone() for k in three])} together it can be another one for each `${a.x[three.find({ k => !set.contains(k) }) ?? 0]}`", "leave out --interaction with three columns to ask about two") }
+        all.push((set.clone(), whole is .None))
+    } }
+    for set in sets { if set.len() == 3 { for (i, j) in [(0u64, 1u64), (0, 2), (1, 2)] {
+        let pair: Vec<u64> = [set[i], set[j]]
+        if !all.any({ known => inside(pair, known.0) }) { all.push((pair, false)) }
+    } } }
+    for set in sets { if set.len() == 3 { all.push((set.clone(), true)) } }
+
+    let out: Vec<Interaction> = []
+    for (of, asked) in all {
+        let sorts: Vec<Predictor> = [predictors[at].clone() for at in of if predictors[at].category]
+        if asked && sorts.len() > 1 { check_combinations(mut r, sorts, columns)? }
+        try {
+            let i = Interaction { of: of.clone(), asked, first: columns.len(), from: [predictors[at].first for at in of], wide: [predictors[at].columns() for at in of], middles: [] }
+            let product: Vec<Vec<f64>> = []
+            for at in of {
+                let (own, middle) = around(predictors[at], columns)?
+                i.middles.push(middle)
+                if predictors[at].places.len() == 0 { add_places(mut predictors[at], columns, middle)? }
+                product = if product.len() == 0 { own } else { bstats.products(product, own)? }
+            }
+            for c in product { columns.push(c.clone()) }
+            out.push(move i)
+        } catch { e => fail explained(e, "--interaction") }
+    }
+    for at in 0..predictors.len() { if is_viewed(out, at) { note_view(mut r, a, predictors, out, sets, at) } }
+    out
+}
+
+/// The groups of a predictor, or some of its values, to look at others for.
+priv fn add_places(mut p: Predictor, columns: [Vec<f64>], middle: f64) fails { bstats.Error } {
+    if p.category { for g in 0..p.groups.len() { p.places.push(("${p.name}=${p.groups[g]}", p.group_row(g))) }; return }
+    let (values, every) = typical(bstats.Sorted.from_slice(columns[p.first])?)
+    let wide = values[values.len() - 1] - values[0]
+    for x in values { p.places.push(("${p.name}=${given_within(x, wide)}", [x - middle])) }
+    p.every = every
+}
+
+/// Says where the answers about a predictor are for.
+priv fn note_view(mut r: Report, a: FitArgs, predictors: [Predictor], all: [Interaction], sets: [Vec<u64>], at: u64) {
+    let p = predictors[at].clone()
+    let with = [predictors[w].clone() for w in partners(all, at)]
+    if too_many_views(predictors, all, at) {
+        r.note("many_differences", "what `${p.name}` does for every combination of ${together_in_words([q.name.clone() for q in with])} would be too many answers to show", "--at with values of all columns gives what the model says there")
+        return
+    }
+    let parts: Vec<str> = []
+    let moves = false
+    for q in with {
+        // Two parts of the data have other quartiles, and their answers would seem to differ because of that.
+        if !q.every { moves = true; parts.push("the quartiles of `${q.name}` in the rows that are used, which are ${std.text.join([place.0[q.name.len() + 1..].clone() for place in q.places], ", ")}") } else { parts.push(if q.category { "each `${q.name}`" } else { "each value of `${q.name}`" }) }
+    }
+    // The same columns with the next one first.
+    let turned: Vec<str> = []
+    for set in sets { if set[0] == at { for k in 0..set.len() { turned.push(a.x[set[(k + 1) % set.len()]].clone()) }; break } }
+    r.note("one_view", "the answers are about `${p.name}` for ${std.text.join(parts, " and ")}${if moves { ". Other rows, such as a part chosen with --where, can have other ones" } else { "" }}", "--interaction ${quoted(std.text.join(turned, ","))} for ${if with.len() == 1 { "the other way around" } else { "answers about `${turned[0]}`" }}")
 }
 
 /// More values than this are not looked at one by one. Visits and scores mostly have fewer.
@@ -88,73 +226,119 @@ priv fn typical(s: bstats.Sorted) -> (Vec<f64>, bool) {
     (out, false)
 }
 
-/// Every combination of two categories needs rows, since its difference is asked about.
-priv fn check_combinations(mut r: Report, p: Predictor, q: Predictor, columns: [Vec<f64>]) fails { Problem } {
-    let counts: Vec<Vec<u64>> = [Vec.filled<u64>(q.groups.len(), 0) for _ in p.groups]
-    for row in 0..columns[p.first].len() {
-        let (i, j): (u64, u64) = (0, 0)
-        for k in 0..p.columns() { if columns[p.first + k][row] == 1.0 { i = k + 1 } }
-        for k in 0..q.columns() { if columns[q.first + k][row] == 1.0 { j = k + 1 } }
-        counts[i][j] += 1
+/// Every combination of categories needs rows, since its difference is asked about.
+priv fn check_combinations(mut r: Report, sorts: [Predictor], columns: [Vec<f64>]) fails { Problem } {
+    let total: u64 = 1
+    for p in sorts { total *= p.groups.len() }
+    let counts = Vec.filled<u64>(total, 0)
+    for row in 0..columns[sorts[0].first].len() {
+        let at: u64 = 0
+        for p in sorts {
+            let g: u64 = 0
+            for k in 0..p.columns() { if columns[p.first + k][row] == 1.0 { g = k + 1 } }
+            at = at * p.groups.len() + g
+        }
+        counts[at] += 1
     }
     let small: u64 = 0
-    for i in 0..p.groups.len() { for j in 0..q.groups.len() {
-        if counts[i][j] == 0 { fail Problem { code: "too_few", at: "--interaction", message: "no row that is used has ${p.name}=${p.groups[i]} and ${q.name}=${q.groups[j]}, so there is no telling what that does", suggest: "leave out --interaction, or join groups" } }
-        if counts[i][j] < 5 { small += 1 }
-    } }
-    if small > 0 { r.note("small_combinations", "$small of the ${p.groups.len() * q.groups.len()} combinations of `${p.name}` and `${q.name}` have fewer than 5 rows, so a single one can decide the answer", "") }
+    for c in 0..total {
+        if counts[c] == 0 {
+            let names: Vec<str> = []
+            let rest = c
+            for back in 0..sorts.len() { let p = sorts[sorts.len() - 1 - back].clone(); names.push("${p.name}=${p.groups[rest % p.groups.len()]}"); rest /= p.groups.len() }
+            names.reverse()
+            fail Problem { code: "too_few", at: "--interaction", message: "no row that is used has ${std.text.join(names, " and ")}, so there is no telling what that does", suggest: "leave out --interaction, or join groups" }
+        }
+        if counts[c] < 5 { small += 1 }
+    }
+    if small > 0 { r.note("small_combinations", "$small of the $total combinations of ${together_in_words([p.name.clone() for p in sorts])} have fewer than 5 rows, so a single one can decide the answer", "") }
 }
 
-/// Whether what `a` does depends on `b`, and by how much: one number with an interval, or one for each pair of groups.
+/// What to compare of a predictor that another one depends on: each pair of its groups, or 1 more when it is a number.
+priv fn steps_of(q: Predictor) -> Vec<(u64, u64)> {
+    if !q.category { return [(0, 1)] }
+    let out: Vec<(u64, u64)> = []
+    for from in 0..q.groups.len() { for to in from + 1..q.groups.len() { out.push((from, to)) } }
+    out
+}
+
+/// The weights of such a step for the columns of the predictor.
+priv fn step_row(q: Predictor, step: (u64, u64)) -> Vec<f64> {
+    if !q.category { return [1.0] }
+    let (from, to) = (q.group_row(step.0), q.group_row(step.1))
+    [to[k] - from[k] for k in 0..to.len()]
+}
+
+/// Whether what the first one does depends on the others, and by how much: one number with an interval, or one for each pair of groups.
 priv fn depends<M: Fitted>(mut r: Report, m: M, a: FitArgs, says: Wording, predictors: [Predictor], i: Interaction) -> InteractionAnswer fails { Problem } {
-    let (p, q) = (predictors[i.a].clone(), predictors[i.b].clone())
-    let products = i.wide_a * i.wide_b
-    let found = told(try m.part([i.first + k for k in 0..products]))?
-    let equal = if predictors.len() > 2 { ", with the others equal" } else { "" }
-    let text = "Whether the ${if says.ratio != "" { "${says.ratio} of ${says.of}" } else if p.category { "difference in ${says.of}" } else { "change in ${says.of}" }} ${if p.category { "by" } else { "with" }} ${p.name} depends on ${q.name}$equal: ${p_text(found.p)}"
-    if products == 1 {
-        let f = change_in(try m.change([if c == i.first { 1.0 } else { 0.0 } for c in 0..m.many()], a.level), says, [p.clone(), q.clone()])?
-        if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
-        text.push(". ${sentence(more_there(says, p, q, 0, 0, 1), f, .None, false)}")
-        return InteractionAnswer { says: text, found: move found, difference: .Some(f) }
-    }
-    // What `a` does in every group, next to what it does in every other one.
-    let pairs: Vec<(u64, u64)> = [(0, 1)]
-    if q.category { pairs = []; for from in 0..q.groups.len() { for to in from + 1..q.groups.len() { pairs.push((from, to)) } } }
-    if pairs.len() * i.wide_a > MOST_DIFFERENCES {
-        r.note("many_differences", "how much what `${p.name}` does differs between each two groups would be ${pairs.len() * i.wide_a} answers, which is too many to show", "join groups, or keep only some with --where")
-        return InteractionAnswer { says: text, found: move found, difference: .None }
+    let all = [predictors[at].clone() for at in i.of]
+    let (p, q) = (all[0].clone(), all[1].clone())
+    let found = told(try m.part([i.first + k for k in 0..i.count()]))?
+    let equal = if predictors.len() > all.len() { ", with the others equal" } else { "" }
+    let what = "the ${if says.ratio != "" { "${says.ratio} of ${says.of}" } else if p.category { "difference in ${says.of}" } else { "change in ${says.of}" }} ${if p.category { "by" } else { "with" }} ${p.name}"
+    let text = if all.len() == 2 { "Whether $what depends on ${q.name}$equal: ${p_text(found.p)}" } else { "Whether how $what depends on ${q.name} is itself different with ${all[2].name}$equal: ${p_text(found.p)}" }
+    let names = i.names(predictors)
+    let sorts = all.all({ x => x.category })
+    // What the first does in every group, next to what it does in every other one.
+    let steps: Vec<Vec<(u64, u64)>> = []
+    for s in steps_of(q) { if all.len() == 2 { steps.push([s]) } else { for next in steps_of(all[2]) { steps.push([s, next]) } } }
+    if steps.len() * p.columns() > MOST_DIFFERENCES {
+        r.note("many_differences", "how much what `${p.name}` does differs between each two groups would be ${steps.len() * p.columns()} answers, which is too many to show", "join groups, or keep only some with --where")
+        return InteractionAnswer { says: text, columns: names, found: move found, difference: .None }
     }
     let out: Vec<Answer> = []
-    for k in 0..i.wide_a { for (from, to) in pairs {
+    for k in 0..p.columns() { for step in steps {
         let weights = Vec.filled<f64>(m.many(), 0.0)
-        weights[i.first + k * i.wide_b + to - 1] = 1.0
-        if from > 0 { weights[i.first + k * i.wide_b + from - 1] = -1.0 }
+        let each: Vec<Vec<f64>> = [only(k, p.columns())]
+        for j in 0..step.len() { each.push(step_row(all[j + 1], step[j])) }
+        i.weigh(each, mut weights)
+        let one_number = i.count() == 1
         // The answers for each group are there without this.
-        let f = match (try change_in(try m.change(weights, a.level), says, [p.clone(), q.clone()])) { .Ok(f) => f, .Err(e) => {
+        let f = match (try change_in(try m.change(weights, a.level), says, all)) { .Ok(f) => f, .Err(e) => {
+            if one_number { fail e }
             r.note("no_differences", "how much what `${p.name}` does differs between each two groups can't be told: ${e.message}", e.suggest.clone())
-            return InteractionAnswer { says: text, found: move found, difference: .None }
+            return InteractionAnswer { says: text, columns: names, found: move found, difference: .None }
         } }
-        if says.ratio == "" && p.category && q.category { f = bstats.Finding { measure: .MeanDifference, ..f } }
-        let (this, that) = if q.category { (q.groups[to].clone(), q.groups[from].clone()) } else { (q.name.clone(), "") }
-        out.push(Answer { says: more_there(says, p, q, k, from, to), a: this, b: that, by: if q.category { q.name.clone() } else { "" }, within: if p.category { "${p.name}=${p.groups[k + 1]}" } else { "" }, finding: tested(f), p_adjusted: .None })
+        if says.ratio == "" && sorts { f = bstats.Finding { measure: .MeanDifference, ..f } }
+        let more = more_there(says, all, k, step)
+        if one_number {
+            text.push(". ${sentence(more, f, .None, false)}")
+            return InteractionAnswer { says: text, columns: names, found: move found, difference: .Some(f) }
+        }
+        let (last, pair) = (all[all.len() - 1].clone(), step[step.len() - 1])
+        let (this, that) = if last.category { (last.groups[pair.1].clone(), last.groups[pair.0].clone()) } else { (last.name.clone(), "") }
+        let about: Vec<str> = [if p.category { "${p.name}, ${p.groups[k + 1]} ${says.to} ${p.groups[0]}" } else { p.name.clone() }]
+        if all.len() == 3 { about.push(if q.category { "${q.name}, ${q.groups[step[0].1]} ${says.to} ${q.groups[step[0].0]}" } else { q.name.clone() }) }
+        out.push(Answer { says: more, a: this, b: that, by: if last.category { last.name.clone() } else { "" }, of: std.text.join(about, ", and "), finding: tested(f), p_adjusted: .None })
     } }
     let fixed = try { bstats.adjust([d.finding.p ?? 1.0 for d in out], .Holm)? } catch { e => fail explained(e, "--interaction") }
     for j in 0..out.len() {
         out[j].p_adjusted = .Some(fixed[j])
         out[j].says = told_as(out[j].says, out[j].finding, .Some(fixed[j]), out.len())
     }
-    InteractionAnswer { says: text, found: move found, difference: .None, differences: move out }
+    InteractionAnswer { says: text, columns: names, found: move found, difference: .None, differences: move out }
 }
 
 /// More answers than this bury the others.
 priv const MOST_DIFFERENCES: u64 = 45
 
-/// How much more column `k` of `p` does in group `to` of `q` than in group `from`, or for each 1 more of it, in words.
-priv fn more_there(says: Wording, p: Predictor, q: Predictor, k: u64, from: u64, to: u64) -> str {
-    let what = if p.category { "${p.groups[k + 1]} ${says.to} ${p.groups[0]}" } else if says.ratio != "" { "The ${says.ratio} for each 1 more of ${p.name}" } else { "The change for each 1 of ${p.name}" }
-    let more = if says.ratio != "" {
-        if q.category { "is this many times as large for ${q.name}=${q.groups[to]} as for ${q.name}=${q.groups[from]}" } else { "is multiplied by this for each 1 more of ${q.name}" }
-    } else if q.category { "for ${q.name}=${q.groups[to]}, minus the same for ${q.name}=${q.groups[from]}" } else { "changes by this much for each 1 of ${q.name}" }
-    "$what $more"
+/// How much more column `k` of the first does from one group of the others to another, or for each 1 more of them, in words.
+priv fn more_there(says: Wording, all: [Predictor], k: u64, steps: [(u64, u64)]) -> str {
+    let (p, q, ratio) = (all[0].clone(), all[1].clone(), says.ratio != "")
+    let (from, to) = ("${q.name}=${if q.category { q.groups[steps[0].0].clone() } else { "" }}", "${q.name}=${if q.category { q.groups[steps[0].1].clone() } else { "" }}")
+    let what = if p.category { "${p.groups[k + 1]} ${says.to} ${p.groups[0]}" } else if ratio { "the ${says.ratio} for each 1 more of ${p.name}" } else { "the change for each 1 of ${p.name}" }
+    if all.len() == 2 {
+        let start = if p.category { what } else { "The ${what[4..]}" }
+        return if ratio {
+            if q.category { "$start is this many times as large for $to as for $from" } else { "$start is multiplied by this for each 1 more of ${q.name}" }
+        } else if q.category { "$start for $to, minus the same for $from" } else { "$start changes by this much for each 1 of ${q.name}" }
+    }
+    let s = all[2].clone()
+    let inner = if ratio {
+        if q.category { "how many times as large $what is for $to as for $from" } else { "what $what is multiplied by for each 1 more of ${q.name}" }
+    } else if q.category { "($what for $to, minus the same for $from)" } else { "how much $what changes for each 1 of ${q.name}" }
+    if !s.category { return "For each 1 more of ${s.name}, ${if ratio { "$inner gets this many times as large" } else { "$inner changes by this much" }}" }
+    let (these, those) = ("${s.name}=${s.groups[steps[1].1]}", "${s.name}=${s.groups[steps[1].0]}")
+    let first = if inner.starts_with("how") { "How${inner[3..]}" } else if inner.starts_with("what") { "What${inner[4..]}" } else { inner }
+    "$first for $these, ${if ratio { "divided by" } else { "minus" }} the same for $those"
 }

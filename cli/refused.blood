@@ -40,6 +40,10 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["mu", "popmean", "null"], commands: ["mean", "proportion"], to: "--against NUMBER" }
         Guess { flags: ["alpha", "confidence", "conf", "ci", "conflevel"], commands: move tested, to: "--level 0.95, which goes with a limit of 0.05 for p" }
         Guess { flags: ["filter", "subset", "query", "rows"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--where \"COLUMN=VALUE\"" }
+        Guess { flags: ["fill", "fillna", "fillmissing", "impute", "na", "navalue", "default"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--missing COLUMN=VALUE, when that is what empty cells mean" }
+        Guess { flags: ["baseline", "basevalue", "pre", "ancova"], commands: ["fit"], to: "--start COLUMN=VALUE, such as week=0, with --subject" }
+        Guess { flags: ["interact", "interactions", "moderator"], commands: ["fit"], to: "--interaction COLUMN,COLUMN" }
+        Guess { flags: ["plain", "brief", "short", "human", "pretty", "quiet", "summary"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--text" }
         Guess { flags: ["k", "g", "components", "clusters", "ncomponents", "nclusters"], commands: ["mixture"], to: "--groups N" }
         Guess { flags: ["modelnames", "equalvariance", "covariancetype"], commands: ["mixture"], to: "--spread same or --spread own" }
         Guess { flags: ["column", "x"], commands: ["mixture"], to: "--value COLUMN" }

@@ -213,7 +213,7 @@ test "where chooses rows" {
         // Without it, the note says which column tells rows apart.
         assert bstats_with(["mean", "all.csv", "--value", "x"])?.1.contains("kind=first")
         for (condition, rows) in [("a=1", 16u64), ("a==1.0", 16), ("a!=1", 56), ("a=NA", 8), ("a!=NA", 72), ("a<1", 20), ("a<=1", 36), ("a>1", 36), ("a=b=0", 27), ("a=b!=0", 53), ("g='p'", 40)] {
-            let t = load("all.csv", [condition.clone()])?
+            let t = load("all.csv", [], [condition.clone()])?
             assert "$condition ${t.rows}" == "$condition $rows" && t.file_rows == 80
         }
         for (condition, want) in [("kin=first", r#"--where \"kind=first\""#), ("kind=firs", r#"--where \"kind=first\""#), ("kind", "is not a condition"), ("x>many", "not_a_number"), ("kind>2", "not_numbers"), ("x>99", "no_rows"), ("x>NA", "missing value"), ("g=p,x=3", "repeat --where"), ("", "is not a condition")] {
@@ -273,7 +273,7 @@ test "suggested commands keep names and rows" {
         // The place in the file, and not among the rows chosen.
         std.sys.Fs.write("bad.csv", std.bytes.of_str("s,x,g\nm,1,a\nm,2,a\nf,3,a\nf,4,b\nf,oops,b\nf,6,b\n"))?
         for extra in [["--level", "0.95"], ["--where", "s=f"]] { assert bstats_with(["compare", "bad.csv", "--value", "x", "--by", "g", extra[0].clone(), extra[1].clone()])?.1.contains("`oops` on line 6") }
-        assert load("bad.csv", ["x<>1"])?.rows == 5
+        assert load("bad.csv", [], ["x<>1"])?.rows == 5
         assert word("a b") == "\"a b\"" && word("x") == "x" && word("été") == "été" && word("") == "\"\"" && quoted("a\"b") == "'a\"b'" && quoted("it's $$5") == "'it'\\''s $$5'" && word("-x") == "\"-x\""
     }
 }
@@ -325,7 +325,7 @@ test "describe draws a smooth curve" {
         std.sys.Fs.write("far.csv", std.bytes.of_str("x,same\n1.3,5\n2.1,5\n3.7,5\n4.4,5\n5.2,5\n90000,5\n"))?
         assert bstats_with(["describe", "far.csv", "--density"])?.1.contains(r#""code":"narrow""#)
         assert bstats_with(["describe", "far.csv", "--column", "same", "--density"])?.1.contains("no_curve")
-        assert describe(load("far.csv", [])?, DescribeArgs { file: "far.csv", r#where: [], column: ["x"], by: .None, quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false })?.to_text().contains("with a width of 0.0001")
+        assert describe(load("far.csv", [], [])?, DescribeArgs { file: "far.csv", r#where: [], missing: [], column: ["x"], by: [], quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false, text: false })?.to_text().contains("with a width of 0.0001")
         let wrongs: Vec<(Vec<str>, str)> = [(["--width", "2"], "add --density"), (["--density", "--width", "0"], "out_of_range")]
         for (wrong, want) in wrongs {
             let args: Vec<str> = ["describe", "far.csv"]
@@ -990,6 +990,102 @@ test "fit asks whether one column's part depends on another" {
     }
 }
 
+priv fn all_four(more: [str]) -> Vec<str> {
+    let all: Vec<str> = ["fit", "k.csv", "--y", "y", "--x", "arm", "--x", "sex", "--x", "site", "--x", "week"]
+    for m in more { all.push(m.clone()) }
+    all
+}
+
+test "what a column does can depend on several others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        let rows = "y,arm,sex,site,week\n"
+        for i in 0..96u64 { rows.push("${(i * 13) % 17 + i % 2 * (i / 4 % 4)},${["drug", "placebo"][i % 2]},${["f", "m"][i / 2 % 2]},${["n", "s", "w"][i / 16 % 3]},${i / 4 % 4}\n") }
+        std.sys.Fs.write("k.csv", std.bytes.of_str(rows))?
+        // One answer for every combination, the first partner fastest.
+        let (code, two) = bstats_with(all_four(["--interaction", "arm,sex", "--interaction", "arm,site"]))?
+        assert code == 0 && two.contains(r#""columns":["arm","sex"]"#) && two.contains(r#""columns":["arm","site"]"#)
+        let at = [two.find("for $place, with the others equal") ?? 0 for place in ["sex=f, site=n", "sex=m, site=n", "sex=f, site=s", "sex=m, site=w"]]
+        assert 0 < at[0] && at[0] < at[1] && at[1] < at[2] && at[2] < at[3]
+        let (_, three) = bstats_with(all_four(["--interaction", "arm,week,sex"]))?
+        assert three.contains("Whether how the difference in y by arm depends on week is itself different with sex") && three.contains("How much placebo minus drug changes for each 1 of week for sex=m, minus the same for sex=f: ")
+        // Only what was asked for has an answer.
+        assert three.split(r#""columns":"#).len() == 2
+        let (_, sites) = bstats_with(all_four(["--interaction", "arm,sex,site"]))?
+        assert sites.contains("(placebo minus drug for sex=m, minus the same for sex=f) for site=w, minus the same for site=n: ") && sites.contains(r#""of":"arm, placebo minus drug, and sex, m minus f""#)
+        let (_, part) = bstats_with(all_four(["--interaction", "sex,arm", "--interaction", "arm,week,sex"]))?
+        assert part.contains("part_of_another") && part.split(r#""columns":"#).len() == 2
+        let wrong: Vec<(Vec<str>, str)> = [(["--interaction", "arm,sex", "--interaction", "sex,arm"], "are there twice"), (["--interaction", "arm,sex,site,week"], "more than three"), (["--interaction", "arm,sex,sexx"], "`sexx` is not among")]
+        for (more, want) in wrong { let (code, out) = bstats_with(all_four(more))?; assert code == 1 && out.contains(want) }
+    }
+}
+
+priv fn first_answer(text: str) -> str { std.text.splitn(std.text.splitn(text, r#""answers":[{"says":""#, 2)[1], r#"","a""#, 2)[0].clone() }
+
+test "subjects that started the same are compared" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        let long = "who,arm,week,pain\n"
+        let wide = "who,arm,start,pain\n"
+        for i in 0..24u64 {
+            let arm = if i % 2 == 0 { "drug" } else { "placebo" }
+            let start = 40 + (i * 7) % 23
+            long.push("p$i,$arm,0,$start\n")
+            for week in [4u64, 8] { let pain = start - (if i % 2 == 0 { week } else { 1 }) + (i * 5 + week) % 7; long.push("p$i,$arm,$week,$pain\n"); if week == 8 { wide.push("p$i,$arm,$start,$pain\n") } }
+        }
+        std.sys.Fs.write("long.csv", std.bytes.of_str(long))?
+        std.sys.Fs.write("wide.csv", std.bytes.of_str(wide))?
+        std.sys.Fs.write("gap.csv", std.bytes.of_str(long.replace("p3,placebo,0,", "p3,placebo,1,")))?
+        std.sys.Fs.write("twice.csv", std.bytes.of_str("${long}p3,placebo,0,50\n"))?
+        // With one later row for each, it is the same as having the start in a column.
+        let (code, one) = bstats_with(["fit", "long.csv", "--y", "pain", "--x", "arm", "--subject", "who", "--start", "week=0", "--where", "week!=4"])?
+        let (_, known) = bstats_with(["fit", "wide.csv", "--y", "pain", "--x", "arm", "--x", "start"])?
+        assert code == 0 && one.contains("one_row_each") && one.contains("the 24 rows with week=0 are not compared") && first_answer(one) == first_answer(known)
+        let (_, all) = bstats_with(["fit", "long.csv", "--y", "pain", "--x", "arm", "--x", "week", "--category", "week", "--interaction", "arm,week", "--subject", "who", "--start", "week=0"])?
+        assert all.contains(r#""rows":{"read":72,"used":48}"#) && all.contains("kenward_roger") && all.contains("for week=8") && !all.contains("for week=0") && all.contains("Change in pain for each 1 of pain at week 0")
+        assert bstats_with(["fit", "gap.csv", "--y", "pain", "--x", "arm", "--subject", "who", "--start", "week=0"])?.1.contains("1 subject has no `pain` with week=0, and its rows are left out: `p3`")
+        assert bstats_with(["fit", "long.csv", "--y", "pain", "--x", "arm", "--subject", "who", "--start", "week=8"])?.1.contains("48 rows have a lower `week` than 8") && !all.contains("before_the_start")
+        let wrong: Vec<(Vec<str>, str)> = [(["fit", "twice.csv", "--subject", "who", "--start", "week=0"], "p3 has more than one row with week=0, on lines 11 and 74"), (["fit", "long.csv", "--start", "week=0"], "say whose starting value"), (["fit", "long.csv", "--subject", "who", "--start", "week=3"], "no row has `3`"), (["fit", "long.csv", "--subject", "who", "--start", "week"], "has no `=`"), (["fit", "long.csv", "--subject", "who", "--start", "week=0", "--of", "week"], "doesn't work with --of")]
+        for (args, want) in wrong { let full = args.clone(); for m in ["--y", "pain", "--x", "arm"] { full.push(m.clone()) }; let (code, out) = bstats_with(full)?; assert code == 1 && out.contains(want) }
+    }
+}
+
+test "two columns make groups together" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        let rows = "arm,week,sick,y\n"
+        for i in 0..36u64 { rows.push("${["drug", "placebo"][i % 2]},${[0u64, 12, 4][i / 2 % 3]},${if i % 5 == 0 { "no" } else { "yes" }},${i * 7 % 13}\n") }
+        std.sys.Fs.write("g.csv", std.bytes.of_str(rows))?
+        let (code, out) = bstats_with(["describe", "g.csv", "--column", "y", "--by", "arm", "--by", "week"])?
+        let at = [out.find("\"group\":\"$name\"") ?? 0 for name in ["arm=drug, week=0", "arm=drug, week=4", "arm=drug, week=12", "arm=placebo, week=0"]]
+        assert code == 0 && 0 < at[0] && at[0] < at[1] && at[1] < at[2] && at[2] < at[3] && out.contains(r#""n":6,"#)
+        assert bstats_with(["describe", "g.csv", "--by", "arm", "--by", "arm"])?.0 == 1
+        // Numbers from low to high, and the counts go with them.
+        let (_, tab) = bstats_with(["crosstab", "g.csv", "--rows", "arm", "--columns", "week", "--where", "week!=0"])?
+        assert bstats_with(["crosstab", "g.csv", "--rows", "week", "--columns", "sick"])?.1.contains(r#""rows":["0","4","12"],"columns":["no","yes"],"counts":[[3,9],[3,9],[2,10]]"#) && tab.contains(r#""columns":["12","4"]"#)
+        let (_, odds) = bstats_with(["crosstab", "g.csv", "--rows", "arm", "--columns", "sick", "--method", "fisher"])?
+        assert odds.contains("about_no") && odds.contains("--group sick=yes --group sick=no") && !bstats_with(["crosstab", "g.csv", "--rows", "arm", "--columns", "sick", "--method", "fisher", "--group", "sick=yes", "--group", "sick=no"])?.1.contains("about_no")
+    }
+}
+
+test "what rounding leaves of 0 is said as 0" {
+    assert within(1.8e-17, 7.2) == "0" && within(-3.0e-16, 1.0) == "0" && within(1.0e-9, 1.0e-9) != "0" && short(1.8e-17) != "0"
+}
+
+test "empty cells can mean something" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.write("s.csv", std.bytes.of_str("v,spent\nA,\nA,4\nA,NA\nB,8\nB,\nB,10\n"))?
+        let (_, plain) = bstats_with(["describe", "s.csv", "--column", "spent"])?
+        let (_, filled) = bstats_with(["describe", "s.csv", "--column", "spent", "--missing", "spent=0"])?
+        assert plain.contains(r#""n":3,"missing":3"#) && filled.contains(r#""n":6,"missing":0"#) && filled.contains("3 empty cells of the file are taken as spent=0")
+        // It comes before --where, and commands that notes suggest keep it.
+        assert bstats_with(["describe", "s.csv", "--column", "spent", "--missing", "spent=0", "--where", "spent=0"])?.1.contains(r#""n":3,"missing":0"#)
+        assert bstats_with(["describe", "s.csv", "--missing", "v=C"])?.1.contains("changed nothing")
+        for (given, want) in [("spent", "has no `=`"), ("spend=0", "--missing spent"), ("spent=NA", "a word for a missing value")] { let (code, out) = bstats_with(["describe", "s.csv", "--missing", given.clone()])?; assert code == 1 && out.contains(want) }
+        // Text when it is asked for, although this is not a terminal.
+        let (code, text) = bstats_with(["compare", "s.csv", "--value", "spent", "--by", "v", "--missing", "spent=0", "--text"])?
+        assert code == 0 && text.contains("Mean difference in spent, A minus B: ") && !text.contains("{")
+        assert bstats_with(["describe", "s.csv", "--text", "--json"])?.0 == 2
+    }
+}
+
 test "fit takes several columns and categories" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.write("d.csv", std.bytes.of_str(DATA))?
@@ -1330,7 +1426,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 51
+        assert ran == 52
     }
 }
 
@@ -1402,7 +1498,7 @@ test "proportion takes the groups to compare, in their order" {
         let (_, out) = bstats_with("$ask b --group a".split(" "))?
         assert out.contains("in b, 1 of 3")
         // Only the rows with something missing are said to have something missing.
-        assert out.contains("b minus a") && !out.contains(" c") && out.contains(r#""rows":{"read":10,"used":6}"#) && out.contains("2 rows had no `y` or no `g`")
+        assert out.contains("b minus a") && !out.contains("in c") && !out.contains("\"c\"") && out.contains(r#""rows":{"read":10,"used":6}"#) && out.contains("2 rows had no `y` or no `g`")
         assert bstats_with("$ask b --group a --bayes".split(" "))?.1.contains("b minus a")
         for (more, code) in [("b", "too_few_groups"), ("b --group b", "repeated_group"), ("b --group d", "unknown_group")] { assert bstats_with("$ask $more".split(" "))?.1.contains(code) }
         assert bstats_with("proportion p.csv --value y --is 1 --group a".split(" "))?.1.contains(r#""at":"--by""#)

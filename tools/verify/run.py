@@ -58,6 +58,10 @@ PROGRAM = [
     "mixture air.csv --value Temp --groups 2 --spread same --at 75", "mixture penguins.csv --value flipper_length_mm",
     "fit sleep.csv --y Reaction --x Days --subject Subject --varying Days --at 5", "fit ortho.csv --y distance --x age --x Sex --interaction age,Sex --subject Subject",
     "fit rats.csv --y weight --x Time --x Diet --category Diet --interaction Time,Diet --subject Rat --varying Time", "fit rats.csv --y weight --x Time --subject Rat --curve Time --varying Time",
+    "fit cars.csv --y mpg --x am --x vs --x wt --category am --category vs --interaction am,vs,wt", "fit cars.csv --y carb --counts --spread poisson --x am --x vs --x wt --category am --category vs --interaction am,vs,wt",
+    "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --interaction Temp,Wind --interaction Temp,Month", "fit penguins.csv --y body_mass_g --x sex --x flipper_length_mm --x species --interaction sex,flipper_length_mm,species",
+    "fit ortho.csv --y distance --x Sex --x age --category age --interaction Sex,age --subject Subject --start age=8", "fit ortho.csv --y distance --x Sex --subject Subject --start age=8 --where age!=10 --where age!=12",
+    "compare air.csv --value Ozone --by Month --missing Ozone=0",
 ]
 
 

@@ -7,8 +7,9 @@ priv const ROWS_EACH: u64 = 10
 /// A column to predict from. A category has its reference group first, and a column of 0 and 1 for each of
 /// the others. A number that y follows along a curve has the columns of that, and `quartiles` to compare y between.
 /// A number has its different `values` in order, and a `usual` one: the median, or the value below it.
-/// `first` is where its columns start.
-struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64, curve: Option<bstats.Curve> = .None, quartiles: Vec<f64> = [], values: Vec<f64> = [], usual: f64 = 0.0 }
+/// `first` is where its columns start. `places` are its groups, or some of its values, to look at another predictor for, each with what it has in
+/// products there, and `every` is false when those are not all its values.
+struct Predictor { name: str, place: u64, category: bool, groups: Vec<str>, first: u64, curve: Option<bstats.Curve> = .None, quartiles: Vec<f64> = [], values: Vec<f64> = [], usual: f64 = 0.0, places: Vec<(str, Vec<f64>)> = [], every: bool = true }
 
 fn Predictor.columns(p: Predictor) -> u64 { if p.category { p.groups.len() - 1 } else if p.curve is .Some(c) { c.count() } else { 1 } }
 
@@ -67,14 +68,14 @@ priv fn fit(t: Table, a: FitArgs) -> Report needs { std.tasks.Tasks } fails { Pr
     if a.bayes && a.counts { return believed_rates(t, a)? }
     let places = t.find_each(a.x, "--x")?
     if a.bayes && (a.category.len() > 0 || a.reference.len() > 0 || !t.any_number(places[0])) { fail Problem { code: "conflicting_options", at: "--bayes", message: "`${a.x[0]}` has groups, and this is for a straight line", suggest: "bstats compare FILE --value ${word(a.y)} --by ${word(a.x[0])} --bayes" } }
-    if a.event is .None && a.r#is is .None && a.categories_option() == "" && !a.counts && !a.amounts && a.of is .None && a.interaction is .None && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && kinds.names.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
+    if a.event is .None && a.r#is is .None && a.categories_option() == "" && !a.counts && !a.amounts && a.of is .None && a.interaction.len() == 0 && a.x.len() == 1 && a.category.len() == 0 && a.curve.len() == 0 && a.reference.len() == 0 && kinds.names.len() == 0 && t.any_number(places[0]) { return line(t, a)? }
     several(t, a, places, kinds)?
 }
 
 /// What `--bayes` has no answer for yet.
 priv fn check_for_bayes(a: FitArgs) fails { Problem } {
     check_beliefs(.TwoSided, a.level)?
-    let wrong = if a.r#is is .Some(_) { "--is" } else if a.event is .Some(_) { "--event" } else if a.interaction is .Some(_) { "--interaction" } else if a.curve.len() > 0 { "--curve" } else if a.at.len() > 0 { "--at" } else { "" }
+    let wrong = if a.r#is is .Some(_) { "--is" } else if a.event is .Some(_) { "--event" } else if a.interaction.len() > 0 { "--interaction" } else if a.curve.len() > 0 { "--curve" } else if a.at.len() > 0 { "--at" } else { "" }
     if wrong != "" { fail Problem { code: "conflicting_options", at: "--bayes", message: "this is for the slope of a straight line, or with --counts for rates, and $wrong asks for something else", suggest: "leave out one of them" } }
     if a.x.len() > 1 { fail Problem { code: "conflicting_options", at: "--bayes", message: "this takes one --x, and there are ${a.x.len()}", suggest: "leave out --bayes, or the other --x columns" } }
     if a.counts && a.margin is .Some(_) { fail Problem { code: "conflicting_options", at: "--margin", message: "this is for the slope of a line, and not for rates", suggest: "leave it out and read the interval" } }
@@ -109,7 +110,7 @@ priv fn line(t: Table, a: FitArgs) -> Report needs { std.tasks.Tasks } fails { P
     r.line = .Some(LineModel { slope: l.slope, intercept: l.intercept, residual_sd: l.residual_sd, r_squared: l.r_squared, n: l.n, mean_x: l.mean_x, mean_y: l.mean_y, sum_of_squares_x: l.sum_of_squares_x })
     if a.bayes { believed_slope(mut r, a, l, x)? } else { r.answers.push(Answer { says: sentence("Change in ${a.y} for each 1 of $x", f, .None, true), a: x.clone(), b: a.y.clone(), finding: tested(f), p_adjusted: .None }) }
     let straight: Vec<Predictor> = [Predictor { name: x.clone(), place: 0, category: false, groups: [], first: 0 }]
-    note_curved(mut r, straight, curved(straight, [b.x.clone()]) { columns => (try bstats.Regression.fit(columns, b.y)).ok() }, .None)
+    note_curved(mut r, straight, curved(straight, [b.x.clone()]) { columns => (try bstats.Regression.fit(columns, b.y)).ok() }, [])
     // --bayes has no curves.
     if a.bayes { for i in 0..r.notes.len() { if r.notes[i].code == "maybe_curved" { r.notes[i].suggest = "--curve ${word(x)} instead of --bayes" } } }
     for text in a.at {
@@ -198,7 +199,7 @@ priv fn several(t: Table, a: FitArgs, places: Vec<u64>, kinds: Kinds) -> Report 
     for w in a.reference { let (name, _) = reference_of(w, a.x)?; if !(a.several && name == a.y) && !(for p in predictors { if p.category && p.name == name { break true } } else { false }) { fail Problem { code: "unknown_column", at: "--reference", message: "`$name` is not a category among the --x columns", suggest: "--x ${word(name)}, and --category ${word(name)} if it has numbers" } } }
     let ys = [y[row] ?? 0.0 for row in used]
     check_size(a.y, ys)?
-    let i: Option<Interaction> = if a.interaction is .Some(text) { .Some(add_interaction(mut r, a, text, predictors, mut columns)?) } else { .None }
+    let i = add_interactions(mut r, a, mut predictors, mut columns)?
     if kinds.names.len() > 0 && (chosen is .Some(_) || a.counts || a.of is .Some(_)) {
         if chosen is .Some(yes) { note_other_outcomes(mut r, t, place, yes) } else { r.numbers.push(try { summary(a.y, Group { name: "", missing: 0, values: ys.clone() })? } catch { e => fail explained(e, "--y") }) }
         alike_ratios(mut r, a, kinds, subjects_in(t, used, kinds.places[0]), predictors, i, columns, ys, if per.len() > 0 { [per[row] ?? 0.0 for row in used] } else { [] }, ["${t.cell(row, kinds.places[0])}" for row in used], [t.line(row) for row in used])?
@@ -252,9 +253,10 @@ priv fn note_not_corrected(mut r: Report) {
 
 priv fn together(predictors: [Predictor]) -> str { if predictors.len() == 1 { predictors[0].name.clone() } else { "the ${predictors.len()} columns together" } }
 
-priv fn not_fitted(e: bstats.Error, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Problem {
-    if e is .Redundant { at } && i is .Some(both) && at >= both.first {
-        return Problem { code: "redundant", at: "--interaction", message: "whether `${predictors[both.a].name}` depends on `${predictors[both.b].name}` can't be told, because some values of one are never there with the others of the other", suggest: "leave out --interaction" }
+priv fn not_fitted(e: bstats.Error, predictors: [Predictor], i: Vec<Interaction>, coefficients: u64) -> Problem {
+    if e is .Redundant { at } && product_of(i, at) is .Some(both) {
+        let names = both.names(predictors)
+        return Problem { code: "redundant", at: "--interaction", message: if names.len() == 2 { "whether `${names[0]}` depends on `${names[1]}` can't be told, because some values of one are never there with the others of the other" } else { "whether ${together_in_words(names)} depend on each other can't be told, because some values of one are never there with the others of the rest" }, suggest: if names.len() == 2 { "leave out --interaction" } else { "--interaction with two of them" } }
     }
     match e {
         .Redundant { at } => {
@@ -271,7 +273,7 @@ priv fn not_fitted(e: bstats.Error, predictors: [Predictor], i: Option<Interacti
 }
 
 /// The chance of yes from the columns, by logistic regression.
-priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } fails { Problem } {
+priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>) needs { std.tasks.Tasks } fails { Problem } {
     let hits = bstats.sum(ys).to_u64()
     let n = ys.len()
     let what = "${a.y}=$yes"
@@ -300,7 +302,7 @@ priv fn chances(mut r: Report, a: FitArgs, yes: str, predictors: [Predictor], i:
 }
 
 /// How often something happens from the columns, by Poisson or negative binomial regression.
-priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
+priv fn rates(mut r: Report, a: FitArgs, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, per: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     check_counts(a, ys, per)?
     let unit = (a.per ?? "").clone()
     if per.len() > 0 {
@@ -358,7 +360,7 @@ priv fn check_trials(a: FitArgs, of: str, ys: [f64], all: [f64], file_lines: [u6
 }
 
 /// The proportion of trials that are hits from the columns, by binomial regression.
-priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, all: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
+priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, all: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     check_trials(a, of, ys, all, file_lines)?
     r.numbers.push(try { summary(of, Group { name: "", missing: 0, values: all.clone() })? } catch { e => fail explained(e, "--of") })
     let what = "${a.y} of $of"
@@ -399,7 +401,7 @@ priv fn proportions(mut r: Report, a: FitArgs, of: str, predictors: [Predictor],
 }
 
 /// How high an amount is on average from the columns, by gamma regression.
-priv fn amounts(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
+priv fn amounts(mut r: Report, a: FitArgs, predictors: [Predictor], i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, file_lines: [u64]) needs { std.tasks.Tasks } fails { Problem } {
     let low = ys.filter({ y => y <= 0.0 })
     if low.len() > 0 { fail Problem { code: "not_amounts", at: "--amounts", message: "`${a.y}` is ${if low.contains(0.0f64) { "0" } else { given(low[0]) }} ${if low.len() == 1 { "in 1 row" } else { "or below in ${low.len()} rows" }}, and nothing is a number of times higher than that", suggest: if low.all({ y => y == 0.0 }) { "--where ${quoted("${a.y}>0")} for how high it is when there is any, and --is 0 instead of --amounts for how often there is none" } else { "leave out --amounts" } } }
     let m = try { bstats.GammaRegression.fit(columns, ys)? } catch { e => fail not_fitted(e, predictors, i, columns.len()) }
@@ -425,7 +427,7 @@ priv fn amounts(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<In
 }
 
 /// What rates are worked out from, whatever the model.
-priv struct Rates { unit: str, predictors: Vec<Predictor>, i: Option<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, file_lines: Vec<u64> }
+priv struct Rates { unit: str, predictors: Vec<Predictor>, i: Vec<Interaction>, columns: Vec<Vec<f64>>, ys: Vec<f64>, file_lines: Vec<u64> }
 
 /// Fails about --y when it is what no method can work with, as the library doesn't say which column that is.
 priv fn check_size(name: str, ys: [f64]) fails { Problem } {
@@ -507,8 +509,8 @@ priv fn note_one_row<M: RateModel>(mut r: Report, y: str, m: M, ys: [f64], file_
 }
 
 /// The column, group or combination behind a coefficient, in words, and its predictor.
-priv fn blamed(predictors: [Predictor], i: Option<Interaction>, at: u64) -> (str, Predictor) {
-    if i is .Some(both) && at >= both.first { return ("A combination of `${predictors[both.a].name}` and `${predictors[both.b].name}`", predictors[both.a].clone()) }
+priv fn blamed(predictors: [Predictor], i: Vec<Interaction>, at: u64) -> (str, Predictor) {
+    if product_of(i, at) is .Some(both) { return ("A combination of ${together_in_words(both.names(predictors))}", predictors[both.of[0]].clone()) }
     let p = owner(predictors, at)
     (if p.category { "`${p.groups[at - p.first + 1]}` of `${p.name}`" } else { "`${p.name}`" }, p)
 }
@@ -682,17 +684,20 @@ struct Wording { number: str, groups: str, to: str, any: str, of: str, ratio: st
 /// one gets an answer at each place of that one.
 ///
 /// Fits it again with `refit` for the predictors that a curve could fit better, and gives those back for [[note_curved]].
-priv fn answer<M: Fitted + std.Shareable>(mut r: Report, a: FitArgs, m: M, says: Wording, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Vec<(str, f64)> needs { std.tasks.Tasks } fails { Problem } {
-    if i is .Some(both) { r.interaction = .Some(depends(mut r, m, a, says, predictors, both)?) }
+priv fn answer<M: Fitted + std.Shareable>(mut r: Report, a: FitArgs, m: M, says: Wording, predictors: [Predictor], i: Vec<Interaction>, columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Vec<(str, f64)> needs { std.tasks.Tasks } fails { Problem } {
+    for both in i { if both.asked { r.interactions.push(depends(mut r, m, a, says, predictors, both)?) } }
     let ready = worked_out(m, a.level, predictors, i, columns, refit)
     for at in 0..predictors.len() {
         let p = predictors[at].clone()
         let own: Vec<u64> = [c for c in p.first..p.first + p.columns()]
-        if i is .Some(both) && (at == both.a || at == both.b) {
-            if at == both.b { continue }
-            let equal = if predictors.len() > 2 { ", with the others equal" } else { "" }
-            for (place, there) in both.places { for k in 0..own.len() {
-                r.answers.push(one(says, p, k, change_in(ready.change(m, both.weights(own[k], k, there, m.many()), a.level), says, [p.clone(), predictors[both.b].clone()])?, place, equal))
+        let with = partners(i, at)
+        if with.len() > 0 {
+            if !is_viewed(i, at) { continue }
+            let equal = if predictors.len() > with.len() + 1 { ", with the others equal" } else { "" }
+            let about: Vec<Predictor> = [p.clone()]
+            for w in with { about.push(predictors[w].clone()) }
+            for (place, weights) in views(predictors, i, at, m.many()) { for k in 0..own.len() {
+                r.answers.push(one(says, p, k, change_in(ready.change(m, weights[k], a.level), says, about)?, place, equal))
             } }
             continue
         }
@@ -756,8 +761,8 @@ const LEAST_BEND: f64 = 0.01
 
 /// Says which numbers y seems to follow along a curve, when the model takes them to be straight. `refit` fits the same
 /// model to more columns.
-priv fn note_curved(mut r: Report, predictors: [Predictor], found: [(str, f64)], i: Option<Interaction>) {
-    for (name, p) in found { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(p)})", if i is .Some(both) && (predictors[both.a].name == name || predictors[both.b].name == name) { "look at --curve ${word(name)} without --interaction as well, because an interaction only takes straight relations and a bend can look like one" } else { "--curve ${word(name)}" }) }
+priv fn note_curved(mut r: Report, predictors: [Predictor], found: [(str, f64)], i: Vec<Interaction>) {
+    for (name, p) in found { r.note("maybe_curved", "a curve of `$name` fits better than the straight line that it is given here (${p_text(p)})", if i.any({ both => both.names(predictors).contains(name) }) { "look at --curve ${word(name)} without --interaction as well, because an interaction only takes straight relations and a bend can look like one" } else { "--curve ${word(name)}" }) }
 }
 
 /// The share of what is left that a bend explains. Next to large differences between subjects a clear bend inside them is a small part of all.
@@ -835,7 +840,7 @@ priv fn example_at(pieces: [str], predictors: [Predictor]) -> str {
     std.text.join(all, ",")
 }
 
-priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Interaction>, coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
+priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Vec<Interaction>, coefficients: u64) -> Vec<(str, Vec<f64>)> fails { Problem } {
     let out: Vec<(str, Vec<f64>)> = []
     for text in a.at {
         let pieces = parted(text, predictors)
@@ -860,7 +865,7 @@ priv fn asked(mut r: Report, a: FitArgs, predictors: [Predictor], i: Option<Inte
             for k in 0..p.columns() { xs[p.first + k] = if g == k + 1 { 1.0 } else { 0.0 } }
         }
         for k in 0..given.len() { if !given[k] { fail Problem { code: "missing_option", at: "--at", message: "there is no value for `${predictors[k].name}`", suggest: "--at ${quoted(example)}" } } }
-        if i is .Some(both) { both.fill(mut xs) }
+        for both in i { both.fill(mut xs) }
         out.push((text.clone(), xs))
     }
     out

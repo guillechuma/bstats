@@ -23,7 +23,7 @@ priv const QUICK: str = """
 1. See what is in the file: `bstats describe data.csv`. Use the column names it lists.
 2. Choose the command for the question: `bstats guide choose`.
 3. Run it, for example `bstats compare data.csv --value mass --by sex`.
-4. Read every `says`: `overall` or `interaction`, `categories` and `curves` when they are there, and then `answers`. For a category with several groups, or a
+4. Read every `says`: `overall` or `interactions`, `categories` and `curves` when they are there, and then `answers`. For a category with several groups, or a
    `--curve`, whether it matters at all is in `categories`, and `answers` only compares two groups or places.
 5. Read every entry in `notes`. A note can change the conclusion.
 6. Before you answer, read the first part of `bstats guide mistakes`, and the one for your command.
@@ -33,8 +33,8 @@ Say how large the difference is and how sure that is, not only whether p is low.
 
 Data needs one row per observation and a header. Only `paired`, `repeated` and `fit --subject` take several rows for one subject, so choose one of
 them when there are more, or keep one row for each, for example with `--where event=death`. Every command that reads a file takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
-needed value are left out and counted. Any other text in a column of numbers is an error.
-Output is JSON when piped or with `--json`. Errors have a `code`, and often a `suggest` to try.
+needed value are left out and counted. When empty means 0, or a group, say so: `--missing spent=0`. Any other text in a column of numbers is an error.
+Output is JSON when piped or with `--json`. `--text` prints only the sentences, which is much shorter. Errors have a `code`, and often a `suggest` to try.
 
 More: `bstats guide choose`, `mistakes`, `reports`, `methods`, `terms` (the standard name for each word used here) or `library` for one topic, or `all`.
 """
@@ -46,13 +46,15 @@ priv const CHOOSE: str = """
 |---|---|
 | What is in this file? | `describe FILE` |
 | The same for some of the rows only? | add `--where "sex=male"` or `--where "age>=60"` to any command that reads a file |
-| What is typical for each group? | `describe FILE --column mass --by sex` |
+| An empty cell means 0, or a group of its own? | add `--missing spent=0` or `--missing "treatment=no treatment"` to any command that reads a file |
+| What is typical for each group? | `describe FILE --column mass --by sex`, with another `--by` for every combination of two |
 | What do its values look like? What are the lowest 5%? | add `--histogram`, `--density` for a smooth curve, or `--quantile 0.05` |
 | What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
 | Does a number differ between groups? | `compare FILE --value mass --by sex` |
 | Do three or more groups differ at all? | the same command: `overall` answers it, `answers` compares each pair |
 | Does the treatment work differently for men and women? | `compare FILE --value score --by treatment --by sex` |
 | Does it work differently with age, or with other columns taken into account? | `fit FILE --y score --x treatment --x age --interaction treatment,age` |
+| Does it depend on age and on sex? | the same with one more `--x` and another `--interaction`, such as `--interaction treatment,sex` |
 | The same with few values and a long tail, or scores such as 1 to 5 | add `--method mann-whitney` |
 | Are two groups the same, give or take 5? | `compare FILE --value mass --by sex --margin 5`. `paired` and `mean --against` take `--margin` too |
 | How probable is it that one group is higher, or that they differ by less than 5? | add `--bayes`, with `--margin 5`, to `compare`, `paired`, `mean --against` or `proportion` |
@@ -65,7 +67,9 @@ priv const CHOOSE: str = """
 | The same, measured three or more times? | `repeated FILE --column week0 --column week4 --column week8` |
 | The same, when each measurement has its own row? | `repeated FILE --value score --subject id --time week`, or `paired` with those and `--before 0 --after 8` |
 | The same with gaps, uneven times, or other columns taken into account? | `fit FILE --y score --x week --x treatment --subject patient` |
-| Does the treatment change how fast it goes? | add `--interaction week,treatment --varying week`. `interaction` compares how fast, for each pair of treatments |
+| How much does the treatment help at each visit, for patients who started the same? | `fit FILE --y score --x treatment --x week --category week --subject patient --start week=0 --interaction treatment,week` |
+| Is that different for men and women? | add `--x sex`, and `--interaction treatment,week,sex` instead. At the last visit alone: leave the others out with `--where "week!=4"`, and use `--interaction treatment,sex` without `--x week` |
+| Does the treatment change how fast it goes? | add `--interaction week,treatment --varying week`. `interactions` compares how fast, for each pair of treatments |
 | Rows belong together: pupils in a class, seeds on a plate, answers to the same question. What does a column do? | `fit FILE --y score --x method --subject class`, with `--subject` once for each such column |
 | The same for yes or no, for how often something happens, or for 7 of 20 | the same with `--is yes`, `--counts` or `--of seeds`, and one `--subject` |
 | How much of the variation is between patients, and how much inside them? | the same: `share` in `mixed` |
@@ -123,7 +127,7 @@ Read the first part, and the one for your command.
 - **Several questions about the same data find something by chance.** Of 20 questions where nothing is going on, one gives p below 0.05 on average.
   Say how many were asked, and give their p-values to `bstats adjust`. Commands only correct for the answers of one run.
 - **Comparing only those who bought, healed or answered is not a fair comparison**, also when groups were chosen at random, because what was
-  done to a group can change who is left in it. To compare everyone, give the others their value too, such as 0 for what they spent.
+  done to a group can change who is left in it. To compare everyone, give the others their value too, such as `--missing spent=0` when they spent nothing.
 - **A high p-value is not proof of no difference.** Look at the interval: if it includes differences that
   would matter, the data can't tell. To show that there is none that matters, give the largest one that doesn't with `--margin`,
   and read `equivalence`. Choose it before looking at the data, from what matters.
@@ -145,14 +149,20 @@ Read the first part, and the one for your command.
 - **`--subject` needs `--varying` when what x does can differ between subjects.** Without it, p for something that changes inside them, such as
   `week`, was below 0.05 without a real effect in 23% of simulations where it did differ, and with it in 4% to 6%. A note says when the data shows it. What stays the
   same for all rows of a subject, such as a treatment for each patient, needs no `--varying`, and only as many subjects count, not rows.
+- **Groups can start differently.** Chance alone makes one group start higher, and then the difference at the last visit says too little or too much. With a
+  measurement from before the treatment, give `--start week=0`, which compares patients who started the same. That doesn't make groups fair that were not made at random:
+  those who chose the treatment can differ in more than where they started.
 - **`--subject` is for a sample of many.** For three hospitals that are all there is, use `--x hospital`.
 
 ### Interactions
 
 - **A difference in one group and none in another is not an interaction.** Low p for men and high p for women
-  can happen by chance. `interaction` tests whether the two differences differ. A high p there doesn't show that
+  can happen by chance. `interactions` tests whether the two differences differ. A high p there doesn't show that
   they are the same either: finding an interaction as large as the difference itself takes about four times as
   many rows.
+- **The answers are about one place each.** With `--interaction treatment,week` the one for week 0 is about the start, where a treatment can't have done anything yet. How much
+  more it does later is in `interactions`.
+- **Three columns need many rows.** `--interaction treatment,week,sex` asks for a difference between differences between differences. A high p there says little.
 - **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
   when the chances are higher to begin with. Compare `--at` for each combination before saying that something works better.
 
@@ -217,7 +227,7 @@ priv const REPORTS: str = """
 | `numbers` | A summary of each group or column that was used. `outliers` is how many values are far from the middle half, and is left out when that half is a single value, as with many a yes or no or count |
 | `numbers[].mean_interval`, `quantiles`, `geometric`, `histogram`, `density` | From `describe`. `density` has the `height` of the smooth curve at each place in `at`, the same places for every group. Bin `i` of a histogram holds the values from `edges[i]` up to, but not including, `edges[i + 1]` |
 | `correlations` | From `relate` with several columns: `values` has a row and a column for each of `columns` |
-| `interaction` | From `compare` with two categories, or `fit --interaction`: whether what one does depends on the other. `difference` says by how much when that is one number. With more groups, `differences` has it for each pair of them, from all rows together. Read it first |
+| `interactions` | From `compare` with two categories, or each `fit --interaction`: whether what the first of `columns` does depends on the others. `difference` says by how much when that is one number. With more groups, `differences` has it for each pair of them, from all rows together: `of` says what is compared between `a` and `b`. Read it first |
 | `overall` | Whether there is any difference or relation at all. It doesn't say where, or how large each one is |
 | `normality` | From `check`, for each group. `statistic` is W, from 0 to 1 for a perfect fit. A low `p` means the values stray from a normal distribution, not by how much |
 | `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
@@ -352,9 +362,11 @@ priv const METHODS: str = """
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
   is compared with its first group in the data, or the one in `--reference`. Groups that are numbers, such as visits, come after it from low to high. It takes relations to be straight without `--curve`,
   and the differences between groups to be the same at every value of the other columns. Its p-values are not corrected.
-- **fit --interaction** adds the products of two columns. The answers are about the first one, inside each group of the
-  second. When that has numbers, it is done at each of them, or at the quartiles of the rows used when there are more than 7, and a note says which. All rows count for each of them, so they are not the same as fitting parts of the file.
-  To compare two groups of three, read `differences` in `interaction`, and don't leave the third out with `--where`: how much subjects differ is known less well then.
+- **fit --interaction** adds the products of two or three columns. With three, the products of each two of them are there too. The answers are about the first one, for every combination of the
+  columns it is in an interaction with. When one of those has numbers, it is done at each of them, or at the quartiles of the rows used when there are more than 7, and a note says which. All rows count for each of them, so they are not the same as fitting parts of the file.
+  To compare two groups of three, read `differences` in `interactions`, and don't leave the third out with `--where`: how much subjects differ is known less well then.
+- **fit --start** moves the rows of the start into a column of their own, and adds that to `--x` (analysis of covariance). Subjects without a value there are left out. With one later row for each subject
+  it is an ordinary regression, and with several a mixed model.
 - **fit --curve** is a natural cubic spline with 4 knots at the places Harrell advises, so it is straight at both ends. Without it, a note
   says when a curve would fit clearly better.
 - **fit --subject** is a linear mixed model, by restricted likelihood (REML), with the degrees of freedom and errors of Kenward and Roger, as in R's

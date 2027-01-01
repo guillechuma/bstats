@@ -74,7 +74,7 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
         let like = t.like(t.condition(text)?, text)?
         for row in 0..t.rows { if !like[row] { keep[row] = false } }
     }
-    let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec() }
+    let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec(), filled: t.filled.clone() }
     for row in 0..t.rows { if keep[row] {
         out.lines.push(t.line(row))
         for c in 0..t.names.len() { out.cells.push(t.cell(row, c).to_owned()) }
@@ -86,8 +86,9 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
 
 /// Keeps the choice of rows in a command that is suggested.
 fn Table.again(t: Table, p: Problem) -> Problem {
-    if t.chosen.len() == 0 { return p.clone() }
-    let options: Vec<str> = ["--where ${quoted(c)}" for c in t.chosen]
+    let options: Vec<str> = ["--missing ${word(f.text)}" for f in t.filled]
+    for c in t.chosen { options.push("--where ${quoted(c)}") }
+    if options.len() == 0 { return p.clone() }
     Problem { suggest: p.suggest.replace(" FILE", " FILE ${std.text.join(options, " ")}"), ..p.clone() }
 }
 
@@ -98,10 +99,12 @@ fn Report.missing_words(move r: Report, t: Table) -> Report {
     r
 }
 
-/// Says which rows were chosen, and keeps the choice in commands that notes suggest.
+/// Says which rows were chosen and which cells were given a value, and keeps the choice in commands that notes suggest.
 fn Report.chosen(move r: Report, t: Table) -> Report {
-    if t.chosen.len() == 0 { return r }
-    let notes: Vec<Problem> = [Problem { code: "rows_chosen", message: "only the ${t.rows} of ${t.file_rows} rows with ${std.text.join(t.chosen, " and ")} were used" }]
+    let notes: Vec<Problem> = []
+    for f in t.filled { notes.push(if f.cells == 0 { Problem { code: "nothing_missing", message: "--missing ${f.text} changed nothing, because every row has a value there" } } else { Problem { code: "filled_in", message: "${counted(f.cells, "empty cell")} of the file ${if f.cells == 1 { "is" } else { "are" }} taken as ${f.text}. That is only right if ${if f.cells == 1 { "it means" } else { "they mean" }} that, and not that nobody knows" } }) }
+    if t.chosen.len() > 0 { notes.push(Problem { code: "rows_chosen", message: "only the ${t.rows} of ${t.file_rows} rows with ${std.text.join(t.chosen, " and ")} were used" }) }
+    if notes.len() == 0 { return r }
     for x in r.notes { notes.push(t.again(x)) }
     r.notes = move notes
     r

@@ -61,6 +61,26 @@ priv fn low_first(move groups: Vec<Group>) -> Vec<Group> {
     groups
 }
 
+/// The values for every combination of groups that is there, such as `arm=drug, week=4`. The last column changes fastest, and numbers go from low to high.
+priv fn combinations(t: Table, values: Vec<Option<f64>>, by: [u64]) -> Vec<Group> {
+    let nothing: Vec<Option<f64>> = [.None for _ in 0..t.rows]
+    let parts: Vec<Vec<str>> = [[g.name.clone() for g in low_first(groups_of(t, nothing, b))] for b in by]
+    let found: Map<u64, Group> = Map.new()
+    for row in 0..t.rows {
+        if by.any({ b => is_missing(t.cell(row, b)) }) { continue }
+        let at: u64 = 0
+        for k in 0..by.len() { at = at * parts[k].len() + (parts[k].find_index({ name => name == t.cell(row, by[k]) }) ?? 0) }
+        let g = found.lookup(at) ?? Group { name: std.text.join(["${t.names[b]}=${t.cell(row, b)}" for b in by], ", "), values: [], missing: 0 }
+        if values[row] is .Some(x) { g.values.push(x) } else { g.missing += 1 }
+        found.insert(at, g)
+    }
+    let order: Vec<u64> = [k for k in found.keys_view()]
+    order.sort()
+    let out: Vec<Group> = []
+    for k in order { if found.lookup(k) is .Some(g) { out.push(g.clone()) } }
+    out
+}
+
 // ---- describe
 
 /// The places of a smooth curve in a report.
@@ -75,14 +95,15 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
     let level = a.level ?? 0.95
     if !(level > 0.0 && level < 1.0) { fail Problem { code: "out_of_range", at: "--level", message: "${given(level)} has to be between 0 and 1", suggest: "--level 0.95" } }
     let r = Report.new()
-    let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
+    let by = t.find_each(a.by, "--by")?
+    for i in 0..by.len() { for j in 0..i { if by[i] == by[j] { fail Problem { code: "repeated_column", at: "--by", message: "`${a.by[i]}` is there twice" } } } }
     let nowhere: u64 = 0
-    if by is .Some(b) { for row in 0..t.rows { if is_missing(t.cell(row, b)) { nowhere += 1 } } }
+    for row in 0..t.rows { if by.any({ b => is_missing(t.cell(row, b)) }) { nowhere += 1 } }
     r.rows = .Some(Rows { read: t.rows, used: t.rows - nowhere })
-    note_missing(mut r, nowhere, "had no `${a.by ?? ""}`, and are not in any group")
+    note_missing(mut r, nowhere, "had no ${std.text.join(["`$name`" for name in a.by], " or no ")}, and are not in any group")
     let not_split: Vec<str> = []
     let only_words: Option<str> = .None
-    let chosen: Vec<u64> = if a.column.len() > 0 { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len() if Option.Some(i) != by] }
+    let chosen: Vec<u64> = if a.column.len() > 0 { t.find_each(a.column, "--column")? } else { [i for i in 0..t.names.len() if !by.contains(i)] }
     for c in chosen {
         let name = t.names[c].clone()
         let found = try t.numbers(c, "--column")
@@ -94,12 +115,12 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
             // A few stray words in a column of numbers are probably mistakes.
             let numbers: u64 = 0
             for row in 0..t.rows { if number_in(t.cell(row, c)) is .Some(_) { numbers += 1 } }
-            if numbers * 2 > w.n { r.note("mostly_numbers", "`$name` has numbers in $numbers of ${counted(w.n, "cell")}, and other text in the rest: ${t.strays(c)}", "correct or empty those cells") } else if by is .Some(_) && only_words is .None { only_words = .Some(name.clone()) }
+            if numbers * 2 > w.n { r.note("mostly_numbers", "`$name` has numbers in $numbers of ${counted(w.n, "cell")}, and other text in the rest: ${t.strays(c)}", "correct or empty those cells") } else if by.len() > 0 && only_words is .None { only_words = .Some(name.clone()) }
             r.words.push(move w)
             not_split.push(name)
             continue
         }
-        let groups: Vec<Group> = if by is .Some(b) { low_first(groups_of(t, values, b)) } else {
+        let groups: Vec<Group> = if by.len() == 1 { low_first(groups_of(t, values, by[0])) } else if by.len() > 1 { combinations(t, values, by) } else {
             let present = [v ?? 0.0 for v in values if v is .Some(_)]
             [Group { name: "", missing: t.rows - present.len(), values: move present }]
         }
@@ -144,8 +165,8 @@ priv fn describe(t: Table, a: DescribeArgs) -> Report fails { Problem } {
         }
     }
     // About for a column of words, or for groups, these would be ignored without a word.
-    if not_split.len() > 0 && (a.by is .Some(_) || (a.column.len() > 0 && (a.histogram || a.density || a.geometric || a.level is .Some(_) || a.quantile.len() > 0))) {
-        r.note("only_counts", "${listed(not_split)} can't be taken as numbers, so only the counts of all rows are given, whatever else was asked", if a.by is .Some(b) && only_words is .Some(w) { "bstats crosstab FILE --rows ${word(b)} --columns ${word(w)}" } else { "" })
+    if not_split.len() > 0 && (a.by.len() > 0 || (a.column.len() > 0 && (a.histogram || a.density || a.geometric || a.level is .Some(_) || a.quantile.len() > 0))) {
+        r.note("only_counts", "${listed(not_split)} can't be taken as numbers, so only the counts of all rows are given, whatever else was asked", if a.by.len() > 0 && only_words is .Some(w) { "bstats crosstab FILE --rows ${word(a.by[0])} --columns ${word(w)}" } else { "" })
     }
     r
 }
@@ -350,7 +371,9 @@ priv fn note_corrected(mut r: Report, several: bool) {
 }
 
 priv fn note_missing(mut r: Report, dropped: u64, why: str) {
-    if dropped > 0 { r.note("rows_left_out", "${counted(dropped, "row")} $why", "") }
+    // So many are seldom an accident.
+    let many = if r.rows is .Some(rows) { dropped * 5 >= rows.read } else { false }
+    if dropped > 0 { r.note("rows_left_out", "${counted(dropped, "row")} $why", if many { "--missing COLUMN=VALUE if an empty cell means something here, such as 0 for those who bought nothing" } else { "" }) }
 }
 
 /// Small groups with a long tail are where tests of means can mislead.
@@ -544,6 +567,9 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
     for (names, name, at) in [(down.len(), a.rows.clone(), "--rows"), (across.len(), a.columns.clone(), "--columns")] {
         if names < 2 { fail Problem { code: "too_few_groups", at: at.clone(), message: "`$name` has $names different ${if names == 1 { "value" } else { "values" }} in the rows used, and this needs at least 2" } }
     }
+    // Three or more numbers, such as visits, go from low to high.
+    if some_down.len() == 0 { let to = low_places(down); down = reordered(down, to); for k in 0..cells.len() { cells[k].0 = to[cells[k].0] } }
+    if some_across.len() == 0 { let to = low_places(across); across = reordered(across, to); for k in 0..cells.len() { cells[k].1 = to[cells[k].1] } }
     let counts: Vec<Vec<u64>> = [Vec.filled<u64>(across.len(), 0) for _ in down]
     for (p, q) in cells { counts[p][q] += 1 }
     let r = Report.new()
@@ -558,6 +584,7 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
         let f = try { bstats.fisher_test(bstats.TwoByTwo { a: counts[0][0], b: counts[0][1], c: counts[1][0], d: counts[1][1] }, o)? } catch { e => fail explained(e, "--method") }
         let says = sentence("Odds ratio of ${across[0]} rather than ${across[1]}, ${down[0]} against ${down[1]}", f, .None, true)
         r.answers.push(Answer { says, a: down[0].clone(), b: down[1].clone(), finding: tested(f), p_adjusted: .None })
+        if is_word(across[0], ["no", "No", "NO", "false", "False", "FALSE", "0"]) && f.estimate.value > 0.0 { r.note("about_no", "this is how much higher the odds of `${across[0]}` are, which comes first in the file. The odds ratio of `${across[1]}` is 1 divided by it, which is ${short(1.0 / f.estimate.value)}", "--group ${word("${a.columns}=${across[1]}")} --group ${word("${a.columns}=${across[0]}")}") }
         note_differ(mut r, f, "the p-value adds up all tables that are as unlikely as this one, on either side, and the interval takes each side by itself")
     } else {
         let found = bstats.chi_squared_test(tab)
@@ -575,6 +602,23 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
     })
     note_missing(mut r, t.rows - cells.len(), "had no `${a.rows}` or no `${a.columns}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     r
+}
+
+/// Where each name goes when they are three or more numbers, from low to high. Two stay as they are, because the order decides which odds are asked about.
+priv fn low_places(names: [str]) -> Vec<u64> {
+    let same: Vec<u64> = [k for k in 0..names.len()]
+    if names.len() < 3 || names.any({ n => number_in(n) is .None }) { return same }
+    let order = same.clone()
+    order.sort_by_key({ k => number_in(names[k]) ?? 0.0 })
+    let to = same.clone()
+    for k in 0..order.len() { to[order[k]] = k }
+    to
+}
+
+priv fn reordered(names: [str], to: [u64]) -> Vec<str> {
+    let out = names.to_vec()
+    for k in 0..names.len() { out[to[k]] = names[k].clone() }
+    out
 }
 
 /// The groups of `name` in `--group`, in that order. None when it only chooses from the other column.

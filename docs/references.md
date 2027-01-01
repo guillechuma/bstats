@@ -54,6 +54,7 @@ The papers and books behind each method. `bstats guide methods` says how each on
 | Deviance R² | Cameron and Windmeijer (1997), An R-squared measure of goodness of fit for some common nonlinear regression models. *Journal of Econometrics* 77, 329–342. [doi](https://doi.org/10.1016/s0304-4076%2896%2901818-0) |
 | Mixed models with few subjects | Kenward and Roger (1997), Small sample inference for fixed effects from restricted maximum likelihood. *Biometrics* 53, 983–997. [doi](https://doi.org/10.2307/2533558) |
 | How far subjects are apart (median odds ratio) | Larsen and Merlo (2005), Appropriate assessment of neighborhood effects on individual health. *American Journal of Epidemiology* 161, 81–88. [doi](https://doi.org/10.1093/aje/kwi017) |
+| Taking the starting value into account | Vickers and Altman (2001), Analysing controlled trials with baseline and follow up measurements. *BMJ* 323, 1123–1124. [doi](https://doi.org/10.1136/bmj.323.7321.1123) |
 
 ## Waits
 

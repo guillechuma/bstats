@@ -84,7 +84,8 @@ Good to know:
 - **`--difference` says by how many percentage points** a treatment changes the chance of a yes, which is easier to read than an odds ratio.
 - **`--bayes` says how probable it is** that a difference or a relation is there. The answer names the prior, and how much
   other reasonable ones would change it.
-- **`--where "age>=60"`** uses only some of the rows, with any command that reads a file.
+- **`--start week=0`** compares patients who started the same, when there are several visits (baseline adjustment).
+- **`--where "age>=60"`** uses only some of the rows, and **`--missing spent=0`** says what empty cells mean, with any command that reads a file.
 
 For example, does a tablet help more than a placebo?
 
@@ -178,7 +179,7 @@ The whole time to read a file with 9 columns and answer, on an Intel i7-12700:
 - Not every option goes with every kind of y yet. `--subject` doesn't take ordered categories, kinds without an order, amounts or waits, for example. An error says
   so, and [docs/design.md](docs/design.md#not-here-yet) has the whole list.
 - There are no plots, no time series or forecasts, and nothing that groups or sums up many columns, such as clustering or principal components.
-- It doesn't prepare data, other than choosing rows with `--where`: joining files and working out new columns is for another tool.
+- It doesn't prepare data, other than choosing rows with `--where` and filling empty cells with `--missing`: joining files and working out new columns is for another tool.
 
 ## Working on it
 

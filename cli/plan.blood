@@ -86,7 +86,7 @@ priv fn PowerArgs.answer(a: PowerArgs, mut r: Report, asked: Asked, n: u64, powe
             "With $size, the $least found with a power of ${percent_given(wanted)} is ${std.text.join(ends, " or ")}"
         }
     }
-    let one_sided = if a.tail is .TwoSided { "" } else { ", one-sided" }
+    let one_sided = if a.tail is .TwoSided { ", two-sided" } else { ", one-sided" }
     r.plan = .Some(Plan { says: "$says (level ${percent_given(a.level)}$one_sided)", command: a.command, n, total: n * groups, power, detectable: detectable.clone(), level: a.level, tail: a.tail })
 }
 

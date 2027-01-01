@@ -9,13 +9,13 @@ priv enum Job { Change(Vec<f64>), Part(Vec<u64>) }
 priv enum Done { Change(Result<bstats.Finding, bstats.Error>), Part(Result<bstats.Overall, bstats.Error>) }
 
 /// Everything that [[answer]] asks of a model, and which predictors a curve would fit better, by fitting it again with `refit`.
-fn worked_out<M: Fitted + std.Shareable>(m: M, level: f64, predictors: [Predictor], i: Option<Interaction>, columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Ready needs { std.tasks.Tasks } {
+fn worked_out<M: Fitted + std.Shareable>(m: M, level: f64, predictors: [Predictor], i: [Interaction], columns: [Vec<f64>], refit: [Vec<f64>] -> Option<M>) -> Ready needs { std.tasks.Tasks } {
     let jobs: Vec<Job> = []
     for at in 0..predictors.len() {
         let p = predictors[at].clone()
         let own: Vec<u64> = [c for c in p.first..p.first + p.columns()]
-        if i is .Some(both) && (at == both.a || at == both.b) {
-            if at == both.a { for (_, there) in both.places { for k in 0..own.len() { jobs.push(.Change(both.weights(own[k], k, there, m.many()))) } } }
+        if partners(i, at).len() > 0 {
+            if is_viewed(i, at) { for (_, weights) in views(predictors, i, at, m.many()) { for w in weights { jobs.push(.Change(w.clone())) } } }
             continue
         }
         if p.curve is .Some(c) {

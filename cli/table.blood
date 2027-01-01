@@ -1,11 +1,34 @@
 /// Reads CSV and TSV files into cells, and cells into numbers and groups.
 namespace bstats_cli
 
+/// Cells without a value that were given one by --missing.
+@derive(Eq)
+struct Filled { text: str, cells: u64 }
+
 /// `chosen` has the conditions that its rows were chosen by, out of `file_rows`. `lines` is empty when every row has one line, right after the header.
-pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], priv lines: Vec<u64> = [] }
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], filled: Vec<Filled> = [], priv lines: Vec<u64> = [] }
 
 /// The line of the file that a row starts on, from 1, to find it there with an editor. The header is on the first one.
 fn Table.line(t: Table, row: u64) -> u64 { if t.lines.len() > 0 { t.lines[row] } else { row + 2 } }
+
+/// Says where each row was in the file, for a table that was put together from parts of another one.
+fn Table.put_lines(mut t: Table, lines: [u64]) { t.lines = lines.to_vec() }
+
+/// Puts a value in the cells of a column that have none, for each `column=value`.
+fn Table.filled_in(move t: Table, wanted: [str]) -> Table fails { Problem } {
+    let done: Vec<u64> = []
+    for text in wanted {
+        let (name, value) = split_name(text, t.names) ?? fail Problem { code: "unreadable_option", at: "--missing", message: "`$text` has no `=`", suggest: "--missing with a column and what its empty cells mean, such as spent=0" }
+        let column = t.find(name, "--missing")?
+        if done.contains(column) { fail Problem { code: "repeated_option", at: "--missing", message: "`$name` is there twice", suggest: "leave out one of them" } }
+        if is_missing(value) { fail Problem { code: "unreadable_option", at: "--missing", message: "`$value` is a word for a missing value itself", suggest: "give a number, or another name for a group" } }
+        done.push(column)
+        let n: u64 = 0
+        for row in 0..t.rows { if is_missing(t.cell(row, column)) { t.cells[row * t.names.len() + column] = value.clone(); n += 1 } }
+        t.filled.push(Filled { text: "$name=$value", cells: n })
+    }
+    t
+}
 
 /// Counts a row whose cells were added, and where it was.
 priv fn Table.add_row(mut t: Table, line: u64) {

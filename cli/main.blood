@@ -57,6 +57,7 @@ Examples (from the repository root):
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --x age --reference exercise=no --spread negative-binomial
   bstats fit examples/falls.csv --y falls --counts --per days --x exercise --reference exercise=no --bayes
   bstats fit examples/reading.csv --y score --x month --x program --interaction month,program --subject pupil --subject class --varying month
+  bstats fit examples/reading.csv --y score --x program --x month --category month --interaction program,month --subject pupil --subject class --start month=0 --text
   bstats fit examples/costs.csv --y cost --amounts --x treatment --x age --at treatment=surgery,age=60
   bstats fit examples/seeds.csv --y germinated --of seeds --x extract --x species --interaction extract,species --at extract=bean,species=O73
   bstats fit examples/migraine.csv --y attacks --counts --x treatment --x month --subject patient --reference treatment=placebo
@@ -82,7 +83,7 @@ Examples (from the repository root):
   bstats dist gamma --a 2 --b 5 --random 4 --seed 7
 
 Exit codes: 0 done, 1 a problem with the data or the question, 2 wrong command-line use.
-Output is text in a terminal, and JSON when piped or with --json.
+Output is text in a terminal, and JSON when piped or with --json. --text gives the text when piped too, which is shorter.
 """)
 pub enum Bstats {
     /// Summarize columns: counts, mean, spread, quartiles, missing values and outliers.
@@ -127,8 +128,9 @@ pub enum Bstats {
 pub struct DescribeArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Only this column. Can be repeated") pub column: Vec<str>
-    @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column") pub by: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column. Repeat it for every combination of several") pub by: Vec<str>
     @cli.Command(value_name: "P", help: "Add the value with this share of the others below it, such as 0.05. Can be repeated") pub quantile: Vec<f64>
     @cli.Command(help: "Count values between round numbers, to see their shape") pub histogram: bool
     @cli.Command(help: "Give their shape as a smooth curve") pub density: bool
@@ -136,12 +138,14 @@ pub struct DescribeArgs {
     @cli.Command(help: "Add the geometric mean and spread, for values above 0 that differ by factors, such as concentrations") pub geometric: bool
     @cli.Command(value_name: "LEVEL", help: "Show an interval for each mean, with this confidence level. In JSON it is always there, at 0.95 unless given") pub level: Option<f64>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct CompareArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Column with the groups. Repeat it for a second category, to see whether the differences between the first groups depend on it") pub by: Vec<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group. With two --by columns, write COLUMN=GROUP") pub group: Vec<str>
@@ -153,12 +157,14 @@ pub struct CompareArgs {
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was expected before the data, as a number of standard deviations inside the groups. Half of the probability is for smaller ones, and half for larger ones. 0.707 unless given. Smaller, such as 0.3, when large differences are rare. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct PairedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "Column with the first measurement. With --time, the text in that column instead") pub before: str
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "The same for the second measurement") pub after: str
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
@@ -172,12 +178,14 @@ pub struct PairedArgs {
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: how large a difference was expected before the data, as a number of standard deviations of the changes. Half of the probability is for smaller ones, and half for larger ones. 0.707 unless given. Smaller, such as 0.3, when large differences are rare. flat takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct RepeatedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
@@ -187,22 +195,26 @@ pub struct RepeatedArgs {
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct CheckArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Check each group of this column, and whether they have the same spread") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups. Repeat it for each group") pub group: Vec<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct MeanArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true mean is this") pub against: Option<f64>
     @cli.Command(value_name: "NUMBER", help: "Ask whether the mean is the same as --against, give or take this much (equivalence)") pub margin: Option<f64>
@@ -211,12 +223,14 @@ pub struct MeanArgs {
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: how far from --against the mean was expected to be before the data, as a number of standard deviations. Half of the probability is for closer to it, and half for further away. 0.707 with --against unless given. flat takes any value to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
     @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: str
     @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
@@ -229,12 +243,14 @@ pub struct ProportionArgs {
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: what was known before, as YES,NO: 2,8 is like having seen 2 yes and 8 no. 1,1, which is used unless given, takes every proportion to be as likely, and so does flat. When yes is rare, the Bayes factor depends on this a lot") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct CrosstabArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for rows") pub rows: str
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: str
     @cli.Command(value_name: "COLUMN=GROUP", help: "Only these groups of a column, in this order, such as size=S. Repeat it for each group") pub group: Vec<str>
@@ -242,12 +258,14 @@ pub struct CrosstabArgs {
     @cli.Command(help: "With fisher, ask whether the odds ratio is above or below 1") pub tail: Option<bstats.dist.Tail>
     @cli.Command(value_name: "LEVEL", help: "Confidence level for fisher, such as 0.99") pub level: Option<f64>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct RelateArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers. Without --x and --y, every pair of columns with numbers") pub x: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Compare every pair of these. Can be repeated, instead of --x and --y") pub column: Vec<str>
@@ -259,12 +277,14 @@ pub struct RelateArgs {
     @cli.Command(help: "Say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: how strong a correlation was expected before the data, as a width from 0 to 2. 1, which is used unless given, takes every correlation to be as likely, and so does flat. Smaller, such as 0.3, when strong ones are rare") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, with --amounts one with amounts, or with --of how many of the trials were hits") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
@@ -280,7 +300,8 @@ pub struct FitArgs {
     @cli.Command(value_name: "TIME", help: "With --event and --at: predict the chance that it hasn't happened after this long. Can be repeated") pub after: Vec<f64>
     @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model with a random intercept). Also with --is, --counts and --of. Repeat it for several, such as pupil and class") pub subject: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "With --subject: let what this --x does differ from one to the next, for the first --subject (random slope). Can be repeated") pub varying: Vec<str>
-    @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age") pub interaction: Option<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "With --subject: the rows like this, such as week=0, are where everyone started. Compare the rows after that between subjects that started the same (adjusts for the baseline, ANCOVA)") pub start: Option<str>
+    @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age, or with a third one whether that is different again, such as treatment,week,sex. Can be repeated") pub interaction: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Let y follow this --x along a smooth curve instead of a straight line, and test whether that is needed. Can be repeated") pub curve: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Take the numbers in this --x as names of groups, such as 1, 2 and 3 for sites. Can be repeated") pub category: Vec<str>
     @cli.Command(value_name: "COLUMN=GROUP", help: "Compare the other groups of a category with this one, also of y with --several. The first in the data unless given") pub reference: Vec<str>
@@ -291,12 +312,14 @@ pub struct FitArgs {
     @cli.Command(help: "For a line with one --x, or with --counts for the rates of groups: say how probable each answer is, starting from what was likely before the data (Bayesian statistics), instead of testing") pub bayes: bool
     @cli.Command(value_name: "PRIOR", help: "With --bayes: what was expected before the data. For a line, by how many standard deviations of what it leaves over y changes with 1 standard deviation more of x: 0.354 unless given. With --counts, EVENTS,EXPOSURE: 2,100 is like having seen 2 events in 100. flat, which counts start from unless given, takes any size to be as likely") pub prior: Option<str>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct SurvivalArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with how long each one waited: until it happened, or until they were last seen") pub wait: str
     @cli.Command(value_name: "COLUMN", help: "Column that says if it happened: 1 for yes, and 0 when it hadn't by the time they were last seen (censored)") pub event: str
     @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "What --event says when it happened, such as yes or dead. Anything else counts as not yet") pub r#is: Option<str>
@@ -309,6 +332,7 @@ pub struct SurvivalArgs {
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
@@ -326,6 +350,7 @@ pub struct PowerArgs {
     @cli.Command(help: "Plan for a one-sided test", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
@@ -333,15 +358,18 @@ pub struct AdjustArgs {
     @cli.Command(positional: true, value_name: "P", help: "The p-values") pub ps: Vec<f64>
     @cli.Command(help: "holm for a few planned comparisons, benjamini-hochberg for screening many", default: "holm") pub method: bstats.Adjustment
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
 pub struct ResembleArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
     @cli.Command(help: "The values count how often something happened: compare distributions of counts") pub counts: bool
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 /// How wide the groups of a mixture can be.
@@ -352,12 +380,14 @@ pub enum MixtureSpread { Either, Same, Own }
 pub struct MixtureArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
+    @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
     @cli.Command(value_name: "N", help: "Find this many groups. Without it, the number with the lowest BIC") pub groups: Option<u64>
     @cli.Command(value_name: "N", help: "Try numbers of groups up to this one. 6 unless given") pub most: Option<u64>
     @cli.Command(help: "same gives all groups the same standard deviation, own gives each its own, and either takes the one with the lowest BIC", default: "either") pub spread: MixtureSpread
     @cli.Command(value_name: "X", allow_hyphen_values: true, help: "Say how probable each group is for this value. Repeat it for more") pub at: Vec<f64>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 @derive(cli.Command)
@@ -382,6 +412,7 @@ pub struct DistArgs {
     @cli.Command(help: "For hypergeometric: how many there are of the other kind, not in total") pub others: Option<u64>
     @cli.Command(help: "For hypergeometric: how many are taken, without putting any back") pub taken: Option<u64>
     @cli.Command(help: "Print JSON") pub json: bool
+    @cli.Command(help: "Print text, also when piped. It is shorter than JSON, with rounded numbers") pub text: bool
 }
 
 /// What `bstats` alone prints. It has to be enough for someone who has never seen the program.
@@ -422,7 +453,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let (code, p) = (wrong.code, refused(first ?? "", wrong))
         let json = !std.sys.Stdio.is_tty(1)
         let i: u64 = 1
-        while std.sys.Env.arg(i) is .Some(word) { if word == "--json" { json = true }; i += 1 }
+        while std.sys.Env.arg(i) is .Some(word) { if word == "--json" { json = true } else if word == "--text" { json = false }; i += 1 }
         if json { std.sys.Stdio.write_out("${std.json.encode(Failure { errors: [p] })}\n")? } else {
             std.sys.Stdio.eprintln(harmless(problem_text("error", p)))
             std.sys.Stdio.eprintln("`bstats guide choose` lists the commands with examples.")
@@ -449,25 +480,30 @@ priv fn harmless(text: str) -> str {
 
 /// Runs one command. Returns the exit code.
 pub fn run(args: Bstats) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let json = !std.sys.Stdio.is_tty(1) || match args {
-        .Describe(a) => a.json
-        .Compare(a) => a.json
-        .Paired(a) => a.json
-        .Repeated(a) => a.json
-        .Check(a) => a.json
-        .Mean(a) => a.json
-        .Proportion(a) => a.json
-        .Crosstab(a) => a.json
-        .Relate(a) => a.json
-        .Fit(a) => a.json
-        .Survival(a) => a.json
-        .Power(a) => a.json
-        .Adjust(a) => a.json
-        .Dist(a) => a.json
-        .Resemble(a) => a.json
-        .Mixture(a) => a.json
-        .Guide => false
+    let (asked, text_too) = match args {
+        .Describe(a) => (a.json, a.text)
+        .Compare(a) => (a.json, a.text)
+        .Paired(a) => (a.json, a.text)
+        .Repeated(a) => (a.json, a.text)
+        .Check(a) => (a.json, a.text)
+        .Mean(a) => (a.json, a.text)
+        .Proportion(a) => (a.json, a.text)
+        .Crosstab(a) => (a.json, a.text)
+        .Relate(a) => (a.json, a.text)
+        .Fit(a) => (a.json, a.text)
+        .Survival(a) => (a.json, a.text)
+        .Power(a) => (a.json, a.text)
+        .Adjust(a) => (a.json, a.text)
+        .Dist(a) => (a.json, a.text)
+        .Resemble(a) => (a.json, a.text)
+        .Mixture(a) => (a.json, a.text)
+        .Guide => (false, true)
     }
+    if asked && text_too {
+        std.sys.Stdio.write_out("${std.json.encode(Failure { errors: [Problem { code: "conflicting_options", at: "--text", message: "--json and --text are two ways to print the same", suggest: "leave out one of them" }] })}\n")?
+        return 2
+    }
+    let json = asked || (!std.sys.Stdio.is_tty(1) && !text_too)
     let (text, code): (str, u8) = try { (execute(args, json)?, 0) } catch { p => {
         if json { (std.json.encode(Failure { errors: [p.clone()] }), 1) } else {
             std.sys.Stdio.eprintln(harmless(problem_text("error", p)))
@@ -479,26 +515,26 @@ pub fn run(args: Bstats) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdi
 }
 
 priv fn execute(args: Bstats, json: bool) -> str needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { Problem } {
-    let (file, conditions): (str, Vec<str>) = match args {
+    let (file, missing, conditions): (str, Vec<str>, Vec<str>) = match args {
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)
         .Power(a) => { let r = power(a)?; return if json { std.json.encode(r) } else { r.to_text() } }
-        .Describe(a) => (a.file.clone(), a.r#where.clone())
-        .Compare(a) => (a.file.clone(), a.r#where.clone())
-        .Check(a) => (a.file.clone(), a.r#where.clone())
-        .Mean(a) => (a.file.clone(), a.r#where.clone())
-        .Proportion(a) => (a.file.clone(), a.r#where.clone())
-        .Crosstab(a) => (a.file.clone(), a.r#where.clone())
-        .Relate(a) => (a.file.clone(), a.r#where.clone())
-        .Fit(a) => (a.file.clone(), a.r#where.clone())
-        .Survival(a) => (a.file.clone(), a.r#where.clone())
-        .Paired(a) => (a.file.clone(), a.r#where.clone())
-        .Repeated(a) => (a.file.clone(), a.r#where.clone())
-        .Resemble(a) => (a.file.clone(), a.r#where.clone())
-        .Mixture(a) => (a.file.clone(), a.r#where.clone())
+        .Describe(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Compare(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Check(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Mean(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Proportion(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Crosstab(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Relate(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Fit(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Survival(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Paired(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Repeated(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Resemble(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Mixture(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
     }
-    let t = load(file, conditions)?
+    let t = load(file, missing, conditions)?
     let report = try { from_file(args, t)?.missing_words(t).chosen(t) } catch { p => {
         // There is only one problem, so what would be a note is part of it.
         let more = if p.code == "unknown_column" { "" } else if t.words_for_missing(p.message) is .Some(m) { ". ${m.message}: ${m.suggest}" } else { "" }
@@ -524,7 +560,16 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
         .Crosstab(a) => crosstab(t, a)?.checked(t)
         .Relate(a) => relate(t, a)?.checked(t)
         .Fit(a) => {
-            let r = fit(t, a)?
+            let r = if a.start is .Some(text) {
+                let s = from_start(t, a, text)?
+                let r = fit(s.table, s.args)?
+                // What was said first is about the whole file.
+                let notes = s.notes.clone()
+                for n in r.notes { notes.push(n.clone()) }
+                r.notes = move notes
+                if r.rows is .Some(rows) { r.rows = .Some(Rows { read: t.rows, used: rows.used }) }
+                move r
+            } else { fit(t, a)? }
             let known = a.subject.clone()
             for name in a.x { known.push(name.clone()) }
             if a.within is .Some(name) { known.push(name.clone()) }
@@ -539,7 +584,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
     }
 }
 
-priv fn load(path: str, conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+priv fn load(path: str, missing: [str], conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let data = try {
         if path == "-" { std.sys.Stdio.read_all_bytes(1 << 32)?.view_of().to_vec() } else { std.sys.Fs.read(path)? }
     } catch { e => fail match e.kind {
@@ -548,5 +593,5 @@ priv fn load(path: str, conditions: [str]) -> Table needs { std.sys.Fs, std.sys.
         .Denied | .NotPermitted => Problem { code: "cannot_read", message: "there is no permission to read `$path`", suggest: "check its permissions" }
         _ => Problem { code: "cannot_read", message: "can't read `$path`. It may be too large, or not a file", suggest: "check that it is a file of less than 4 GB" }
     } }
-    Table.parse(data)?.only(conditions)?
+    Table.parse(data)?.filled_in(missing)?.only(conditions)?
 }
