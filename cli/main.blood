@@ -552,8 +552,8 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
             note_together(mut r, t, a.by) { name => "bstats fit FILE --y ${word(a.value)} ${std.text.join(["--x ${word(b)}" for b in a.by], " ")} --subject ${word(name)}" }
             r.checked(t, a.by)
         }
-        .Paired(a) => paired(t, a)?
-        .Repeated(a) => repeated(t, a)?
+        .Paired(a) => if a.subject is .None { paired(t, a)?.checked(t, [], [], true) } else { paired(t, a)? }
+        .Repeated(a) => if a.subject is .None { repeated(t, a)?.checked(t, [], [], true) } else { repeated(t, a)? }
         .Check(a) => check(t, a)?.checked(t)
         .Mean(a) => mean(t, a)?.checked(t)
         .Proportion(a) => proportion(t, a)?.checked(t)
@@ -575,7 +575,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
             if a.within is .Some(name) { known.push(name.clone()) }
             let average = a.event is .None && !a.amounts && !a.bayes && !(a.spread is .NegativeBinomial)
             if a.subject.len() == 0 { note_together(mut r, t, known) { name => if average { "--subject ${word(name)}" } else if a.event is .Some(_) { "--within ${word(name)}" } else { "use one row for each `$name`, such as its total or average" } } }
-            r.checked(t, a.subject)
+            r.checked(t, a.subject, a.subject)
         }
         .Survival(a) => survival(t, a)?.checked(t)
         .Resemble(a) => resemble(t, a)?

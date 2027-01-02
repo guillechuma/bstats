@@ -86,8 +86,19 @@ priv fn note_together(mut r: Report, t: Table, known: Vec<str>, way: str -> str)
     }
 }
 
-/// Adds a first note when subjects seem to be there more than once, for commands that take each row to be another subject.
-fn Report.checked(move r: Report, t: Table, known: Vec<str> = []) -> Report {
+/// Whether rows with the same value in `a` always have the same one in `b`, as with a patient's name and their hospital.
+priv fn decides(t: Table, a: u64, b: u64) -> bool {
+    let seen: Map<str, str> = Map.new()
+    for row in 0..t.rows {
+        let (x, y) = (t.cell(row, a), t.cell(row, b))
+        if (try seen.get(x)).ok() is .Some(before) { if before != y { return false } } else { seen.insert(x.to_owned(), y.to_owned()) }
+    }
+    true
+}
+
+/// Adds a first note when subjects seem to be there more than once, for commands that take each row to be another subject. `together`
+/// are the columns whose rows are taken to belong together already, and `wide` says that a row has all measurements of its subject.
+fn Report.checked(move r: Report, t: Table, known: Vec<str> = [], together: Vec<str> = [], wide: bool = false) -> Report {
     for c in 0..t.names.len() {
         let name = t.names[c].clone()
         if known.contains(name) { continue }
@@ -101,16 +112,20 @@ fn Report.checked(move r: Report, t: Table, known: Vec<str> = []) -> Report {
             if !is_who && !is_around { only = false }
         }
         if !who || !only { continue }
+        // A number that starts again in every hospital is no news when the patients are told apart by both.
+        if together.any({ k => (try t.names.index_of(k)).ok() is .Some(i) && decides(t, i, c) }) { continue }
         let w = words(t, c)
         // Two or three different ones are more likely to be groups.
         if w.distinct < 4 || w.distinct == w.n { continue }
         let apart = apart_by(t, c)
         let keep = if apart.0 != "" { "--where ${quoted("${apart.0}=${apart.1[0]}")} keeps one row for each `$name`, and `${apart.0}` can be ${listed(apart.1)}. Choose the one that is about the question, or compare them with" } else { "keep one row for each `$name` that is about the question, or use" }
-        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "$keep `bstats paired`, `bstats repeated` or `bstats fit --subject ${word(name)}`" }]
+        let others = if wide { "take the average of the rows of each `$name` first" } else { "`bstats paired`, `bstats repeated` or `bstats fit --subject ${word(name)}`" }
+        let notes: Vec<Problem> = [Problem { code: "repeated_subjects", message: "`$name` has ${w.distinct} different values in ${w.n} rows, so some subjects seem to be there more than once. Every row counts as another subject, which makes p-values too low and intervals too narrow", suggest: "${if wide { keep.replace("or compare them with", "or").replace("or use", "or") } else { keep.clone() }} $others" }]
         for x in r.notes { notes.push(x.clone()) }
         r.notes = move notes
         return r
     }
+    if wide { return r }
     // Without a name that says so, what is left is how the rows look: many different ones, each in several rows that a time or an occasion tells apart.
     for c in 0..t.names.len() {
         let name = t.names[c].clone()

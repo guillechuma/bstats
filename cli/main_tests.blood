@@ -191,6 +191,21 @@ test "subjects in several rows are noticed" {
         // These are made for it.
         let (code, out) = bstats_with(["paired", "long.csv", "--value", "days", "--subject", "patient_id", "--time", "kind", "--before", "1", "--after", "2"])?
         assert code == 0 && !out.contains("repeated_subjects") && out.contains("maybe_waits") && out.contains("kind=2 minus kind=1")
+        // With a column for each time a row has to be one subject.
+        for (file, want) in [("long.csv", true), ("once.csv", false)] {
+            for c in ["paired $file --before days --after x", "repeated $file --column days --column x --column died"] {
+                let (code, out) = bstats_with(c.split(" "))?
+                assert code == 0 && out.contains("repeated_subjects") == want && out.contains("take the average of the rows of each `patient_id` first") == want
+            }
+        }
+        // Numbers that start again at every site are no news when the subjects are told apart by more, and are when only the site is.
+        let sites = "site,id,who,week,x\n"
+        for i in 0u64..48 { sites.push("${i / 2 % 4},${i / 2 / 4},${i / 2 % 4}-${i / 2 / 4},${i % 2},${20 + (i * 11) % 47}\n") }
+        std.sys.Fs.write("sites.csv", std.bytes.of_str(sites))?
+        for (subject, want) in [("who", false), ("site", true)] {
+            let (code, out) = bstats_with("fit sites.csv --y x --x week --subject $subject".split(" "))?
+            assert code == 0 && out.contains("`id` has 6 different values") == want
+        }
         assert bstats_with(["survival", "once.csv", "--wait", "days", "--event", "died", "--at", "1"])?.1.contains("before_any") && !bstats_with(["survival", "once.csv", "--wait", "days", "--event", "died", "--at", "40"])?.1.contains("before_any")
     }
 }
@@ -1587,6 +1602,12 @@ test "a p-value and an interval that disagree say so" {
         assert bstats_with("proportion p.csv --value v --is 1 --against 0.3".split(" "))?.1.contains("p_and_interval_differ")
         assert !bstats_with("proportion p.csv --value v --is 1 --against 0.5".split(" "))?.1.contains("p_and_interval_differ")
         assert bstats_with("crosstab f.csv --rows g --columns o --method fisher".split(" "))?.1.contains("p_and_interval_differ")
+        // With few of them the p-value is rough, so it isn't what to go by. 49 of 49 against 46 of 50 is p = 0.043, and 0.12 when exact.
+        let few = "g,o\n"
+        for (row, n) in [("a,1", 49u64), ("b,1", 46), ("b,0", 4)] { for _ in 0..n { few.push("$row\n") } }
+        std.sys.Fs.write("few.csv", std.bytes.of_str(few))?
+        let out = bstats_with("proportion few.csv --value o --is 1 --by g".split(" "))?.1
+        assert out.contains("p_and_interval_differ") && out.contains("few_hits") && out.contains("--method fisher") && !out.contains("go by the p-value")
     }
 }
 

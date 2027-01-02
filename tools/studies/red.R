@@ -1,0 +1,3 @@
+.libPaths(c("/rlib", .libPaths())); suppressMessages(library(lme4)); r <- read.csv("/o/csv/redcards2.csv"); r <- r[!is.na(r$skin),]; a <- commandArgs(TRUE)[1]
+t <- system.time(m <- switch(a, one=glmer(cbind(redCards, games-redCards) ~ skin + (1|player), data=r, family=binomial), two=glmer(cbind(redCards, games-redCards) ~ skin + (1|player) + (1|ref), data=r, family=binomial), many=glmer(cbind(redCards, games-redCards) ~ skin + position + league + (1|player), data=r, family=binomial, control=glmerControl(calc.derivs=FALSE))))
+s <- summary(m)$coef["skin",]; cat(sprintf("R %s: OR %.4f (%.3f-%.3f) p=%.4g sd %s, %.0f s\n", a, exp(s[1]), exp(s[1]-1.96*s[2]), exp(s[1]+1.96*s[2]), s[4], paste(round(sqrt(unlist(VarCorr(m))),4), collapse=" "), t[3]))

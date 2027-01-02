@@ -334,11 +334,11 @@ priv fn finish_pairs(mut r: Report, what: str, by: str, method: bstats.Adjustmen
 }
 
 /// Adds a note, once, when the p-value and the interval say different things about the value that was tested. They can where they
-/// come from different methods, and `why` says how these do.
-priv fn note_differ(mut r: Report, f: bstats.Finding, why: str) {
+/// come from different methods, and `why` says how these do. `rough` is for a p-value that is no better than the interval.
+priv fn note_differ(mut r: Report, f: bstats.Finding, why: str, rough: bool = false) {
     let i = f.estimate.interval
     if i.contains(f.against) == (f.p > 1.0 - i.level) || r.notes.any({ x => x.code == "p_and_interval_differ" }) { return }
-    r.note("p_and_interval_differ", "$why, so they disagree on whether ${given(f.against)} is possible", "go by the p-value, and take the answer to be a close call")
+    r.note("p_and_interval_differ", "$why, so they disagree on whether ${given(f.against)} is possible", if rough { "`bstats crosstab --method fisher`, whose p-value is exact, and take the answer to be a close call" } else { "go by the p-value, and take the answer to be a close call" })
 }
 
 /// Ranks of a few values can't give an interval as sure as was asked for.
@@ -816,7 +816,7 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         let f = try { bstats.proportion_difference_test(counts[i].0, counts[i].1, counts[j].0, counts[j].1, o)? } catch { e => fail explained(e, "--is") }
         pairs.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: tested(f), p_adjusted: .None })
-        note_differ(mut pairs, f, "${spoken(a.by ?? "", groups[i].name)} and ${spoken(a.by ?? "", groups[j].name)}: the p-value takes the proportions to be equal, and the interval doesn't")
+        note_differ(mut pairs, f, "${spoken(a.by ?? "", groups[i].name)} and ${spoken(a.by ?? "", groups[j].name)}: the p-value takes the proportions to be equal, and the interval doesn't", [counts[i], counts[j]].any({ c => c.0 < 5 || c.1 - c.0 < 5 }))
         for (h, n) in [counts[i], counts[j]] { if (h < 5 || n - h < 5) && !pairs.notes.contains(FEW_HITS) { pairs.notes.push(FEW_HITS.clone()) } }
     } }
     finish_pairs(mut pairs, "Difference in proportion of ${a.r#is}", a.by ?? "", a.adjust)?
