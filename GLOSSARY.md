@@ -27,6 +27,10 @@ The number of observations with each combination of two sets of categories.
 _Standard term_: Contingency table
 _Avoid_: Pivot table
 
+**Table of counts**:
+A file where a row stands for several observations, and a column says for how many, or has the count of one category.
+_Standard term_: Aggregated or grouped data, frequency weights
+
 **Subject**:
 Whoever or whatever is measured. One subject measured several times is one observation.
 A class, a plate or a question can be one too, when rows that share it are alike.
@@ -41,6 +45,11 @@ _Avoid_: Composite key, nested subject
 What a row has to be like, such as `age>=65`. In the place of a column it is a yes or a no for each row.
 _Standard term_: Dichotomized variable, when it splits a number at a limit
 _Avoid_: Filter, which is only one use of it
+
+**New column**:
+One that `--new` works out from others for each row, such as `wage/hours`. Where that has no answer, it is missing.
+_Standard term_: Derived or transformed variable
+_Avoid_: Feature, and made column, which is the one of a condition
 
 **Kind of subject**:
 One of several ways in which rows belong together, such as by pupil and by class. They can lie inside each other or cross.
@@ -300,6 +309,11 @@ _Avoid_: Z-score, which is about the value itself
 **Proportion**:
 The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage
+
+**Known proportion**:
+A proportion from outside the data, such as from a census, that the one in the data is compared with. It has no uncertainty of its own.
+_Standard term_: Expected or hypothesized proportion, and goodness of fit for the test of several
+_Avoid_: Expected proportion, because an expected count is worked out
 
 **Ratio of proportions**:
 One proportion divided by another: how many times as often something happens in one group as in the other. 1 is no difference.

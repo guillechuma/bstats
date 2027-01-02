@@ -1,0 +1,224 @@
+/// `--new`, which works out a column from others, such as `hourly=wage/hours`.
+namespace bstats_cli
+
+@derive(Copy, Eq, Show)
+enum Does { Log, Log10, Log2, Exp, Sqrt, Abs }
+
+priv const DOES: [(str, Does); 7] = [("log10", .Log10), ("log2", .Log2), ("log", .Log), ("ln", .Log), ("exp", .Exp), ("sqrt", .Sqrt), ("abs", .Abs)]
+
+priv const MOST_PIECES: u64 = 500
+
+/// What a formula can do, for the problems that say so.
+priv const KNOWS: str = "It knows + - * / ^, parentheses, log (natural), log10, log2, exp, sqrt and abs, and row for the number of the row"
+
+@derive(Copy)
+enum Piece { Number(f64), Column(u64), Call(Does), Row, Sign(u8) }
+
+/// A formula while it is worked out: its pieces, and why rows have no answer, each with one entry for a row.
+struct Formula { text: str, pieces: Vec<Piece>, at: u64 = 0, why: Vec<str> }
+
+priv fn unreadable(text: str, why: str, suggest: str = "") -> Problem {
+    Problem { code: "unreadable_formula", at: "--new", message: "`$text`: $why", suggest: if suggest != "" { suggest.clone() } else { "such as --new \"hourly=wage/hours\" or --new \"log_dose=log(dose)\", with the quotes" } }
+}
+
+/// Whether a name can go on with this.
+priv fn in_a_name(b: u8) -> bool { b >= 128 || b == '_' || b == '.' || std.text.is_ascii_digit(b) || std.text.is_ascii_alpha(b) }
+
+/// Whether `name` is in `text` from `at` on, and ends there.
+priv fn named_at(text: str, at: u64, name: str) -> bool {
+    if name == "" || !text[at..].starts_with(name) { return false }
+    let bytes: [u8] = text
+    let ends: [u8] = name
+    let after = at + name.len()
+    after >= bytes.len() || !in_a_name(bytes[after]) || !in_a_name(ends[ends.len() - 1])
+}
+
+/// How long the number is that starts here, or 0.
+priv fn number_at(bytes: [u8], from: u64) -> u64 {
+    let (at, digits): (u64, u64) = (from, 0)
+    while at < bytes.len() && (std.text.is_ascii_digit(bytes[at]) || bytes[at] == '.') { if bytes[at] != '.' { digits += 1 }; at += 1 }
+    if digits == 0 { return 0 }
+    // 1e-6 is a number, and 2e is not.
+    if at < bytes.len() && (bytes[at] == 'e' || bytes[at] == 'E') {
+        let next = at + 1
+        if next < bytes.len() && (bytes[next] == '-' || bytes[next] == '+') { next += 1 }
+        if next < bytes.len() && std.text.is_ascii_digit(bytes[next]) { at = next; while at < bytes.len() && std.text.is_ascii_digit(bytes[at]) { at += 1 } }
+    }
+    if at < bytes.len() && in_a_name(bytes[at]) { 0 } else { at - from }
+}
+
+/// Cuts a formula into pieces. Names of columns can have spaces and signs in them, so the longest one that is there counts.
+priv fn Table.pieces(t: Table, text: str) -> Vec<Piece> fails { Problem } {
+    let bytes: [u8] = text
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        if b == ' ' || b == '\t' { at += 1; continue }
+        let (longest, shortest): (Option<u64>, Option<u64>) = (.None, .None)
+        for c in 0..t.names.len() { if named_at(text, at, t.names[c]) {
+            if longest is .None || t.names[c].len() > t.names[longest ?? 0].len() { longest = .Some(c) }
+            if shortest is .None || t.names[c].len() < t.names[shortest ?? 0].len() { shortest = .Some(c) }
+        } }
+        let digits = number_at(bytes, at)
+        if longest is .Some(c) && t.names[c].len() >= digits {
+            let name = t.names[c].clone()
+            let other = if digits > 0 { text[at..at + digits].clone() } else if shortest is .Some(s) && s != c { t.names[s].clone() } else { "" }
+            // `a-b` can be a column, or one minus another.
+            if other != "" && (digits > 0 || ["+", "-", "*", "/", "^"].any({ s => name.contains(s) })) {
+                fail unreadable(text, "`$name` is the name of a column, and `$other` ${if digits > 0 { "is also a number" } else { "is one too" }}, so there is no telling which is meant", "give `$name` another name in the file")
+            }
+            let does = DOES.find({ d => name == d.0 && text[at + name.len()..].trim_start().starts_with("(") })
+            out.push(if does is .Some(d) { .Call(d.1) } else { .Column(c) })
+            at += name.len()
+            continue
+        }
+        if digits > 0 {
+            out.push(.Number(number_in(text[at..at + digits]) ?? fail unreadable(text, "`${text[at..at + digits]}` is not a number")))
+            at += digits
+            continue
+        }
+        if in_a_name(b) {
+            let end = at
+            while end < bytes.len() && in_a_name(bytes[end]) { end += 1 }
+            let name = text[at..end].clone()
+            let called = text[end..].trim_start().starts_with("(")
+            if called && DOES.find({ d => name == d.0 }) is .Some(d) { out.push(.Call(d.1)) } else if !called && name == "row" { out.push(.Row) } else {
+                if called { fail unreadable(text, "there is no `$name`. $KNOWS") }
+                let near = closest(name, t.names)
+                fail unreadable(text, "there is no column `$name`. The columns are ${listed(t.names)}", if near != "" { "`$near` in the place of `$name`" } else { "bstats describe FILE" })
+            }
+            at = end
+            continue
+        }
+        if !"+-*/^()".contains(text[at..at + 1]) {
+            let sign = text[at..at + 1].clone()
+            fail unreadable(text, "it can't have `$sign`. $KNOWS", if "=<>!".contains(sign) { "a condition goes straight into the place of a column, such as --by \"age>=65\"" } else { "" })
+        }
+        out.push(.Sign(b))
+        at += 1
+    }
+    // Each opened parenthesis takes some of the stack.
+    if out.len() > MOST_PIECES { fail Problem { code: "unreadable_formula", at: "--new", message: "this formula has ${out.len()} columns, numbers and signs, and at most $MOST_PIECES can be read", suggest: "more than one --new, where a later one uses those before it" } }
+    out
+}
+
+/// Goes past this sign if it is next.
+priv fn Formula.takes(mut f: Formula, sign: u8) -> bool {
+    if f.at < f.pieces.len() && f.pieces[f.at] is .Sign(s) && s == sign { f.at += 1; true } else { false }
+}
+
+/// Works out one number for each row. Where there is none, such as for the log of 0, `why` says so.
+priv fn Formula.each(mut f: Formula, a: Vec<Option<f64>>, why: str, work: f64 -> f64) -> Vec<Option<f64>> {
+    let out = a.clone()
+    for row in 0..a.len() { if a[row] is .Some(x) { let y = work(x); if y.is_finite() { out[row] = .Some(y) } else { out[row] = .None; f.why[row] = why.clone() } } }
+    out
+}
+
+priv fn Formula.both(mut f: Formula, a: Vec<Option<f64>>, b: Vec<Option<f64>>, why: str, work: (f64, f64) -> f64) -> Vec<Option<f64>> {
+    let out = a.clone()
+    for row in 0..a.len() {
+        let (x, y) = (a[row] ?? { out[row] = .None; continue }, b[row] ?? { out[row] = .None; continue })
+        let z = work(x, y)
+        if z.is_finite() { out[row] = .Some(z) } else { out[row] = .None; f.why[row] = why.clone() }
+    }
+    out
+}
+
+/// `a` minus `b`, where differences that only rounding makes unequal come out the same: 0.9 - 0.2 and 0.8 - 0.1. Ties would be missed without that.
+priv fn minus(a: Vec<Option<f64>>, b: Vec<Option<f64>>) -> Vec<Option<f64>> fails { Problem } {
+    let (from, to, rows): (Vec<f64>, Vec<f64>, Vec<u64>) = ([], [], [])
+    for row in 0..a.len() { if a[row] is .Some(x) { if b[row] is .Some(y) { to.push(x); from.push(y); rows.push(row) } } }
+    let out: Vec<Option<f64>> = [.None for _ in a]
+    if rows.len() == 0 { return out }
+    let all = try { bstats.changes(from, to)? } catch { e => fail explained(e, "--new") }
+    for k in 0..rows.len() { out[rows[k]] = .Some(all[k]) }
+    out
+}
+
+priv fn Formula.sums(mut f: Formula, t: Table) -> Vec<Option<f64>> fails { Problem } {
+    let left = f.products(t)?
+    while true {
+        if f.takes('+') { let right = f.products(t)?; left = minus(left, [if r is .Some(x) { .Some(-x) } else { .None } for r in right])? } else if f.takes('-') { let right = f.products(t)?; left = minus(left, right)? } else { break }
+    }
+    left
+}
+
+priv fn Formula.products(mut f: Formula, t: Table) -> Vec<Option<f64>> fails { Problem } {
+    let left = f.signed(t)?
+    while true {
+        if f.takes('*') { let right = f.signed(t)?; left = f.both(left, right, "the answer is too large") { x, y => x * y } } else if f.takes('/') { let right = f.signed(t)?; left = f.both(left, right, "it divides by 0") { x, y => x / y } } else { break }
+    }
+    left
+}
+
+priv fn Formula.signed(mut f: Formula, t: Table) -> Vec<Option<f64>> fails { Problem } {
+    if f.takes('-') { let a = f.signed(t)?; return [if x is .Some(v) { .Some(-v) } else { .None } for x in a] }
+    let _ = f.takes('+')
+    let base = f.one(t)?
+    if !f.takes('^') { return base }
+    let power = f.signed(t)?
+    f.both(base, power, "it is a power that is no number, such as the root of a negative one") { x, y => x.pow(y) }
+}
+
+priv fn Formula.one(mut f: Formula, t: Table) -> Vec<Option<f64>> fails { Problem } {
+    if f.at >= f.pieces.len() { fail unreadable(f.text, "it stops where a column or a number should come") }
+    let at = f.at
+    f.at += 1
+    match f.pieces[at] {
+        .Number(x) => [.Some(x) for _ in 0..t.rows]
+        .Row => [.Some((row + 1).to_f64()) for row in 0..t.rows]
+        .Column(c) => t.numbers(c, "--new")?
+        .Call(does) => {
+            if !f.takes('(') { fail unreadable(f.text, "something is missing between two parts of it") }
+            let a = f.inside(t)?
+            match does {
+                .Log => f.each(a, NO_LOG) { x => if x > 0.0 { x.ln() } else { std.f64.NAN } }
+                .Log10 => f.each(a, NO_LOG) { x => if x > 0.0 { x.log10() } else { std.f64.NAN } }
+                .Log2 => f.each(a, NO_LOG) { x => if x > 0.0 { x.log2() } else { std.f64.NAN } }
+                .Exp => f.each(a, "the answer is too large") { x => x.exp() }
+                .Sqrt => f.each(a, "a negative number has no square root") { x => if x >= 0.0 { x.sqrt() } else { std.f64.NAN } }
+                .Abs => f.each(a, "") { x => x.abs() }
+            }
+        }
+        .Sign(s) => if s == '(' { f.inside(t)? } else { fail unreadable(f.text, "there is a sign where a column or a number should come") }
+    }
+}
+
+/// What is left of a pair of parentheses, with the closing one.
+priv fn Formula.inside(mut f: Formula, t: Table) -> Vec<Option<f64>> fails { Problem } {
+    let a = f.sums(t)?
+    if !f.takes(')') { fail unreadable(f.text, if f.at >= f.pieces.len() { "a parenthesis is never closed" } else { "something is missing between two parts of it" }) }
+    a
+}
+
+priv const NO_LOG: str = "0 and negative numbers have no log"
+
+/// Adds a column for each `name=formula`, in their order, so that one can use those before it.
+fn Table.with_new(move t: Table, wanted: [str]) -> Table fails { Problem } {
+    for text in wanted {
+        let parts = std.text.splitn(text, "=", 2)
+        if parts.len() < 2 || parts[0].trim() == "" || parts[1].trim() == "" { fail unreadable(text, "it needs a name for the column, a `=`, and how to work it out") }
+        let (name, how) = (parts[0].trim(), parts[1].trim())
+        if t.names.contains(name) { fail Problem { code: "duplicate_column", at: "--new", message: "there is a column `$name` already", suggest: "give the new one another name" } }
+        let f = Formula { text: how.clone(), pieces: t.pieces(how)?, why: ["" for _ in 0..t.rows] }
+        let values = f.sums(t)?
+        if f.at < f.pieces.len() { fail unreadable(how, if f.pieces[f.at] is .Sign(s) && s == ')' { "a parenthesis is closed that was never opened" } else { "something is missing between two parts of it" }) }
+        let (low, high, many): (f64, f64, u64) = (std.f64.INFINITY, std.f64.NEG_INFINITY, 0)
+        for v in values { if v is .Some(x) { low = low.min(x); high = high.max(x); many += 1 } }
+        // A row without an answer is never left out without saying why.
+        let (reasons, rows): (Vec<str>, Vec<u64>) = ([], [])
+        let without: u64 = 0
+        for row in 0..t.rows { if values[row] is .None {
+            if f.why[row] == "" { without += 1; continue }
+            if reasons.find_index({ r => r == f.why[row] }) is .Some(i) { rows[i] += 1 } else { reasons.push(f.why[row].clone()); rows.push(1) }
+        } }
+        if many == 0 { fail Problem { code: "no_values", at: "--new", message: "no row has a value for `$how`${if reasons.len() > 0 { ", because ${std.text.join(reasons, " and ")}" } else { ", because something in it is missing in each" }}" } }
+        let gaps: Vec<str> = ["in ${counted(rows[i], "row")} because ${reasons[i]}" for i in 0..reasons.len()]
+        if without > 0 { gaps.push("in ${counted(without, "row")} because something in it is missing") }
+        t.made.push(Problem { code: "new_column", message: "`$name` is `$how`, in ${counted(many, "row")} of the file from ${short(low)} to ${short(high)}${if gaps.len() > 0 { ". It is missing ${std.text.join(gaps, ", and ")}" } else { "" }}", suggest: if reasons.len() > 0 { "see whether the rows that are left out for this differ from the others" } else { "" } })
+        t.new.push(text.clone())
+        t = t.with_column(name, [match v { .Some(x) => given(if x == 0.0 { 0.0 } else { x }), .None => "" } for v in values])
+    }
+    t
+}

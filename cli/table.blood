@@ -6,8 +6,8 @@ namespace bstats_cli
 struct Filled { text: str, cells: u64 }
 
 /// `chosen` has the conditions that its rows were chosen by, out of `file_rows`. `made` says what
-/// columns were added, and `yes_or_no` which of them say whether a condition holds. `lines` is empty when every row has one line, right after the header.
-pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], filled: Vec<Filled> = [], made: Vec<Problem> = [], yes_or_no: Vec<str> = [], priv lines: Vec<u64> = [] }
+/// columns were added, `yes_or_no` which of them say whether a condition holds, and `new` which were asked for with --new. `lines` is empty when every row has one line, right after the header.
+pub struct Table { pub names: Vec<str>, pub rows: u64, priv cells: Vec<str>, file_rows: u64 = 0, chosen: Vec<str> = [], filled: Vec<Filled> = [], made: Vec<Problem> = [], yes_or_no: Vec<str> = [], new: Vec<str> = [], priv lines: Vec<u64> = [] }
 
 /// The line of the file that a row starts on, from 1, to find it there with an editor. The header is on the first one.
 fn Table.line(t: Table, row: u64) -> u64 { if t.lines.len() > 0 { t.lines[row] } else { row + 2 } }
@@ -50,6 +50,7 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
     } }
     // Old programs for the Mac end lines like this, which would make all of the file its header.
     if std.bytes.find_byte_opt(data, '\n') is .None && std.bytes.find_byte_opt(data, '\r') is .Some(_) { fail Problem { code: "unreadable_data", message: "the lines end in a carriage return without a line feed", suggest: "tr '\\r' '\\n' < FILE | bstats COMMAND -" } }
+    if stray_return(data) is .Some(line) { fail Problem { code: "unreadable_data", message: "line $line has a carriage return in the middle, and there is no telling whether a row ends there", suggest: "`tr -d '\\r' < FILE | bstats COMMAND -` if it doesn't, which is common after adding a column to a file from Windows, or `tr '\\r' '\\n'` if it does" } }
     let options = csv.Options { delimiter: delimiter_of(data) }
     let cursor = csv.Cursor.new(csv.bom_len(data), 1)
     let spans: Vec<csv.FieldSpan> = []
@@ -95,6 +96,17 @@ priv fn next_row(mut cursor: csv.Cursor, data: [u8], options: csv.Options, mut s
         csv.Error.BareQuote { line, .. } | csv.Error.TrailingAfterQuote { line, .. } => fail Problem { code: "unreadable_data", message: "line $line: there is a quote in the wrong place" }
         csv.Error.FieldTooLarge { line, .. } | csv.Error.TooManyFields { line, .. } => fail Problem { code: "unreadable_data", message: "line $line is too large" }
     }
+}
+
+/// The line with a carriage return that neither ends it nor is inside quotes. A reader takes it for the end of a row, and then cells go to the wrong one.
+priv fn stray_return(data: [u8]) -> Option<u64> {
+    let (line, quoted): (u64, bool) = (1, false)
+    for i in 0..data.len() {
+        if data[i] == '"' { quoted = !quoted }
+        if data[i] == '\n' { line += 1 }
+        if data[i] == '\r' && !quoted && i + 1 < data.len() && data[i + 1] != '\n' && data[i + 1] != '\r' { return .Some(line) }
+    }
+    .None
 }
 
 priv fn delimiter_of(data: [u8]) -> u8 {

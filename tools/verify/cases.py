@@ -229,6 +229,11 @@ for i in range(60):
     n=4+i%9; a=[q.gauss(0,1) for _ in range(n)] if i%2 else [float(q.randint(0,5)) for _ in range(n-1)]+[7.]
     y=[x**3+x for x in a] if i%7==0 else [x+q.gauss(0,q.choice([.3,2])) if i%4 else float(round(x+q.gauss(0,1))) for x in a]
     if len(set(y))>1: add(f"few pairs {i}","pairs",a=a,b=y,tail=T[i%3],level=L[i%4],q=[a[0]+.5])
+w=random.Random(20270102+SEED)
+for i in range(120):
+    n,k=w.choice([10,40,300,5000]),w.choice([12,50,500]); add(f"rand apart {i}","apart",counts=[[w.randint(0,n),n],[w.randint(0,k),k]],against=w.choice([-1,1])*w.choice([.001,.03,.1,.25,.6]),tail=T[i%3],level=L[i%4])
+    K=w.randint(2,7); parts=[w.choice([.05,.1,.25,.3,1,3,9]) for _ in range(K)]; n=w.choice([8,60,900,40000]); at=[p*w.choice([1,1,1,1.4]) for p in parts]; seen=w.choices(range(K),at,k=n)
+    add(f"rand known {i}","known",counts=[[seen.count(j) for j in range(K)]],a=parts)
 for c in C:
     for k,v in dict(name="",a=[],b=[],groups=[],counts=[],tail="two_sided",level=.95,against=0.0,q=[]).items(): c.setdefault(k,v)
     for k in ("a","b","q"): c[k]=[float(x) for x in c[k]]

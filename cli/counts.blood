@@ -1,0 +1,158 @@
+/// Columns that are counts already, and counts that are compared with known proportions.
+namespace bstats_cli
+
+/// The whole numbers of a column, and that they can be added up without losing any.
+fn Table.whole(t: Table, column: u64, at: str) -> Vec<Option<f64>> fails { Problem } {
+    let all = t.numbers(column, at)?
+    let total = 0.0
+    for v in all { if v is .Some(x) {
+        if !is_count(x) { fail Problem { code: "not_counts", at: at.clone(), message: "`${t.names[column]}` has ${given(x)}, and counts are whole numbers from 0", suggest: "choose a column that says how many" } }
+        total += x
+        if total > MOST_COUNTED { fail explained(.Extreme { low: 0.0, high: total }, at) }
+    } }
+    all
+}
+
+/// What each row adds: how many there are, and how many of them are a yes. `.None` in a row that can't be used.
+struct Marks { what: str, hits: Vec<Option<f64>>, tries: Vec<Option<f64>> }
+
+/// From `--is`, where each row is one or as many as `--times` says, or from `--of`, where it is a number of tries.
+priv fn marks_of(t: Table, a: ProportionArgs, column: u64) -> Marks fails { Problem } {
+    if a.of is .Some(name) {
+        if a.r#is is .Some(_) || a.times is .Some(_) { fail Problem { code: "conflicting_options", at: "--of", message: "with --of, `${a.value}` says how many there are in each row already", suggest: "leave out ${if a.r#is is .Some(_) { "--is" } else { "--times" }}, or leave out --of" } }
+        let of = t.find(name, "--of")?
+        if of == column { fail Problem { code: "same_column", at: "--of", message: "both are `$name`" } }
+        let (hits, tries) = (t.whole(column, "--value")?, t.whole(of, "--of")?)
+        for row in 0..t.rows {
+            let (h, n) = (hits[row] ?? { tries[row] = .None; continue }, tries[row] ?? { hits[row] = .None; continue })
+            if h > n { fail Problem { code: "not_counts", at: "--of", message: "a row has ${given(h)} of `${a.value}`, which is more than its ${given(n)} of `$name`", suggest: "--of with the column that has all of them. If `$name` only has those without it, --new \"total=${a.value}+$name\" --of total" } }
+        }
+        return Marks { what: "${a.value} of $name", hits: move hits, tries: move tries }
+    }
+    let wanted = a.r#is ?? fail Problem { code: "missing_option", at: "--is", message: "say which value of `${a.value}` to count", suggest: if t.yes_or_no.contains(a.value) { "--is yes" } else { "--is TEXT, --of COLUMN if `${a.value}` says how many in each row, or --against \"NAME=PROPORTION,NAME=PROPORTION\" to compare all its values with known proportions" } }
+    // A condition says better what was counted than that the answer is yes.
+    let what = if wanted == "yes" && t.yes_or_no.contains(a.value) { a.value.clone() } else { wanted.clone() }
+    // 1 where the cell has the text and 0 where it has another.
+    let hits = hits(t, column, wanted)
+    let tries: Vec<Option<f64>> = [if h is .Some(_) { .Some(1.0) } else { .None } for h in hits]
+    if a.times is .Some(name) {
+        let each = t.whole(t.find(name, "--times")?, "--times")?
+        for row in 0..t.rows {
+            let (h, n) = (hits[row] ?? continue, each[row] ?? { hits[row] = .None; tries[row] = .None; continue })
+            hits[row] = .Some(h * n)
+            tries[row] = .Some(n)
+        }
+    }
+    Marks { what: move what, hits: move hits, tries: move tries }
+}
+
+/// Why rows were left out: these columns are empty there.
+priv fn had_no(columns: [Option<str>]) -> str {
+    let names: Vec<str> = []
+    for c in columns { if c is .Some(name) { names.push("no `$name`") } }
+    "had ${std.text.join(names, " or ")}"
+}
+
+/// Whether `--against` lists a proportion for each value, and is not one number.
+priv fn is_list(against: Option<str>) -> bool { if against is .Some(text) { text.contains("=") || squash(text) == "equal" } else { false } }
+
+/// The one number in `--against`.
+priv fn one_number(against: Option<str>) -> Option<f64> fails { Problem } {
+    let text = against ?? return .None
+    let x = number_in(text.trim()) ?? fail Problem { code: "invalid_value", at: "--against", message: "`$text` is not a number", suggest: "--against 0.5, or --against \"NAME=PROPORTION,NAME=PROPORTION\" with one for each value of the column" }
+    .Some(x)
+}
+
+/// Names with a number each, from `a=0.2,b=0.8`. A name can have commas in it.
+priv fn parts_in(text: str) -> Vec<(str, f64)> fails { Problem } {
+    let out: Vec<(str, f64)> = []
+    let before = ""
+    for piece in text.split(",") {
+        let all = "$before$piece"
+        let cut = all.rfind("=") ?? { before = "$all,"; continue }
+        before = ""
+        let (name, number) = (all[..cut].trim(), all[cut + 1..].trim())
+        let x = number_in(number) ?? fail Problem { code: "invalid_value", at: "--against", message: "`$number` for `$name` is not a number", suggest: "--against \"NAME=0.6,NAME=0.4\"" }
+        if !(x > 0.0) { fail Problem { code: "out_of_range", at: "--against", message: "`$name` has ${given(x)}, and a proportion to compare with has to be above 0", suggest: "leave out its rows with --where if there should be none" } }
+        if out.any({ o => o.0 == name }) { fail Problem { code: "repeated_group", at: "--against", message: "`$name` is there twice" } }
+        out.push((name.clone(), x))
+    }
+    if before != "" { fail Problem { code: "invalid_value", at: "--against", message: "`${before[..before.len() - 1].trim()}` has no proportion", suggest: "--against \"NAME=0.6,NAME=0.4\"" } }
+    out
+}
+
+/// One value of a column, and how often it was expected.
+@derive(std.Json)
+pub struct KnownAnswer {
+    says: str
+    value: str
+    count: u64
+    /// How many there would be with exactly the known proportion.
+    expected: f64
+    known: f64
+    proportion: bstats.Estimate
+    /// How many standard errors the count is above the expected one.
+    residual: f64
+}
+
+/// Compares how often each value is there with known proportions.
+priv fn against_known(t: Table, a: ProportionArgs, text: str) -> Report fails { Problem } {
+    for (there, at) in [(a.r#is is .Some(_), "--is"), (a.of is .Some(_), "--of"), (a.by is .Some(_), "--by"), (a.bayes, "--bayes"), (a.margin is .Some(_), "--margin"), (a.prior is .Some(_), "--prior"), (!(a.tail is .TwoSided), "--tail")] {
+        if there { fail Problem { code: "conflicting_options", at: at.clone(), message: "--against has a proportion for each value here, and all are compared at once", suggest: if at == "--by" { "--where for one group at a time, or `bstats crosstab` to compare the groups with each other" } else { "leave out $at, or give --against one number" } } }
+    }
+    let column = t.find(a.value, "--value")?
+    let each: Vec<Option<f64>> = if a.times is .Some(name) { t.whole(t.find(name, "--times")?, "--times")? } else { [.Some(1.0) for _ in 0..t.rows] }
+    let (names, places): (Vec<str>, Map<str, u64>) = ([], Map.new())
+    let counts: Vec<u64> = []
+    let used: u64 = 0
+    for row in 0..t.rows {
+        let cell = t.cell(row, column)
+        if is_missing(cell) { continue }
+        let n = each[row] ?? continue
+        let at = place_of(mut names, mut places, cell)
+        if names.len() > MOST_CATEGORIES { fail Problem { code: "too_many_categories", at: "--value", message: "`${a.value}` has more than $MOST_CATEGORIES different values", suggest: "`bstats resemble` compares numbers with known distributions" } }
+        if at == counts.len() { counts.push(0) }
+        counts[at] += n.to_u64()
+        used += 1
+    }
+    let r = Report.new()
+    r.rows = .Some(Rows { read: t.rows, used })
+    note_missing(mut r, t.rows - used, had_no([.Some(a.value.clone()), a.times.clone()]))
+    let equal = squash(text) == "equal"
+    let wanted: Vec<(str, f64)> = if equal { [(names[k].clone(), 1.0) for k in low_order(names)] } else { parts_in(text)? }
+    let known: Vec<str> = [w.0.clone() for w in wanted]
+    for k in 0..names.len() { if !known.contains(names[k]) {
+        let near = closest(names[k], [n.clone() for n in known if places.lookup(n) is .None])
+        fail Problem { code: "value_not_found", at: "--against", message: "`${names[k]}` is there ${counted(counts[k], "time")} in `${a.value}`, and has no proportion to compare with", suggest: if near != "" { "`${names[k]}=` in the place of `$near=`" } else { "give it one, or leave its rows out with --where ${quoted("${a.value}!=${names[k]}")}" } }
+    } }
+    if known.len() < 2 { fail Problem { code: "too_few_groups", at: "--against", message: "this needs at least 2 values, and there is ${known.len()}", suggest: "--is TEXT --against NUMBER to compare one proportion" } }
+    let seen: Vec<u64> = [if places.lookup(n) is .Some(k) { counts[k] } else { 0 } for n in known]
+    let absent: Vec<str> = [known[k].clone() for k in 0..known.len() if seen[k] == 0]
+    if absent.len() == known.len() { fail Problem { code: "no_values", at: "--value", message: "there is nothing to count in `${a.value}`", suggest: "bstats describe FILE" } }
+    let parts: Vec<f64> = [w.1 for w in wanted]
+    let k = try { bstats.KnownProportions.from_counts(seen.clone(), parts)? } catch { e => fail explained(e, "--against") }
+    let found = bstats.goodness_of_fit_test(k)
+    r.overall = .Some(OverallAnswer { says: overall_sentence("Any difference between ${a.value} and the ${if equal { "same proportion for each" } else { "known proportions" }}", found), found: move found })
+    let few: u64 = 0
+    let least = std.f64.INFINITY
+    for i in 0..known.len() {
+        let f = try { bstats.proportion_test(seen[i], k.total(), 0.5, bstats.TestOptions { level: a.level })? } catch { e => fail explained(e, "--value") }
+        let (e, off) = (k.expected(i), k.residual(i))
+        least = least.min(e)
+        if e < 5.0 { few += 1 }
+        let says = "${sentence("${known[i]}, ${seen[i]} of ${k.total()}", f, .None, false)}, where ${percent_given(k.known(i))} or ${short(e)} were expected (residual ${short(off)})"
+        r.known.push(KnownAnswer { says, value: known[i].clone(), count: seen[i], expected: e, known: k.known(i), proportion: f.estimate, residual: off })
+    }
+    let whole = bstats.sum(parts)
+    if !equal && (whole - 1.0).abs() > 1.0e-9 && (whole - 100.0).abs() > 1.0e-7 { r.note("parts_of_whole", "the numbers of --against add up to ${short(whole)}, and not to 1 or 100, so each was divided by that", "check that none is missing or mistyped, unless they are parts such as 9, 3, 3 and 1") }
+    if absent.len() > 0 { r.note("never_there", "${listed(absent)} ${if absent.len() == 1 { "is" } else { "are" }} never in `${a.value}`, and ${if absent.len() == 1 { "counts" } else { "count" }} as 0", "check the spelling") }
+    if least < 1.0 || few * 5 > known.len() { r.note("few_expected", "$few of ${known.len()} expected counts are below 5, so the p-value is rough", if known.len() == 2 { "--is ${word(known[0])} --against ${given(k.known(0))}, which is exact" } else { "join rare values" }) }
+    r
+}
+
+/// The places of names in the order to show them: numbers from low to high, and others as they are.
+priv fn low_order(names: [str]) -> Vec<u64> {
+    let order: Vec<u64> = [k for k in 0..names.len()]
+    if !names.any({ n => number_in(n) is .None }) { order.sort_by_key({ k => number_in(names[k]) ?? 0.0 }) }
+    order
+}

@@ -32,10 +32,11 @@ The papers and books behind each method. `bstats guide methods` says how each on
 |---|---|
 | Interval for a proportion | Wilson (1927), Probable inference, the law of succession, and statistical inference. *Journal of the American Statistical Association* 22, 209–212. [doi](https://doi.org/10.1080/01621459.1927.10502953) |
 | Interval for a difference | Newcombe (1998), Interval estimation for the difference between independent proportions: comparison of eleven methods. *Statistics in Medicine* 17, 873–890. [doi](https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917:8%3C873::AID-SIM779%3E3.0.CO;2-I) |
+| Test of a difference against something other than 0 | Farrington and Manning (1990), Test statistics and sample size formulae for comparative binomial trials with null hypothesis of non-zero risk difference or non-unity relative risk. *Statistics in Medicine* 9, 1447–1454. [doi](https://doi.org/10.1002/sim.4780091208) |
 | Interval for a ratio of proportions | Koopman (1984), Confidence intervals for the ratio of two binomial proportions. *Biometrics* 40, 513–517. [doi](https://doi.org/10.2307/2531405) |
 | McNemar's test with a mid-p value | Fagerland, Lydersen and Laake (2013), The McNemar test for binary matched-pairs data: mid-p and asymptotic are better than exact conditional. *BMC Medical Research Methodology* 13, 91. [doi](https://doi.org/10.1186/1471-2288-13-91) |
 | Interval for a change in a proportion | Tango (1998), Equivalence test and confidence interval for the difference in proportions for the paired-sample design. *Statistics in Medicine* 17, 891–908. [doi](https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917:8%3C891::AID-SIM780%3E3.0.CO;2-B) |
-| Chi-squared test | Pearson (1900), On the criterion that a given system of deviations from the probable in the case of a correlated system of variables is such that it can be reasonably supposed to have arisen from random sampling. *Philosophical Magazine* 50, 157–175. [doi](https://doi.org/10.1080/14786440009463897) |
+| Chi-squared test, also against known proportions | Pearson (1900), On the criterion that a given system of deviations from the probable in the case of a correlated system of variables is such that it can be reasonably supposed to have arisen from random sampling. *Philosophical Magazine* 50, 157–175. [doi](https://doi.org/10.1080/14786440009463897) |
 | Fisher's exact test | Fisher (1935), The logic of inductive inference. *Journal of the Royal Statistical Society* 98, 39. [doi](https://doi.org/10.2307/2342435) |
 
 ## Regression

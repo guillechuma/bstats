@@ -35,6 +35,10 @@ Some of these are what most programs do, and some are not. The simulations are o
 | Words such as `None` count as missing, with a note | They are what programs write for no value, but can also be a group: "None" as a treatment. Whoever reads the note can tell |
 | `--where` is part of the program | Choosing rows with another tool breaks on quoted commas and counts columns, so a mistake chooses other rows without a word. Here names and values are checked, and a note says how many rows were chosen. A missing cell is like no condition but `=NA`, also for `!=` |
 
+| `--new` has arithmetic and a few functions, and no more | Ratios, sums and logarithms are what questions about data needed, and writing another file for them leaves no trace in the answer. Where a result is no number, such as the log of 0, the row is missing and a note says why |
+| A name in a formula is the longest column that fits, and an error when a shorter one does too | `a-b` can be a column, or one minus another. Guessing would give an answer to another question |
+| A carriage return in the middle of a line is an error | Some readers end a row there and some don't, so cells could go to the wrong column without a word |
+
 ### Comparing groups and numbers
 
 | Choice | Why |

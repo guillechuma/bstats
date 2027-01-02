@@ -549,48 +549,76 @@ priv fn skewed(changes: Vec<f64>) -> bool {
 }
 
 priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
-    let (rows, columns) = (t.find(a.rows, "--rows")?, t.find(a.columns, "--columns")?)
-    if rows == columns { fail Problem { code: "same_column", at: "--columns", message: "both are `${a.rows}`" } }
+    let rows = t.find(a.rows, "--rows")?
+    let across_name = a.columns ?? ""
+    let counting = a.count.len() > 0
+    if counting {
+        if a.columns is .Some(_) || a.times is .Some(_) { fail Problem { code: "conflicting_options", at: "--count", message: "with --count, each category has a column with its counts already", suggest: "leave out ${if a.times is .Some(_) { "--times" } else { "--columns" }}, or --count" } }
+        if a.count.len() < 2 { fail Problem { code: "too_few_groups", at: "--count", message: "this needs at least 2 categories", suggest: "repeat --count for each column with counts, also for those without it. --new \"rest=all-${a.count[0]}\" adds such a column" } }
+    } else if a.columns is .None { fail Problem { code: "missing_option", at: "--columns", message: "say which column has the other categories", suggest: "--columns COLUMN, or --count COLUMN for each column with counts" } }
+    let columns = if counting { rows } else { t.find(across_name, "--columns")? }
+    if !counting && rows == columns { fail Problem { code: "same_column", at: "--columns", message: "both are `${a.rows}`" } }
+    let tallies: Vec<Vec<Option<f64>>> = []
+    for name in a.count {
+        let c = t.find(name, "--count")?
+        if c == rows || a.count.count({ n => n == name }) > 1 { fail Problem { code: "same_column", at: "--count", message: "`$name` is there twice" } }
+        tallies.push(t.whole(c, "--count")?)
+    }
+    let each: Vec<Option<f64>> = if a.times is .Some(name) { t.whole(t.find(name, "--times")?, "--times")? } else { [.Some(1.0) for _ in 0..t.rows] }
     let exact = a.method is .Fisher
     if !exact && (a.tail is .Some(_) || a.level is .Some(_)) {
         fail Problem { code: "conflicting_options", at: if a.tail is .Some(_) { "--tail" } else { "--level" }, message: "the chi-squared test has no direction and no interval", suggest: "--method fisher, or leave it out" }
     }
     let (down, across): (Vec<str>, Vec<str>) = ([], [])
     // The groups that were asked for come first, and then no others.
-    let (some_down, some_across) = (wanted_groups(t, a.group, a.rows, a.columns, rows)?, wanted_groups(t, a.group, a.columns, a.rows, columns)?)
+    let (some_down, some_across) = (wanted_groups(t, a.group, a.rows, across_name, rows)?, if counting { a.count.clone() } else { wanted_groups(t, a.group, across_name, a.rows, columns)? })
     let (down_at, across_at): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
     for g in some_down { let _ = place_of(mut down, mut down_at, g) }
     for g in some_across { let _ = place_of(mut across, mut across_at, g) }
-    let cells: Vec<(u64, u64)> = []
-    for row in 0..t.rows {
+    let cells: Vec<(u64, u64, f64)> = []
+    let used: u64 = 0
+    if counting { for row in 0..t.rows {
+        let p = t.cell(row, rows)
+        if is_missing(p) || (some_down.len() > 0 && down_at.lookup(p) is .None) || tallies.any({ c => c[row] is .None }) { continue }
+        let at = place_of(mut down, mut down_at, p)
+        if down.len() > MOST_CATEGORIES { fail Problem { code: "too_many_categories", at: "--rows", message: "there are more than $MOST_CATEGORIES different values", suggest: "choose a column with fewer" } }
+        for k in 0..tallies.len() { cells.push((at, k, tallies[k][row] ?? 0.0)) }
+        used += 1
+    } } else { for row in 0..t.rows {
         let (p, q) = (t.cell(row, rows), t.cell(row, columns))
-        if is_missing(p) || is_missing(q) || (some_down.len() > 0 && down_at.lookup(p) is .None) || (some_across.len() > 0 && across_at.lookup(q) is .None) { continue }
-        cells.push((place_of(mut down, mut down_at, p), place_of(mut across, mut across_at, q)))
+        if is_missing(p) || is_missing(q) || each[row] is .None || (some_down.len() > 0 && down_at.lookup(p) is .None) || (some_across.len() > 0 && across_at.lookup(q) is .None) { continue }
+        cells.push((place_of(mut down, mut down_at, p), place_of(mut across, mut across_at, q), each[row] ?? 0.0))
+        used += 1
         if down.len() > MOST_CATEGORIES || across.len() > MOST_CATEGORIES {
             fail Problem { code: "too_many_categories", at: if down.len() > MOST_CATEGORIES { "--rows" } else { "--columns" }, message: "there are more than $MOST_CATEGORIES different values", suggest: "for numbers use `bstats relate`, or `bstats compare` for numbers in groups" }
         }
-    }
-    for (names, name, at) in [(down.len(), a.rows.clone(), "--rows"), (across.len(), a.columns.clone(), "--columns")] {
+    } }
+    for (names, name, at) in [(down.len(), a.rows.clone(), "--rows"), (across.len(), across_name.clone(), "--columns")] {
         if names < 2 { fail Problem { code: "too_few_groups", at: at.clone(), message: "`$name` has $names different ${if names == 1 { "value" } else { "values" }} in the rows used, and this needs at least 2" } }
     }
     // Three or more numbers, such as visits, go from low to high.
     if some_down.len() == 0 { let to = low_places(down); down = reordered(down, to); for k in 0..cells.len() { cells[k].0 = to[cells[k].0] } }
     if some_across.len() == 0 { let to = low_places(across); across = reordered(across, to); for k in 0..cells.len() { cells[k].1 = to[cells[k].1] } }
     let counts: Vec<Vec<u64>> = [Vec.filled<u64>(across.len(), 0) for _ in down]
-    for (p, q) in cells { counts[p][q] += 1 }
+    for (p, q, n) in cells { counts[p][q] += n.to_u64() }
+    for i in 0..down.len() { if !counts[i].any({ n => n > 0 }) { fail Problem { code: "no_values", at: "--rows", message: "`${down[i]}` has a count of 0 everywhere", suggest: "--where ${quoted("${a.rows}!=${down[i]}")}" } } }
+    for j in 0..across.len() { if !counts.any({ c => c[j] > 0 }) { fail Problem { code: "no_values", at: if counting { "--count" } else { "--columns" }, message: "`${across[j]}` has a count of 0 everywhere", suggest: if counting { "leave it out" } else { "--where ${quoted("$across_name!=${across[j]}")}" } } } }
     let r = Report.new()
-    r.rows = .Some(Rows { read: t.rows, used: cells.len() })
+    r.rows = .Some(Rows { read: t.rows, used })
     let tab = try { bstats.Crosstab.from_counts(counts.clone())? } catch { e => fail explained(e, "--rows") }
-    let what = "${a.rows} and ${a.columns}"
+    let what = "${a.rows} and ${if counting { "the counts of ${listed(a.count)}" } else { across_name.clone() }}"
     let two_by_two = down.len() == 2 && across.len() == 2
     if exact {
         let instead = if a.tail is .None && a.level is .None { "--method chi-squared" } else { "--method chi-squared, without --tail and --level" }
         if !two_by_two { fail Problem { code: "not_two_by_two", at: "--method", message: "Fisher's test here needs 2 rows and 2 columns, and there are ${down.len()} and ${across.len()}", suggest: instead } }
+        // It goes through every table with the same totals.
+        let ways = std.num.min(std.num.min(counts[0][0] + counts[0][1], counts[1][0] + counts[1][1]), std.num.min(counts[0][0] + counts[1][0], counts[0][1] + counts[1][1]))
+        if ways > MOST_TABLES { fail Problem { code: "too_many_rows", at: "--method", message: "Fisher's test would go through more than $MOST_TABLES tables here, and with so many counts it says the same as the chi-squared test", suggest: instead } }
         let o = bstats.TestOptions { tail: a.tail ?? .TwoSided, level: a.level ?? 0.95 }
         let f = try { bstats.fisher_test(bstats.TwoByTwo { a: counts[0][0], b: counts[0][1], c: counts[1][0], d: counts[1][1] }, o)? } catch { e => fail explained(e, "--method") }
         let says = sentence("Odds ratio of ${across[0]} rather than ${across[1]}, ${down[0]} against ${down[1]}", f, .None, true)
         r.answers.push(Answer { says, a: down[0].clone(), b: down[1].clone(), finding: tested(f), p_adjusted: .None })
-        if is_word(across[0], ["no", "No", "NO", "false", "False", "FALSE", "0"]) && f.estimate.value > 0.0 { r.note("about_no", "this is how much higher the odds of `${across[0]}` are, which comes first in the file. The odds ratio of `${across[1]}` is 1 divided by it, which is ${short(1.0 / f.estimate.value)}", "--group ${word("${a.columns}=${across[1]}")} --group ${word("${a.columns}=${across[0]}")}") }
+        if is_word(across[0], ["no", "No", "NO", "false", "False", "FALSE", "0"]) && f.estimate.value > 0.0 { r.note("about_no", "this is how much higher the odds of `${across[0]}` are, which comes first in the file. The odds ratio of `${across[1]}` is 1 divided by it, which is ${short(1.0 / f.estimate.value)}", if counting { "--count ${word(across[1])} --count ${word(across[0])}" } else { "--group ${word("$across_name=${across[1]}")} --group ${word("$across_name=${across[0]}")}" }) }
         note_differ(mut r, f, "the p-value adds up all tables that are as unlikely as this one, on either side, and the interval takes each side by itself")
     } else {
         let found = bstats.chi_squared_test(tab)
@@ -606,7 +634,7 @@ priv fn crosstab(t: Table, a: CrosstabArgs) -> Report fails { Problem } {
         residuals: [[tab.residual(i, j) for j in 0..tab.columns()] for i in 0..tab.rows()]
         rows: move down, columns: move across, counts: move counts
     })
-    note_missing(mut r, t.rows - cells.len(), "had no `${a.rows}` or no `${a.columns}`${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
+    note_missing(mut r, t.rows - used, "${had_no([.Some(a.rows.clone()), a.columns.clone(), a.times.clone()])}${if counting { " or no count" } else { "" }}${if a.group.len() > 0 { ", or are of other groups" } else { "" }}")
     r
 }
 
@@ -637,6 +665,9 @@ priv fn wanted_groups(t: Table, all: Vec<str>, name: str, other: str, column: u6
     if wanted.len() == 0 { return [] }
     [g.name.clone() for g in chosen_groups(groups_of(t, present(t, column), column), wanted, name, "$name=")?]
 }
+
+/// Fisher's test takes about two seconds for this many.
+priv const MOST_TABLES: u64 = 5000000
 
 /// More than this is probably a column of numbers or names.
 priv const MOST_CATEGORIES: u64 = 50
@@ -788,46 +819,55 @@ priv fn mean(t: Table, a: MeanArgs) -> Report fails { Problem } {
 }
 
 priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
+    if is_list(a.against) { return against_known(t, a, a.against ?? "")? }
+    let against = one_number(a.against)?
     let column = t.find(a.value, "--value")?
     let by: Option<u64> = if a.by is .Some(name) { .Some(t.find(name, "--by")?) } else { .None }
-    if by is .Some(_) && a.against is .Some(_) { fail Problem { code: "conflicting_options", at: "--against", message: "with --by, groups are compared with each other", suggest: "leave out --against or --by" } }
+    if by is .Some(_) && against is .Some(x) {
+        if a.bayes { fail Problem { code: "conflicting_options", at: "--against", message: "with --bayes and --by, differences are compared with 0", suggest: "leave out --bayes, or --against with --margin ${given(x.abs())} to ask how probable a difference up to that is" } }
+        if !(x > -1.0 && x < 1.0) { fail Problem { code: "out_of_range", at: "--against", message: "a difference between two proportions is between -1 and 1, and not ${given(x)}", suggest: "--against 0.03 for 3 percentage points" } }
+    }
     if a.group.len() > 0 && by is .None { fail Problem { code: "missing_option", at: "--by", message: "say which column has these groups", suggest: "--by COLUMN, or --where to only use some rows" } }
-    let prior = proportion_prior(a)?
-    // A condition says better what was counted than that the answer is yes.
-    let counted_text = if a.r#is == "yes" && t.yes_or_no.contains(a.value) { a.value.clone() } else { a.r#is.clone() }
-    // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
-    let marks = hits(t, column, a.r#is)
+    let prior = proportion_prior(a, against)?
+    let marks = marks_of(t, a, column)?
+    let counted_text = marks.what.clone()
     // Rows of groups that were not chosen are not missing anything.
-    let usable = [i for i in 0..t.rows if marks[i] is .Some(_) && !(by is .Some(b) && is_missing(t.cell(i, b)))].len()
-    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, marks, b), a.group, a.by ?? "", "")? } else { [Group { name: "", values: [h ?? 0.0 for h in marks if h is .Some(_)], missing: 0 }] }
+    let usable = [i for i in 0..t.rows if marks.hits[i] is .Some(_) && !(by is .Some(b) && is_missing(t.cell(i, b)))].len()
+    // Groups of rows, whose counts are added up.
+    let places: Vec<Option<f64>> = [if marks.hits[i] is .Some(_) { .Some(i.to_f64()) } else { .None } for i in 0..t.rows]
+    let groups: Vec<Group> = if by is .Some(b) { chosen_groups(groups_of(t, places, b), a.group, a.by ?? "", "")? } else { [Group { name: "", values: [p ?? 0.0 for p in places if p is .Some(_)], missing: 0 }] }
     if groups.len() > MOST_GROUPS { fail Problem { code: "too_many_groups", at: "--by", message: "`${a.by ?? ""}` has ${groups.len()} groups, and at most $MOST_GROUPS can be compared pair by pair", suggest: "use `bstats crosstab`" } }
-    for g in groups { if g.values.len() == 0 { fail Problem { code: "too_few", at: "--by", message: "`${g.name}` has no `${a.value}` in any of its rows", suggest: "--where ${quoted("${a.by ?? ""}!=${g.name}")}" } } }
+    let counts: Vec<(u64, u64)> = [(bstats.sum([marks.hits[v.to_u64()] ?? 0.0 for v in g.values]).to_u64(), bstats.sum([marks.tries[v.to_u64()] ?? 0.0 for v in g.values]).to_u64()) for g in groups]
+    for i in 0..groups.len() { let g = groups[i].clone(); if counts[i].1 == 0 { if by is .None { fail Problem { code: "no_values", at: "--value", message: "there is nothing to count in `${a.value}`", suggest: "bstats describe FILE" } }; fail Problem { code: "too_few", at: "--by", message: "`${g.name}` has no `${a.value}` in any of its rows", suggest: "--where ${quoted("${a.by ?? ""}!=${g.name}")}" } } }
     let r = Report.new()
     let (used, found): (u64, u64) = (0, 0)
-    let counts: Vec<(u64, u64)> = [(bstats.sum(g.values).to_u64(), g.values.len()) for g in groups]
-    for (h, n) in counts { used += n; found += h }
-    if found == 0 { fail not_there(t, column, a.r#is) }
+    for g in groups { used += g.values.len() }
+    for (h, _) in counts { found += h }
+    if found == 0 && a.r#is is .Some(wanted) { if a.times is .None || !t.same_as(column, wanted).any({ x => x }) { fail not_there(t, column, wanted) } }
     r.rows = .Some(Rows { read: t.rows, used })
-    note_missing(mut r, t.rows - usable, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
-    if a.bayes { return believed(move r, a, counted_text, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
+    note_missing(mut r, t.rows - usable, "${had_no([.Some(a.value.clone()), a.of.clone(), a.times.clone(), a.by.clone()])}")
+    if a.bayes { return believed(move r, a, against, counted_text, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
-    // Each group's own proportion first. Without --against there is nothing to test.
+    // Each group's own proportion first. Without --against there is nothing to test, and with --by that is about the difference.
+    let alone: Option<f64> = if by is .None { against } else { .None }
     for i in 0..groups.len() {
-        let f = try { bstats.proportion_test(counts[i].0, counts[i].1, a.against ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if a.against is .Some(_) { "--against" } else { "--value" }) }
-        let asked = if a.against is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }
+        let f = try { bstats.proportion_test(counts[i].0, counts[i].1, alone ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if alone is .Some(_) { "--against" } else { "--value" }) }
+        let asked = if alone is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }
         let what = "Proportion of $counted_text${if groups[i].name != "" { " in ${spoken(a.by ?? "", groups[i].name)}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
-        r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: if a.against is .Some(_) { tested(f) } else { only_estimated(f) }, p_adjusted: .None })
-        if a.against is .Some(_) { note_differ(mut r, f, "the p-value is exact, and the interval is an approximation") }
+        r.answers.push(Answer { says: sentence(what, f, .None, alone is .Some(_)), a: groups[i].name.clone(), b: "", finding: if alone is .Some(_) { tested(f) } else { only_estimated(f) }, p_adjusted: .None })
+        if alone is .Some(_) { note_differ(mut r, f, "the p-value is exact, and the interval is an approximation") }
     }
+    // Rows of a file with tries are often days, places or people, which differ.
+    if a.of is .Some(n) && groups.any({ g => g.values.len() > 1 }) { r.note("trials_added", "the rows${if by is .Some(_) { " of a group" } else { "" }} were added up, as if all of `$n` were independent. When rows differ by more than chance does, the intervals are too narrow and the p-values too low", "`bstats fit FILE --y ${word(a.value)} --of ${word(n)}${if a.by is .Some(b) { " --x ${word(b)}" } else { "" }}`, which measures how much rows differ") }
     if by is .None { return r }
     let pairs = Report.new()
     for i in 0..groups.len() { for j in i + 1..groups.len() {
-        let f = try { bstats.proportion_difference_test(counts[i].0, counts[i].1, counts[j].0, counts[j].1, o)? } catch { e => fail explained(e, "--is") }
+        let f = try { bstats.proportion_difference_test(counts[i].0, counts[i].1, counts[j].0, counts[j].1, bstats.TestOptions { against: against ?? 0.0, ..o })? } catch { e => fail explained(e, "--is") }
         pairs.answers.push(Answer { says: "", a: groups[i].name.clone(), b: groups[j].name.clone(), finding: tested(f), p_adjusted: .None })
-        note_differ(mut pairs, f, "${spoken(a.by ?? "", groups[i].name)} and ${spoken(a.by ?? "", groups[j].name)}: the p-value takes the proportions to be equal, and the interval doesn't", [counts[i], counts[j]].any({ c => c.0 < 5 || c.1 - c.0 < 5 }))
+        note_differ(mut pairs, f, "${spoken(a.by ?? "", groups[i].name)} and ${spoken(a.by ?? "", groups[j].name)}: the p-value takes the proportions to ${if against is .Some(x) && x != 0.0 { "differ by exactly ${percent_given(x)}" } else { "be equal" }}, and the interval doesn't", [counts[i], counts[j]].any({ c => c.0 < 5 || c.1 - c.0 < 5 }))
         for (h, n) in [counts[i], counts[j]] { if (h < 5 || n - h < 5) && !pairs.notes.contains(FEW_HITS) { pairs.notes.push(FEW_HITS.clone()) } }
     } }
-    finish_pairs(mut pairs, "Difference in proportion of $counted_text", a.by ?? "", a.adjust)?
+    finish_pairs(mut pairs, "Difference in proportion of $counted_text${if against is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }}", a.by ?? "", a.adjust)?
     let at: u64 = 0
     for i in 0..groups.len() { for j in i + 1..groups.len() {
         // Nothing is a number of times as often as never.

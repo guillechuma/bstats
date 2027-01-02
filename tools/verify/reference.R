@@ -122,6 +122,9 @@ run <- function(c) { o <- list(); lib <- "R"
     lib <- "effectsize"; go("W", put_("friedman", effect=effectsize::kendalls_w(m, ci=NULL, verbose=FALSE)$Kendalls_W)) }
   if (k=="table") { m <- do.call(rbind, lapply(c$counts, n1)); r <- chisq.test(m, correct=FALSE); put_("chi", stat=r$statistic, p=r$p.value, df=r$parameter); for (i in seq_len(nrow(m))) for (j in seq_len(ncol(m))) { o[[paste0("R|expected",i-1,j-1)]] <- r$expected[i,j]; o[[paste0("R|residual",i-1,j-1)]] <- r$stdres[i,j] }
     lib <- "DescTools"; put_("chi", effect=DescTools::CramerV(m)) }
+  if (k=="known") { x <- n1(c$counts[[1]]); r <- suppressWarnings(chisq.test(x, p=a, rescale.p=TRUE)); put_("fit", stat=r$statistic, p=r$p.value, df=r$parameter); for (i in seq_along(x)) { o[[paste0("R|expected",i-1)]] <- r$expected[i]; o[[paste0("R|residual",i-1)]] <- r$stdres[i] } }
+  if (k=="apart") { m <- matrix(n1(c$counts), 2, byrow=TRUE); put_("apart", value=m[1,1]/m[1,2]-m[2,1]/m[2,2]); lib <- "gsDesign"; z <- gsDesign::testBinomial(m[1,1], m[2,1], m[1,2], m[2,2], delta0=c$against, adj=0); put_("apart", stat=z, p=switch(t, less=pnorm(z), greater=pnorm(-z), 2*pnorm(-abs(z))))
+    lib <- "DescTools"; r <- DescTools::BinomDiffCI(m[1,1], m[1,2], m[2,1], m[2,2], conf.level=lv, sides=c(two.sided="two.sided", less="right", greater="left")[[t]], method="score"); put_("apart", low=r[2], high=r[3]) }
   if (k=="fisher") { m <- do.call(rbind, lapply(c$counts, n1)); r <- fisher.test(m, alternative=t, conf.level=lv); put_("fisher", p=r$p.value); lib <- "R (search)"; put_("fisher", value=r$estimate, low=r$conf.int[1], high=r$conf.int[2]) }
   if (k=="adjust") for (m in c("holm","bonferroni","BH")) { p <- p.adjust(a, m); for (i in seq_along(p)) o[[paste0("R|", tolower(m), i-1)]] <- p[i] }
   if (k=="shape") { r <- shapiro.test(a); put_("shape", w=r$statistic, p=r$p.value); s <- qnorm(ppoints(length(a), 3/8)); for (i in seq_len(min(60, length(a)))) o[[paste0("R|score", i-1)]] <- s[i] }

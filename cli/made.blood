@@ -46,7 +46,7 @@ fn Table.holds(t: Table, text: str, at: str) -> Vec<Option<bool>> fails { Proble
 }
 
 /// Adds a column at the end.
-priv fn Table.with_column(move t: Table, name: str, column: [str]) -> Table {
+fn Table.with_column(move t: Table, name: str, column: [str]) -> Table {
     let many = t.names.len()
     let cells: Vec<str> = Vec.with_capacity(t.rows * (many + 1))
     for row in 0..t.rows {

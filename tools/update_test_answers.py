@@ -14,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
-from assumptions import change, koopman, levene, shapiro
+from assumptions import apart, change, koopman, levene, shapiro
 from likelihood import Trials, binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
@@ -285,6 +285,13 @@ def table(name, counts):
             "expected": t.expected_freq.tolist(), "residuals": Table(np.array(counts), shift_zeros=False).standardized_resids.tolist()}
 
 
+def kinds(name, counts, parts):
+    whole = [sum(counts) * p / math.fsum(parts) for p in parts]
+    t = stats.chisquare(counts, whole)
+    return {"name": name, "counts": counts, "parts": parts, "chi": [t.statistic, t.pvalue, len(counts) - 1, math.sqrt(t.statistic / sum(counts))], "expected": whole,
+            "residuals": [(c - e) / math.sqrt(e * (1 - p / math.fsum(parts))) for c, e, p in zip(counts, whole, parts)]}
+
+
 def fisher(a, b, c, d, tail="two_sided", level=0.95):
     """The odds ratio and its ends by their definition, with 40 digits. SciPy's search stops earlier."""
     mpmath.mp.dps = 40
@@ -429,6 +436,8 @@ data = {
         several("large and far", [1e6 + v for v in draw(30, 0, 1)], [1e6 + v for v in draw(40, 3, 1)], [1e6 + v for v in draw(50, 9, 2)]),
     ],
     "tables": [table("2 by 2", [[12, 5], [9, 20]]), table("3 by 4", [[30, 12, 8, 5], [10, 25, 9, 6], [7, 11, 30, 14]]), table("no relation", [[10, 20], [20, 40]]), table("strong", [[400, 10], [15, 380]])],
+    "kinds": [kinds("jurors", [205, 26, 25, 19], [0.72, 0.07, 0.12, 0.09]), kinds("Mendel", [315, 108, 101, 32], [9, 3, 3, 1]), kinds("one is never there", [12, 0, 30], [0.25, 0.05, 0.7]), kinds("far off", [5, 900], [0.5, 0.5])],
+    "apart": [{"counts": [a, n, b, k], "against": d, "tail": t, "want": apart(a, n, b, k, d, t)} for a, n, b, k, d, t in ((958, 1000, 899, 1000, 0.03, "greater"), (958, 1000, 899, 1000, 0.03, "two_sided"), (30, 100, 45, 110, -0.1, "two_sided"), (0, 15, 5, 15, -0.2, "less"), (20, 20, 18, 22, 0.05, "two_sided"), (0, 30, 0, 40, 0.1, "less"))],
     "fisher": [fisher(8, 2, 1, 5), fisher(3, 1, 1, 3), fisher(0, 10, 6, 9), fisher(40, 60, 25, 80, "greater", 0.9), fisher(12, 30, 20, 15, "less"), fisher(300, 200, 260, 270)],
     "marked": [marked(10, 6, 9, 8), marked(50, 500, 60, 20), marked(1000, 3000, 400, 100), marked(3, 3, 5, 2)],
     "repeated": [

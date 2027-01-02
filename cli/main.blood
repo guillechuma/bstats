@@ -68,8 +68,12 @@ Examples (from the repository root):
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --where smoker=no
   bstats fit examples/healing.csv --y days --event healed --is yes --x treatment --x age --at treatment=gel,age=70 --after 30
   bstats proportion examples/penguins.csv --value sex --is male --by species
+  bstats proportion examples/penguins.csv --value species --against "Adelie=0.4,Chinstrap=0.2,Gentoo=0.4"
+  bstats proportion examples/seeds.csv --value germinated --of seeds --by extract --against 0.1
+  bstats crosstab examples/seeds.csv --rows extract --count germinated --count rest --new "rest=seeds-germinated"
   bstats proportion examples/relief.csv --value "relief=some or relief=full" --is yes --by treatment
   bstats compare examples/penguins.csv --value body_mass_g --by "flipper_length_mm>=200"
+  bstats compare examples/penguins.csv --value shape --by species --new "shape=bill_length_mm/bill_depth_mm"
   bstats paired examples/exam.csv --before before --after after --is pass
   bstats check examples/penguins.csv --value body_mass_g --by species
   bstats mean examples/penguins.csv --value body_mass_g --against 4000
@@ -131,6 +135,7 @@ pub struct DescribeArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Only this column. Can be repeated") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Summarize numbers for each group of this column. Repeat it for every combination of several") pub by: Vec<str>
     @cli.Command(value_name: "P", help: "Add the value with this share of the others below it, such as 0.05. Can be repeated") pub quantile: Vec<f64>
@@ -148,6 +153,7 @@ pub struct CompareArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Column with the groups. Repeat it for a second category, to see whether the differences between the first groups depend on it") pub by: Vec<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups, in this order. Repeat it for each group. With two --by columns, write COLUMN=GROUP") pub group: Vec<str>
@@ -167,6 +173,7 @@ pub struct PairedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "Column with the first measurement. With --time, the text in that column instead") pub before: str
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "The same for the second measurement") pub after: str
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
@@ -188,6 +195,7 @@ pub struct RepeatedArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured, or several such as site,id when only both together do") pub subject: Option<str>
@@ -205,6 +213,7 @@ pub struct CheckArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "COLUMN", help: "Check each group of this column, and whether they have the same spread") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "Only these groups. Repeat it for each group") pub group: Vec<str>
@@ -217,6 +226,7 @@ pub struct MeanArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the numbers") pub value: str
     @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true mean is this") pub against: Option<f64>
     @cli.Command(value_name: "NUMBER", help: "Ask whether the mean is the same as --against, give or take this much (equivalence)") pub margin: Option<f64>
@@ -233,11 +243,14 @@ pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to look at, or a condition such as \"pain>0\" or \"end=dead or end=ill\", which is yes or no") pub value: str
-    @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: str
+    @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "In the place of --is, when --value says how many there are in each row: the column that says out of how many (trials, denominator)") pub of: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Column that says how many each row stands for, when the file is a table of counts (weights, frequencies)") pub times: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column, or of a condition such as \"age>=65\": by their difference and their ratio (risk ratio)") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "With --by: only these groups, in this order. Repeat it for each group") pub group: Vec<str>
-    @cli.Command(value_name: "NUMBER", help: "Test whether the true proportion is this, from 0 to 1. Not with --by") pub against: Option<f64>
+    @cli.Command(value_name: "NUMBER", allow_hyphen_values: true, help: "Test whether the true proportion is this, from 0 to 1. With --by, whether the first group minus the second is this, such as 0.03. Without --is, give a known proportion for every value, such as \"white=0.72,black=0.07,other=0.21\", or equal, to test them all at once (goodness of fit)") pub against: Option<str>
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
     @cli.Command(value_name: "LEVEL", help: "Confidence level, such as 0.99", default: "0.95") pub level: f64
     @cli.Command(help: "How to correct for comparing more than one pair", default: "holm") pub adjust: bstats.Adjustment
@@ -253,8 +266,11 @@ pub struct CrosstabArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the categories for rows") pub rows: str
-    @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: str
+    @cli.Command(value_name: "COLUMN", help: "Column with the categories for columns") pub columns: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "In the place of --columns, when the file has a column with the count of each category. Repeat it for each of them") pub count: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Column that says how many each row stands for, when the file is a table of counts (weights, frequencies)") pub times: Option<str>
     @cli.Command(value_name: "COLUMN=GROUP", help: "Only these groups of a column, in this order, such as size=S. Repeat it for each group") pub group: Vec<str>
     @cli.Command(help: "fisher is exact and gives an odds ratio, for two rows and two columns", default: "chi-squared") pub method: CrosstabMethod
     @cli.Command(help: "With fisher, ask whether the odds ratio is above or below 1") pub tail: Option<bstats.dist.Tail>
@@ -268,6 +284,7 @@ pub struct RelateArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers. Without --x and --y, every pair of columns with numbers") pub x: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub y: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Compare every pair of these. Can be repeated, instead of --x and --y") pub column: Vec<str>
@@ -287,6 +304,7 @@ pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories, or a condition such as \"age>=65\". Repeat it to take several into account at once") pub x: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, with --amounts one with amounts, or with --of how many of the trials were hits") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
@@ -322,6 +340,7 @@ pub struct SurvivalArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with how long each one waited: until it happened, or until they were last seen") pub wait: str
     @cli.Command(value_name: "COLUMN", help: "Column that says if it happened: 1 for yes, and 0 when it hadn't by the time they were last seen (censored)") pub event: str
     @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "What --event says when it happened, such as yes or dead. Anything else counts as not yet") pub r#is: Option<str>
@@ -368,6 +387,7 @@ pub struct ResembleArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
     @cli.Command(help: "The values count how often something happened: compare distributions of counts") pub counts: bool
     @cli.Command(help: "Print JSON") pub json: bool
@@ -383,6 +403,7 @@ pub struct MixtureArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
+    @cli.Command(value_name: "NAME=FORMULA", help: "Add a column worked out from others, such as \"hourly=wage/hours\" or \"log_dose=log(dose)\", and use its name like any other. Can be repeated") pub new: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers") pub value: str
     @cli.Command(value_name: "N", help: "Find this many groups. Without it, the number with the lowest BIC") pub groups: Option<u64>
     @cli.Command(value_name: "N", help: "Try numbers of groups up to this one. 6 unless given") pub most: Option<u64>
@@ -517,26 +538,26 @@ pub fn run(args: Bstats) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdi
 }
 
 priv fn execute(args: Bstats, json: bool) -> str needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } fails { Problem } {
-    let (file, missing, conditions): (str, Vec<str>, Vec<str>) = match args {
+    let (file, missing, new, conditions): (str, Vec<str>, Vec<str>, Vec<str>) = match args {
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
         .Guide { topic } => return guide(topic)
         .Power(a) => { let r = power(a)?; return if json { std.json.encode(r) } else { r.to_text() } }
-        .Describe(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Compare(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Check(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Mean(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Proportion(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Crosstab(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Relate(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Fit(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Survival(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Paired(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Repeated(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Resemble(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
-        .Mixture(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
+        .Describe(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Compare(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Check(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Mean(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Proportion(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Crosstab(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Relate(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Fit(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Survival(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Paired(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Repeated(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Resemble(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
+        .Mixture(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
     }
-    let t = load(file, missing, conditions)?.with_conditions(args.columns())?.with_subjects(args.subjects())?
+    let t = load(file, missing, conditions, new)?.with_conditions(args.columns())?.with_subjects(args.subjects())?
     let report = try { from_file(args, t)?.missing_words(t).chosen(t) } catch { p => {
         // There is only one problem, so what would be a note is part of it.
         let more = if p.code == "unknown_column" { "" } else if t.words_for_missing(p.message) is .Some(m) { ". ${m.message}: ${m.suggest}" } else { "" }
@@ -556,7 +577,7 @@ priv fn Bstats.columns(args: Bstats) -> Vec<(str, str)> {
         .Check(a) => { out.push(("--value", a.value.clone())); add_option(mut out, "--by", a.by) }
         .Mean(a) => out.push(("--value", a.value.clone()))
         .Proportion(a) => { out.push(("--value", a.value.clone())); add_option(mut out, "--by", a.by) }
-        .Crosstab(a) => { out.push(("--rows", a.rows.clone())); out.push(("--columns", a.columns.clone())) }
+        .Crosstab(a) => { out.push(("--rows", a.rows.clone())); add_option(mut out, "--columns", a.columns) }
         .Relate(a) => { add_option(mut out, "--x", a.x); add_option(mut out, "--y", a.y) }
         .Fit(a) => { for name in a.x { out.push(("--x", name.clone())) }; out.push(("--y", a.y.clone())); add_option(mut out, "--event", a.event); add_option(mut out, "--within", a.within) }
         .Survival(a) => { out.push(("--event", a.event.clone())); add_option(mut out, "--by", a.by); add_option(mut out, "--within", a.within) }
@@ -619,7 +640,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
     }
 }
 
-priv fn load(path: str, missing: [str], conditions: [str]) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+priv fn load(path: str, missing: [str], conditions: [str], new: [str] = []) -> Table needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let data = try {
         if path == "-" { std.sys.Stdio.read_all_bytes(1 << 32)?.view_of().to_vec() } else { std.sys.Fs.read(path)? }
     } catch { e => fail match e.kind {
@@ -628,5 +649,5 @@ priv fn load(path: str, missing: [str], conditions: [str]) -> Table needs { std.
         .Denied | .NotPermitted => Problem { code: "cannot_read", message: "there is no permission to read `$path`", suggest: "check its permissions" }
         _ => Problem { code: "cannot_read", message: "can't read `$path`. It may be too large, or not a file", suggest: "check that it is a file of less than 4 GB" }
     } }
-    Table.parse(data)?.filled_in(missing)?.only(conditions)?
+    Table.parse(data)?.filled_in(missing)?.with_new(new)?.only(conditions)?
 }

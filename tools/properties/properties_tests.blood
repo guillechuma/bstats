@@ -474,7 +474,9 @@ test "counts" {
         t.show("counts", k)
         let fisher = if most > 40 { true } else { finding(try bstats.fisher_test(bstats.TwoByTwo { a: k[0], b: k[1], c: k[2], d: k[3] }, o)) }
         let table = match (try bstats.Crosstab.from_counts([[k[0], k[1]], [k[2], k[3]]])) { .Ok(c) => overall(.Ok(bstats.chi_squared_test(c))), .Err(_) => true }
-        fisher && table && finding(try bstats.proportion_test(k[0], k[1], o.against, bstats.TestOptions { against: 0.0, ..o })) && finding(try bstats.proportion_difference_test(k[0], k[1], k[2], k[3], o)) && finding(try bstats.proportion_ratio_test(k[0], k[1], k[2], k[3], bstats.TestOptions { against: 1.0, ..o })) && finding(try bstats.proportion_change_test(k[0], k[1], k[2], o))
+        fisher && table && finding(try bstats.proportion_test(k[0], k[1], o.against, bstats.TestOptions { against: 0.0, ..o })) && finding(try bstats.proportion_difference_test(k[0], k[1], k[2], k[3], o)) && finding(try bstats.proportion_difference_test(k[0], k[1], k[2], k[3], bstats.TestOptions { against: -0.3, ..o }))
+            && { let parts: [f64; 4] = [1.0, 0.25, 2.0, 1.0e-3]; match (try bstats.KnownProportions.from_counts(k.clone(), parts)) { .Ok(c) => overall(.Ok(bstats.goodness_of_fit_test(c))), .Err(_) => true } }
+            && finding(try bstats.proportion_ratio_test(k[0], k[1], k[2], k[3], bstats.TestOptions { against: 1.0, ..o })) && finding(try bstats.proportion_change_test(k[0], k[1], k[2], o))
     }
 }
 

@@ -18,6 +18,10 @@ struct SeveralCase { name: str, groups: Vec<Vec<f64>>, welch: Vec<f64>, pooled: 
 @derive(std.Json)
 struct TableCase { name: str, counts: Vec<Vec<u64>>, chi: Vec<f64>, expected: Vec<Vec<f64>>, residuals: Vec<Vec<f64>> }
 @derive(std.Json)
+struct KindsCase { name: str, counts: Vec<u64>, parts: Vec<f64>, chi: Vec<f64>, expected: Vec<f64>, residuals: Vec<f64> }
+@derive(std.Json)
+struct ApartCase { counts: Vec<u64>, against: f64, tail: dist.Tail, want: Vec<f64> }
+@derive(std.Json)
 struct FisherCase { cells: Vec<u64>, tail: dist.Tail, level: f64, want: Want }
 @derive(std.Json)
 struct MarkedCase { of: Vec<u64>, want: Vec<f64> }
@@ -87,7 +91,7 @@ struct RatiosCase { name: str, kind: str, columns: Vec<Vec<f64>>, ys: Vec<u64>, 
 @derive(std.Json)
 struct PicksCase { name: str, ordered: bool, columns: Vec<Vec<f64>>, ys: Vec<u64>, tail: dist.Tail, level: f64, q: Vec<f64>, weights: Vec<f64>, pair: Vec<u64>, some: Vec<u64>, each: Vec<Want>, sum: Want, starts: Vec<f64>, whole: Vec<f64>, at: Vec<Vec<f64>>, apart: Vec<Vec<f64>>, concordance: Option<f64>, steady: Vec<Vec<f64>> }
 @derive(std.Json)
-struct Answers { picks: Vec<PicksCase>, ratios: Vec<RatiosCase>, mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
+struct Answers { picks: Vec<PicksCase>, ratios: Vec<RatiosCase>, mixed: Vec<MixedCase>, mixtures: Vec<MixtureCase>, simulations: Vec<SimulationCase>, known: Vec<KnownCase>, beliefs: Vec<BeliefCase>, parts: Vec<PartsCase>, within: Vec<WithinCase>, curves: Vec<CurveCase>, waits: Vec<WaitCase>, hazards: Vec<HazardCase>, counted: Vec<CountedCase>, clumps: Vec<ClumpsCase>, amounts: Vec<AmountsCase>, trials: Vec<TrialsCase>, sums: Vec<SumCase>, shapes: Vec<ShapeCase>, changes: Vec<ChangeCase>, logistics: Vec<LogisticCase>, regressions: Vec<RegressionCase>, summaries: Vec<SummaryCase>, groups: Vec<GroupsCase>, pairs: Vec<PairsCase>, shares: Vec<ShareCase>, two_shares: Vec<SharesCase>, several: Vec<SeveralCase>, two_ways: Vec<TwoWayCase>, tables: Vec<TableCase>, kinds: Vec<KindsCase>, apart: Vec<ApartCase>, fisher: Vec<FisherCase>, marked: Vec<MarkedCase>, repeated: Vec<RepeatedCase>, powers: Vec<PowerCase>, ps: Vec<f64>, adjusted: Vec<Vec<f64>> }
 
 priv fn answers() -> Answers fails { std.json.Bad } { std.json.decode<Answers>(ANSWERS)? }
 
@@ -206,7 +210,7 @@ test "adjusted p-values match statsmodels" {
 
 /// Compares statistic, p, degrees of freedom and effect.
 priv fn matches_overall(what: str, o: Overall, want: Vec<f64>) -> bool {
-    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) => x }
+    let effect = match o.effect { .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .CohensW(x) | .PartialEtaSquared(x) | .KendallsW(x) | .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) => x }
     let got: Vec<f64> = [o.statistic, o.p, o.df]
     if o.df2 is .Some(d) { got.push(d) }
     got.push(effect)
@@ -254,6 +258,21 @@ test "cross tables match SciPy and statsmodels" {
         for i in 0..t.rows() { for j in 0..t.columns() {
             assert near("${c.name} expected", t.expected(i, j), c.expected[i][j]) && near("${c.name} residual", t.residual(i, j), c.residuals[i][j])
         } }
+    }
+}
+
+test "counts against known proportions match SciPy" {
+    for c in answers()?.kinds {
+        let t = KnownProportions.from_counts(c.counts.clone(), c.parts)?
+        assert matches_overall(c.name, goodness_of_fit_test(t), c.chi)
+        for i in 0..t.kinds() { assert near("${c.name} expected", t.expected(i), c.expected[i]) && near("${c.name} residual", t.residual(i), c.residuals[i]) }
+    }
+}
+
+test "proportions that should differ by something match the definition with 40 digits" {
+    for c in answers()?.apart {
+        let f = proportion_difference_test(c.counts[0], c.counts[1], c.counts[2], c.counts[3], TestOptions { against: c.against, tail: c.tail })?
+        assert near("z", f.statistic, c.want[0]) && near("p", f.p, c.want[1])
     }
 }
 

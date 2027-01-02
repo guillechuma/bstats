@@ -34,7 +34,7 @@ Say how large the difference is and how sure that is, not only whether p is low.
 Data needs one row per observation and a header. Only `paired`, `repeated` and `fit --subject` take several rows for one subject, so choose one of
 them when there are more, or keep one row for each, for example with `--where event=death`. Every command that reads a file takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. A condition can also go in the place of a
 column, and is then a yes or a no for each row: `--by "age>=65"`, or `--value "outcome=dead or outcome=ill" --is yes`. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
-needed value are left out and counted. When empty means 0, or a group, say so: `--missing spent=0`. Any other text in a column of numbers is an error.
+needed value are left out and counted. When empty means 0, or a group, say so: `--missing spent=0`. `--new "hourly=wage/hours"` adds a column. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. `--text` prints only the sentences, which is much shorter. Errors have a `code`, and often a `suggest` to try.
 
 More: `bstats guide choose`, `mistakes`, `reports`, `methods`, `terms` (the standard name for each word used here) or `library` for one topic, or `all`.
@@ -50,6 +50,8 @@ priv const CHOOSE: str = """
 | Several values count as yes, or anything above 0? | a condition in the place of the column: `proportion FILE --value "outcome=dead or outcome=ill" --is yes --by arm`, or `--y "pain>0" --is yes` with `fit` |
 | A number splits rows into groups, such as 65 and older? | the same for the groups: `--by "age>=65"` or `--x "age>=65"`. The number itself says more when nothing special happens at the limit |
 | An empty cell means 0, or a group of its own? | add `--missing spent=0` or `--missing "treatment=no treatment"` to any command that reads a file |
+| It needs a number that no column has, such as pay per hour, a logarithm or the sum of two columns? | add `--new "hourly=wage/hours"`, `--new "log_dose=log(dose)"` or `--new "total=a+b"` to any command that reads a file, and use its name like any other |
+| The file is a table of counts, with one row for many? | `--times COLUMN` in `proportion` and `crosstab` says how many each row stands for |
 | What is typical for each group? | `describe FILE --column mass --by sex`, with another `--by` for every combination of two |
 | What do its values look like? What are the lowest 5%? | add `--histogram`, `--density` for a smooth curve, or `--quantile 0.05` |
 | What is typical for concentrations, or other values that differ by factors? | `describe FILE --column dose --geometric` |
@@ -81,7 +83,11 @@ priv const CHOOSE: str = """
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
 | Does that proportion differ between groups, and how many times as often is it in one (risk ratio)? | `proportion FILE --value answer --is yes --by city` |
+| Is the difference in proportions more than 3 percentage points? | `proportion FILE --value answer --is yes --by city --against 0.03 --tail greater` |
+| Does a sample look like the population, or do counts fit the proportions they should have (goodness of fit)? | `proportion FILE --value race --against "white=0.72,black=0.07,other=0.21"`, with one for every value, or `--against equal` |
+| Each row says how many out of how many, such as 12 of 30 seeds? | `proportion FILE --value germinated --of seeds --by plot`. `fit --of` takes along that rows differ |
 | Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome`. Repeat `--group outcome=low` for each group to choose their order |
+| The same when each category has a column with its count? | `crosstab FILE --rows treatment --count better --count same --count worse` |
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
 | Which of my numbers go together? | `relate FILE`, or with `--column` for each one |
@@ -174,6 +180,10 @@ Read the first part, and the one for your command.
 
 ### `proportion` and conditions
 
+- **Known proportions come from outside the data**, such as a census. To compare two samples with each other, both with chance in them, use `crosstab`.
+- **Every value needs its proportion**, and they are all tested at once. A low p doesn't say which ones are off: the residuals do, beyond about 2 or -2.
+- **`--against 0.03` with `--by` is about the first group minus the second.** See which one is first in `says`, and choose it with `--group`.
+- **`--times` and `--of` take everything they count to be independent.** 300 answers of 10 people are not 300 people.
 - **Say both the difference and the ratio.** Twice as often can be from 1% to 2%, or from 40% to 80%.
 - **Set a limit before looking.** With `--by "age>=65"`, trying several limits and keeping the best one finds something by chance. Splitting also takes 64 and 30 to be the
   same, and 64 and 65 to be different. Use the number itself when there is no reason for a limit.
@@ -245,6 +255,7 @@ priv const REPORTS: str = """
 | `spread` | From `check`: whether groups differ in spread. Its `effect` is about the distances from each group's median |
 | `changed` | From `paired --is`: how many `gained` the value, how many `lost` it, and out of how many |
 | `crosstab` | `counts` for each row and column, the counts `expected` without any relation, and `residuals`. A residual beyond about 2 or -2 is a cell that stands out |
+| `known` | From `proportion --against` with a proportion for each value: the `count`, how many were `expected`, the `known` proportion, and the `proportion` in the data with its interval. A `residual` beyond about 2 or -2 is a value that stands out |
 | `words` | The columns of text: how many `distinct` values each has, and the most `common` ones with their number of `rows` |
 | `resembles` | From `resemble`: each distribution with its `parameters`, the best first. `aic_difference` is how much worse it is than the best, and below 2 that says little. `gap` is the largest difference between the proportion of the data up to a value and the probability of that. `look_up` is the command for its probabilities |
 | `mixture` | From `mixture`: `groups` with their `share`, `mean` and `sd`, from low to high. `most_probable` goes through the values from low to high and says which group is most probable up to `to`. `mixed_up` is the proportion that this puts in the wrong group. `compared` has every number of groups with its `bic_difference` from the best: below 2 says little, above 10 a lot |
@@ -370,7 +381,8 @@ priv const METHODS: str = """
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
 - **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval, and ratios (risk ratios)
-  Koopman's, which leaves out 1 exactly when the p-value before correction is below 0.05.
+  Koopman's, which leaves out 1 exactly when the p-value before correction is below 0.05. A difference tested `--against` something other than 0 has Farrington and Manning's
+  score test, from the likeliest proportions that differ by that much. Several known proportions have Pearson's chi-squared test of goodness of fit, and Cohen's w.
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright). For ranks of up to 12 rows the p-value
   counts every possible order, also with ties. Above that it comes from Student's t, as in SciPy.
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
@@ -461,6 +473,9 @@ bstats uses plain words, each for one idea. These are the names that books, pape
 | interaction | the same; effect modification is close, but is about a cause |
 | chance | predicted probability, risk |
 | times as often, ratio of proportions | risk ratio, relative risk |
+| known proportions (`--against a=0.7,b=0.3`) | goodness of fit, expected or hypothesized proportions |
+| `--times` | frequency weights |
+| `--new` | derived or transformed variable |
 | a condition in the place of a column | dichotomized or indicator variable, composite outcome |
 | difference in chances (`--difference`) | average marginal effect, risk difference by standardization (g-computation) |
 | rate ratio, `--per` | incidence rate ratio, exposure or offset |
@@ -520,6 +535,7 @@ The parts the tests are made of are there to build with:
 | `contrast_test`, `pooled_contrast_test` | Any weighted difference between the means of several groups, with an interval |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
 | `proportion_difference_test`, `proportion_ratio_test` | Two proportions, by their difference or their ratio (risk ratio) |
+| `goodness_of_fit_test` | Counts against known proportions, from `KnownProportions.from_counts`, as an `Overall`. `residual` says which ones stand out |
 | `proportion_change_test` | Yes or no before and after (McNemar) |
 | `shapiro_wilk_test`, `levene_test` | Whether values look normally distributed, and whether groups have the same spread |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |

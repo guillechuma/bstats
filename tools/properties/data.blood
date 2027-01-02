@@ -84,6 +84,8 @@ fn overall(r: Result<bstats.Overall, bstats.Error>) -> bool {
 priv fn effect(e: bstats.Effect) -> bool {
     match e {
         .HedgesG(g) => !g.is_nan()
+        // It has no highest value.
+        .CohensW(w) => w >= 0.0 && w.is_finite()
         .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => share(x)
     }
 }

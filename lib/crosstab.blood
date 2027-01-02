@@ -66,6 +66,51 @@ pub fn chi_squared_test(t: Crosstab) -> Overall {
     Overall { method: .ChiSquared, p: dist.ChiSquared { df }.sf(s.total()), statistic: s.total(), df, df2: .None, effect: .CramersV(v), n: t.n }
 }
 
+/// How many observations are of each of several kinds, and the proportions that they are compared with.
+@derive(Eq, Show)
+pub struct KnownProportions { priv counts: Vec<u64>, priv known: Vec<f64>, priv n: u64 }
+
+/// Takes the count of each kind, and its known proportion. Those can also be parts of any whole, such as 9, 3, 3 and 1: only how they compare
+/// matters. Needs at least two kinds, and parts above 0. A count can be 0.
+pub fn KnownProportions.from_counts(move counts: Vec<u64>, parts: [f64]) -> KnownProportions fails { Error } {
+    if counts.len() != parts.len() { fail .UnequalLengths { left: counts.len(), right: parts.len() } }
+    check(parts, 2)?
+    for p in parts { if !(p > 0.0) { fail .OutOfRange { name: "parts", value: p, low: 0.0, high: std.f64.INFINITY } } }
+    let (n, whole): (u64, f64) = (0, sum(parts))
+    for x in counts { check_many(x)?; n += x; check_many(n)? }
+    if n == 0 { fail .TooFew { need: 1, got: 0 } }
+    KnownProportions { counts: move counts, known: [p / whole for p in parts], n }
+}
+
+pub fn KnownProportions.kinds(t: KnownProportions) -> u64 { t.counts.len() }
+pub fn KnownProportions.total(t: KnownProportions) -> u64 { t.n }
+pub fn KnownProportions.count(t: KnownProportions, kind: u64) -> u64 { t.counts[kind] }
+pub fn KnownProportions.known(t: KnownProportions, kind: u64) -> f64 { t.known[kind] }
+
+/// How many there would be with exactly the known proportion.
+pub fn KnownProportions.expected(t: KnownProportions, kind: u64) -> f64 { t.known[kind] * t.n.to_f64() }
+
+/// The count minus what was expected, without what rounding leaves of 0.
+priv fn KnownProportions.above(t: KnownProportions, kind: u64) -> f64 {
+    let e = t.expected(kind)
+    let d = t.counts[kind].to_f64() - e
+    if d.abs() <= 4.0 * std.f64.EPSILON * e { 0.0 } else { d }
+}
+
+/// How many standard errors a count is above what was expected. Beyond about 2 or -2, the kind stands out.
+pub fn KnownProportions.residual(t: KnownProportions, kind: u64) -> f64 { t.above(kind) / (t.expected(kind) * (1.0 - t.known[kind])).sqrt() }
+
+/// Whether the true proportions are the known ones (Pearson's chi-squared test of goodness of fit). The p-value is rough when
+/// many expected counts are below 5. For two kinds, [[proportion_test]] is exact.
+///
+///     bstats.goodness_of_fit_test(bstats.KnownProportions.from_counts([205, 26, 25, 19], [0.72, 0.07, 0.12, 0.09])?).p
+pub fn goodness_of_fit_test(t: KnownProportions) -> Overall {
+    let s = Sum.new()
+    for i in 0..t.kinds() { let d = t.above(i); s.push(d * d / t.expected(i)) }
+    let df = (t.kinds() - 1).to_f64()
+    Overall { method: .GoodnessOfFit, p: dist.ChiSquared { df }.sf(s.total()), statistic: s.total(), df, df2: .None, effect: .CohensW((s.total() / t.n.to_f64()).sqrt()), n: t.n }
+}
+
 /// Two rows and two columns of counts. Odds ratios are about the first column, first row against second.
 @derive(Copy, Eq, Show)
 pub struct TwoByTwo { pub a: u64, pub b: u64, pub c: u64, pub d: u64 }

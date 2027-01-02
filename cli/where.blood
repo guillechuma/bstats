@@ -84,7 +84,7 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
         let like = t.holds(text, "--where")?
         for row in 0..t.rows { if like[row] != .Some(true) { keep[row] = false } }
     }
-    let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec(), filled: t.filled.clone() }
+    let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec(), filled: t.filled.clone(), made: t.made.clone(), new: t.new.clone() }
     for row in 0..t.rows { if keep[row] {
         out.lines.push(t.line(row))
         for c in 0..t.names.len() { out.cells.push(t.cell(row, c).to_owned()) }
@@ -97,6 +97,7 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
 /// Keeps the choice of rows in a command that is suggested.
 fn Table.again(t: Table, p: Problem) -> Problem {
     let options: Vec<str> = ["--missing ${word(f.text)}" for f in t.filled]
+    for n in t.new { options.push("--new ${quoted(n)}") }
     for c in t.chosen { options.push("--where ${quoted(c)}") }
     if options.len() == 0 { return p.clone() }
     Problem { suggest: p.suggest.replace(" FILE", " FILE ${std.text.join(options, " ")}"), ..p.clone() }

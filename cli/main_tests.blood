@@ -436,7 +436,7 @@ test "describe draws a smooth curve" {
         std.sys.Fs.write("far.csv", std.bytes.of_str("x,same\n1.3,5\n2.1,5\n3.7,5\n4.4,5\n5.2,5\n90000,5\n"))?
         assert bstats_with(["describe", "far.csv", "--density"])?.1.contains(r#""code":"narrow""#)
         assert bstats_with(["describe", "far.csv", "--column", "same", "--density"])?.1.contains("no_curve")
-        assert describe(load("far.csv", [], [])?, DescribeArgs { file: "far.csv", r#where: [], missing: [], column: ["x"], by: [], quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false, text: false })?.to_text().contains("with a width of 0.0001")
+        assert describe(load("far.csv", [], [])?, DescribeArgs { file: "far.csv", r#where: [], missing: [], new: [], column: ["x"], by: [], quantile: [], histogram: false, density: true, width: .Some(0.0001), geometric: false, level: .None, json: false, text: false })?.to_text().contains("with a width of 0.0001")
         let wrongs: Vec<(Vec<str>, str)> = [(["--width", "2"], "add --density"), (["--density", "--width", "0"], "out_of_range")]
         for (wrong, want) in wrongs {
             let args: Vec<str> = ["describe", "far.csv"]
@@ -1540,7 +1540,7 @@ test "the examples in the help work" {
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 54
+        assert ran == 58
     }
 }
 
@@ -1757,4 +1757,129 @@ test "large files work out fewer answers at the same time" {
     // A million rows with 20 columns and their curves, 3 columns, and more than fits.
     assert at_once(1000000, 80 + WORKING) == 4 && at_once(1000000, 3 + WORKING) == 18
     assert at_once(1000000, 4 * (80 + WORKING)) == 1 && at_once(50000000, 80) == 1 && at_once(0, 3) > 1000 && at_once(100, 3) > 1000
+}
+
+test "a carriage return in the middle of a line is an error, and at its end it isn't" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        for (text, rows) in [("a,b\r\n1,2\r\n3,4\r\n", 2u64), ("a,b\r\r\n1,2\r\r\n3,4\r", 2), ("a,b\n1,\"x\ry\"\n3,4\n", 2)] {
+            std.sys.Fs.write("d.csv", std.bytes.of_str(text))?
+            let (code, out) = bstats_with(["describe", "d.csv"])?
+            assert code == 0 && out.contains("\"rows\":{\"read\":$rows,")
+        }
+        std.sys.Fs.write("d.csv", std.bytes.of_str("a,b,c\n1,2,5\n3,4\r,6\n"))?
+        let (code, out) = bstats_with(["describe", "d.csv"])?
+        assert code == 1 && out.contains("unreadable_data") && out.contains("line 3 has a carriage return in the middle") && out.contains("tr -d")
+    }
+}
+
+priv const WAGES: str = "id,wage,hours,a-b,x\n1,10,2,5,0.9\n2,0,4,6,0.8\n3,7,0,7,\n4,9,3,8,0.3\n"
+
+test "a new column is worked out from others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.write("w.csv", std.bytes.of_str(WAGES))?
+        // The formula, and what each row has, where nothing is missing.
+        let right: Vec<(str, Vec<str>)> = [
+            ("wage/hours", ["5", "0", "", "3"]), ("-2^2+row*(wage-1)", ["5", "-6", "14", "28"]), ("wage - a-b", ["5", "-6", "0", "1"]), ("2^-1 * 2^3^0", ["1", "1", "1", "1"]), ("10 - 4 - 3", ["3", "3", "3", "3"]), ("12/2/3", ["2", "2", "2", "2"])
+            ("sqrt(wage-9)", ["1", "", "", "0"]), ("log2(hours)", ["1", "2", "", null_log()]), ("abs(-wage) + 1e1", ["20", "10", "17", "19"]), ("x*10", ["9", "8", "", "3"]), ("exp(0) + log10(100)", ["3", "3", "3", "3"])
+        ]
+        for (how, want) in right {
+            let t = Table.parse(std.bytes.of_str(WAGES))?.with_new(["n=$how"])?
+            let c = t.find("n", "--new")?
+            for row in 0..t.rows { let (got, wanted) = (number_in(t.cell(row, c)), number_in(want[row])); assert if wanted is .Some(w) { got is .Some(g) && (g - w).abs() < 1.0e-12 } else { got is .None } }
+        }
+        // 0.9 - 0.8 and 0.4 - 0.3 are a tie, whatever rounding says.
+        let t = Table.parse(std.bytes.of_str("a,b\n0.9,0.8\n0.4,0.3\n"))?.with_new(["d=a-b"])?
+        assert t.cell(0, 2) == t.cell(1, 2)
+        let wrong: Vec<(str, str, str)> = [
+            ("n=wage+", "unreadable_formula", "it stops"), ("n=foo(wage)", "unreadable_formula", "there is no `foo`"), ("n=wag/2", "unreadable_formula", "`wage` in the place of `wag`"), ("n=wage=3", "unreadable_formula", "a condition goes"), ("x=wage", "duplicate_column", "`x`")
+            ("n=(wage", "unreadable_formula", "never closed"), ("n=wage)", "unreadable_formula", "never opened"), ("n=wage hours", "unreadable_formula", "missing between"), ("n=log(0)", "no_values", "have no log"), ("wage", "unreadable_formula", "a name for the column"), ("n=2 wage", "unreadable_formula", "missing between"), ("n=*2", "unreadable_formula", "a sign where")
+        ]
+        for (text, code, says) in wrong { let (status, out) = bstats_with(["describe", "w.csv", "--new", text.clone()])?; assert status == 1 && out.contains(code) && out.contains(says) }
+        let deep = "n="
+        for _ in 0..20000u64 { deep.push("(") }
+        let (stopped, long) = bstats_with(["describe", "w.csv", "--new", deep])?
+        assert stopped == 1 && long.contains("at most 500")
+        // Nothing is left out without a word, and a later one can use an earlier one, a filled cell, and be used in a condition.
+        let (_, out) = bstats_with(["mean", "w.csv", "--value", "per", "--new", "total=x+wage", "--new", "per=total/hours", "--missing", "x=1", "--where", "per>0"])?
+        assert out.contains("in 1 row because it divides by 0") && out.contains(r#""read":3,"used":3"#)
+        // A name with a sign in it is only clear when the pieces are no columns themselves.
+        std.sys.Fs.write("s.csv", std.bytes.of_str("a,a-b,b\n1,2,3\n2,3,4\n"))?
+        let (status, unclear) = bstats_with(["describe", "s.csv", "--new", "n=a-b"])?
+        assert status == 1 && unclear.contains("no telling which is meant")
+    }
+}
+
+priv fn null_log() -> str { "1.584962500721156" }
+
+priv const JURORS: str = "race,n\nwhite,205\nblack,26\nhispanic,25\n\"other, or mixed\",19\n"
+
+priv fn against_shares(more: [str]) -> Vec<str> {
+    let all: Vec<str> = ["proportion", "j.csv", "--value", "race", "--times", "n", "--against"]
+    for m in more { all.push(m.clone()) }
+    all
+}
+
+test "values are compared with known proportions" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.write("j.csv", std.bytes.of_str(JURORS))?
+        let known = "white=0.72,black=0.07,hispanic=0.12,other, or mixed=0.09"
+        let (code, out) = bstats_with(against_shares([known.clone()]))?
+        // R: chisq.test(c(205, 26, 25, 19), p = c(.72, .07, .12, .09)) has X-squared = 5.8896, df = 3, p-value = 0.1171.
+        assert code == 0 && out.contains(r#""method":"goodness_of_fit""#) && out.contains(r#""p":0.1171"#) && out.contains(r#""statistic":5.8896"#) && out.contains(r#""expected":198.0"#) && !out.contains("parts_of_whole")
+        let (_, parts) = bstats_with(against_shares(["white=72,black=7,hispanic=12,other, or mixed=10"]))?
+        assert parts.contains("parts_of_whole")
+        let (_, equal) = bstats_with(against_shares(["equal"]))?
+        assert equal.contains(r#""expected":68.75"#) && !equal.contains("parts_of_whole")
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["white=0.8,black=0.2"], "value_not_found"), (["white=0.8,black"], "invalid_value"), (["white=x"], "invalid_value"), (["white=0.8,white=0.2"], "repeated_group"), (["white=1,black=0"], "out_of_range"), (["some"], "invalid_value")
+            ([known.clone(), "--is", "white"], "conflicting_options"), ([known.clone(), "--tail", "less"], "conflicting_options"), ([known.clone(), "--bayes"], "conflicting_options"), ([known.clone(), "--by", "n"], "conflicting_options")
+        ]
+        for (more, says) in wrong { let (status, problem) = bstats_with(against_shares(more))?; assert status == 1 && problem.contains(says) }
+        let (_, near) = bstats_with(against_shares(["white=0.72,blak=0.07,hispanic=0.12,other, or mixed=0.09"]))?
+        assert near.contains("in the place of `blak=`")
+    }
+}
+
+/// What was found, without how many rows it took.
+priv fn after(out: str) -> str { out[(out.find(if out.contains("\"crosstab\"") { "\"crosstab\"" } else { "\"answers\"" }) ?? 0)..].clone() }
+
+test "counts in a table are the same as a row for each" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        let long = "arm,end\n"
+        for (arm, end, n) in [("drug", "dead", 20u64), ("drug", "alive", 80), ("none", "dead", 35), ("none", "alive", 65)] { for _ in 0..n { long.push("$arm,$end\n") } }
+        std.sys.Fs.write("long.csv", std.bytes.of_str(long))?
+        std.sys.Fs.write("short.csv", std.bytes.of_str("arm,end,n\ndrug,dead,20\ndrug,alive,80\nnone,dead,35\nnone,alive,65\n"))?
+        std.sys.Fs.write("wide.csv", std.bytes.of_str("arm,dead,alive,all\ndrug,12,50,62\nnone,35,65,100\ndrug,8,30,38\n"))?
+        for method in ["chi-squared", "fisher"] {
+            let (_, a) = bstats_with(["crosstab", "long.csv", "--rows", "arm", "--columns", "end", "--method", method.clone()])?
+            let (_, b) = bstats_with(["crosstab", "short.csv", "--rows", "arm", "--columns", "end", "--times", "n", "--method", method.clone()])?
+            assert after(a) == after(b)
+            let (_, c) = bstats_with(["crosstab", "wide.csv", "--rows", "arm", "--count", "dead", "--count", "alive", "--method", method.clone()])?
+            assert c.contains(r#""counts":[[20,80],[35,65]]"#)
+        }
+        let (_, a) = bstats_with(["proportion", "long.csv", "--value", "end", "--is", "dead", "--by", "arm"])?
+        let (_, b) = bstats_with(["proportion", "short.csv", "--value", "end", "--is", "dead", "--by", "arm", "--times", "n"])?
+        assert after(a) == after(b)
+        let (_, c) = bstats_with(["proportion", "wide.csv", "--value", "dead", "--of", "all", "--by", "arm"])?
+        assert c.contains("20 of 100") && c.contains("35 of 100") && c.contains("trials_added") && c.contains(r#""used":3"#)
+        let wrong: Vec<(str, str)> = [
+            ("proportion wide.csv --value all --of dead", "more than its"), ("proportion wide.csv --value dead --of all --is 1", "conflicting_options"), ("proportion wide.csv --value dead", "missing_option"), ("proportion wide.csv --value dead --of dead", "same_column")
+            ("crosstab wide.csv --rows arm", "missing_option"), ("crosstab wide.csv --rows arm --count dead", "too_few_groups"), ("crosstab wide.csv --rows arm --count dead --count dead", "same_column"), ("crosstab wide.csv --rows arm --count dead --count alive --columns all", "conflicting_options")
+            ("crosstab wide.csv --rows arm --count dead --count half --new half=dead/3", "not_counts"), ("crosstab wide.csv --rows arm --count dead --count none --new none=dead-dead", "has a count of 0 everywhere"), ("proportion wide.csv --value dead --of big --new big=all*1e15", "extreme")
+            ("crosstab wide.csv --rows arm --count a --count b --new a=dead*1e7 --new b=alive*1e7 --method fisher", "chi-squared")
+        ]
+        for (line, says) in wrong { let (status, out) = bstats_with(line.split(" "))?; assert status == 1 && out.contains(says) }
+    }
+}
+
+test "a difference in proportions is tested against an amount" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.write("q.csv", std.bytes.of_str("maker,good,all\na,958,1000\nb,899,1000\n"))?
+        let (_, out) = bstats_with(["proportion", "q.csv", "--value", "good", "--of", "all", "--by", "maker", "--against", "0.03", "--tail", "greater"])?
+        assert out.contains("tested against 3%, a minus b: 5.9%") && out.contains(r#""against":0.03"#) && out.contains(r#""method":"farrington_manning""#)
+        let (_, turned) = bstats_with(["proportion", "q.csv", "--value", "good", "--of", "all", "--by", "maker", "--against", "-0.03", "--tail", "less", "--group", "b", "--group", "a"])?
+        assert turned.contains("tested against -3%, b minus a: -5.9%")
+        let wrong: Vec<(str, str)> = [("--against 3", "between -1 and 1"), ("--against 0.1 --bayes", "conflicting_options")]
+        for (more, says) in wrong { let (status, problem) = bstats_with("proportion q.csv --value good --of all --by maker $more".split(" "))?; assert status == 1 && problem.contains(says) }
+    }
 }

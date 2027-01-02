@@ -310,6 +310,8 @@ pub struct Report {
     @std.Json(omit_empty) correlations: Option<Correlations>
     /// Whether there is any difference or relation at all.
     @std.Json(omit_empty) overall: Option<OverallAnswer>
+    /// From `proportion --against` with a proportion for each value.
+    @std.Json(omit_empty) known: Vec<KnownAnswer> = []
     @std.Json(omit_empty) interactions: Vec<InteractionAnswer> = []
     @std.Json(omit_empty) normality: Vec<NormalityAnswer> = []
     /// Whether groups differ in spread, which is not about their means.
@@ -445,6 +447,7 @@ priv fn effect_text(e: bstats.Effect) -> str {
         .EpsilonSquared(w) => "The groups account for about ${percent(w)} of the variation in ranks (epsilon squared)"
         .PartialEtaSquared(w) => "Time accounts for about ${percent(w)} of the variation inside subjects (partial eta squared)"
         .KendallsW(w) => "Kendall's W ${short(w)}, from 0 for no agreement between subjects to 1 for the same order in all"
+        .CohensW(w) => "Cohen's w ${short(w)}, where 0 is exactly as expected"
         .CramersV(v) => "Cramér's V ${short(v)}, from 0 for none to 1 for complete"
     }
 }
@@ -464,11 +467,13 @@ priv fn known_as(m: bstats.Method, with_p: bool) -> str {
         .WilcoxonExact => "exact Wilcoxon signed-rank test"
         .WilcoxonNormal => "Wilcoxon signed-rank test"
         .BinomialExact => if with_p { "exact binomial test with Wilson's interval" } else { "Wilson's interval" }
+        .FarringtonManning => "Farrington and Manning's score test with Newcombe's interval, and Koopman's for the ratio"
         .TwoProportionZ => "two-proportion z-test with Newcombe's interval, and Koopman's for the ratio"
         .Koopman => "two-proportion z-test with Koopman's interval"
         .McNemar => "McNemar's mid-p test with Tango's interval"
         .FisherExact => "Fisher's exact test"
         .ChiSquared => "Pearson's chi-squared test"
+        .GoodnessOfFit => "Pearson's chi-squared test of goodness of fit"
         .Pearson => "Pearson's correlation"
         .Spearman => "Spearman's rank correlation"
         .SpearmanExact => "Spearman's rank correlation with an exact p-value"
@@ -635,6 +640,7 @@ fn Report.to_text(r: Report) -> str {
         parts.push(aligned(table, 1))
     }
     if r.overall is .Some(o) { parts.push(o.says.clone()) }
+    for x in r.known { parts.push(x.says.clone()) }
     for x in r.normality { parts.push(x.says.clone()) }
     if r.spread is .Some(s) { parts.push(s.says.clone()) }
     for i in r.interactions { parts.push(i.says.clone()); for d in i.differences { parts.push(d.says.clone()) } }

@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WORK = ROOT / "target" / "verify"
 IMAGE = "rocker/tidyverse:4.5.0"
-PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht mclust lme4 pbkrtest".split()
+PACKAGES = "effectsize DescTools pwr e1071 afex statpsych welchADF PropCIs exact2x2 bpcp BayesFactor asht mclust lme4 pbkrtest gsDesign".split()
 NIST = "https://www.itl.nist.gov/div898/strd/"
 SETS = [f"univ/data/{n}" for n in "PiDigits Lottery Lew Mavro Michelso NumAcc1 NumAcc2 NumAcc3 NumAcc4".split()] + \
        [f"anova/{n}" for n in "SiRstv AtmWtAg SmLs01 SmLs02 SmLs03 SmLs04 SmLs05 SmLs06 SmLs07 SmLs08 SmLs09".split()] + [f"lls/data/LINKS/DATA/{n}" for n in "Norris Longley Filip Pontius Wampler1 Wampler2 Wampler3 Wampler4 Wampler5".split()]
@@ -62,6 +62,9 @@ PROGRAM = [
     "fit air.csv --y Ozone --x Temp --x Wind --x Month --category Month --interaction Temp,Wind --interaction Temp,Month", "fit penguins.csv --y body_mass_g --x sex --x flipper_length_mm --x species --interaction sex,flipper_length_mm,species",
     "fit ortho.csv --y distance --x Sex --x age --category age --interaction Sex,age --subject Subject --start age=8", "fit ortho.csv --y distance --x Sex --subject Subject --start age=8 --where age!=10 --where age!=12",
     "compare air.csv --value Ozone --by Month --missing Ozone=0",
+    "crosstab insurance.csv --rows Group --columns Age --times Holders", "proportion insurance.csv --value Age --times Holders --against <25=0.05,25-29=0.1,30-35=0.15,>35=0.7",
+    "proportion seeds.csv --value germinated --of seeds --by extract --against -0.1", "compare cars.csv --value k --by am --new k=log(mpg/wt)^2-hp/100",
+    "crosstab seeds.csv --rows extract --count germinated --count rest --new rest=seeds-germinated",
 ]
 
 

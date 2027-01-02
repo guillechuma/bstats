@@ -113,6 +113,22 @@ def change(gained, lost, n, tail, level):
         return dict(value=(gained - lost) / n, p=float(p), low=-1.0 if tail == "less" else end(z), high=1.0 if tail == "greater" else end(-z))
 
 
+def apart(a, n, b, k, d, tail):
+    """The score test of whether two proportions differ by exactly d, with the likeliest proportions found by looking and not by a formula."""
+    with m.workdps(40):
+        d = m.mpf(d)
+        slope = lambda p: (a / (p + d) if a else 0) - ((n - a) / (1 - p - d) if n - a else 0) + (b / p if b else 0) - ((k - b) / (1 - p) if k - b else 0)
+        low, high = max(m.mpf(0), -d), min(m.mpf(1), 1 - d)
+        for _ in range(130):
+            p = (low + high) / 2
+            if slope(p) > 0: low = p
+            else: high = p
+        p = (low + high) / 2
+        z = (m.mpf(a) / n - m.mpf(b) / k - d) / m.sqrt((p + d) * (1 - p - d) / n + p * (1 - p) / k)
+        above, below = m.erfc(z / m.sqrt(2)) / 2, m.erfc(-z / m.sqrt(2)) / 2
+        return float(z), float({"greater": above, "less": below, "two_sided": 2 * min(above, below)}[tail])
+
+
 def koopman(a, n, b, k, tail, level):
     """The ratios of two proportions whose score is as far from 0 as the level says, with the likeliest proportions for each found by looking and not by a formula."""
     with m.workdps(40):

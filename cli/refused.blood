@@ -38,6 +38,12 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["paired"], commands: ["compare"], to: "`bstats paired`" }
         Guess { flags: ["alternative", "sided", "onesided"], commands: ["compare", "paired", "mean", "proportion", "power"], to: "--tail greater or --tail less" }
         Guess { flags: ["mu", "popmean", "null"], commands: ["mean", "proportion"], to: "--against NUMBER" }
+        Guess { flags: ["expected", "probs", "probabilities", "p", "population", "proportions", "shares", "goodnessoffit", "gof"], commands: ["proportion", "crosstab"], to: "`bstats proportion FILE --value COLUMN --against \"NAME=0.7,NAME=0.3\"`" }
+        Guess { flags: ["weight", "weights", "freq", "frequency", "frequencies", "count", "counts", "n"], commands: ["proportion"], to: "--times COLUMN for how many each row stands for, or --of COLUMN for out of how many" }
+        Guess { flags: ["weight", "weights", "freq", "frequency", "frequencies", "counts", "n"], commands: ["crosstab"], to: "--times COLUMN for how many each row stands for, or --count COLUMN for each column with counts" }
+        Guess { flags: ["total", "trials", "outof", "denominator", "nobs"], commands: ["proportion"], to: "--of COLUMN" }
+        Guess { flags: ["difference", "diff", "delta", "noninferiority"], commands: ["proportion"], to: "--against NUMBER, with --by" }
+        Guess { flags: ["transform", "log", "derive", "mutate", "compute", "calculate", "create", "expression", "expr", "eval", "assign"], commands: ["describe", "compare", "check", "mean", "proportion", "crosstab", "relate", "fit", "survival", "paired", "repeated", "resemble", "mixture"], to: "--new \"NAME=FORMULA\", such as --new \"log_dose=log(dose)\"" }
         Guess { flags: ["alpha", "confidence", "conf", "ci", "conflevel"], commands: move tested, to: "--level 0.95, which goes with a limit of 0.05 for p" }
         Guess { flags: ["filter", "subset", "query", "rows"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--where \"COLUMN=VALUE\"" }
         Guess { flags: ["fill", "fillna", "fillmissing", "impute", "na", "navalue", "default"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--missing COLUMN=VALUE, when that is what empty cells mean" }
@@ -54,7 +60,8 @@ priv fn guesses() -> Vec<Guess> {
 }
 
 /// Names of tests and of commands of other programs, and the command here.
-priv const COMMANDS_ELSEWHERE: [(str, str); 18] = [
+priv const COMMANDS_ELSEWHERE: [(str, str); 19] = [
+    ("goodnessoffit gof chisqgof", "bstats proportion with --against \"NAME=0.7,NAME=0.3\""),
     ("cluster clusters clustering kmeans gmm mclust gaussianmixture bimodal modes peaks", "bstats mixture"),
     ("ttest welch anova aov oneway mannwhitney wilcoxon kruskal kruskalwallis groups", "bstats compare"), ("pairedttest signedrank mcnemar", "bstats paired"), ("friedman", "bstats repeated"), ("tost equivalence", "bstats compare with --margin")
     ("bayes bayesian bayesfactor posterior", "bstats compare with --bayes, or `paired`, `mean`, `proportion`, `relate` and `fit`"), ("chisq chisquare chisquared chi2 fisher contingency", "bstats crosstab"), ("correlation correlate corr cor pearson spearman", "bstats relate"), ("shapiro normality levene", "bstats check"), ("summary summarize summarise stats head info", "bstats describe")

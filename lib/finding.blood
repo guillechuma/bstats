@@ -24,7 +24,7 @@ pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, Proportio
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, Gamma, Binomial, QuasiBinomial, OrderedLogistic, Multinomial, PetersonHarrell, @std.Json(rename: "mcnemar") McNemar, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau, KenwardRoger, MixedLogistic, MixedPoisson, MixedQuasiPoisson, MixedBinomial, MixedQuasiBinomial, Koopman }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, FarringtonManning, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, GoodnessOfFit, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, Gamma, Binomial, QuasiBinomial, OrderedLogistic, Multinomial, PetersonHarrell, @std.Json(rename: "mcnemar") McNemar, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau, KenwardRoger, MixedLogistic, MixedPoisson, MixedQuasiPoisson, MixedBinomial, MixedQuasiBinomial, Koopman }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 /// In JSON it is its name with its size, such as `{"hedges_g":0.52}`.
@@ -55,6 +55,8 @@ pub enum Effect {
     EpsilonSquared(f64)
     /// How strongly two sets of categories go together, from 0 to 1.
     CramersV(f64)
+    /// How far counts are from the proportions they were expected to have. 0 is exactly as expected, and there is no highest value.
+    CohensW(f64)
     /// The share of the variation inside subjects that time accounts for. A little too high for few subjects.
     PartialEtaSquared(f64)
     /// How much subjects agree on the order of the times, from 0 to 1.
@@ -75,6 +77,7 @@ pub fn Effect.named(e: Effect) -> (str, f64) {
         .PartialOmegaSquared(x) => ("partial_omega_squared", x)
         .EpsilonSquared(x) => ("epsilon_squared", x)
         .CramersV(x) => ("cramers_v", x)
+        .CohensW(x) => ("cohens_w", x)
         .PartialEtaSquared(x) => ("partial_eta_squared", x)
         .KendallsW(x) => ("kendalls_w", x)
     }
@@ -82,7 +85,7 @@ pub fn Effect.named(e: Effect) -> (str, f64) {
 
 /// The effect with a name that [[Effect.named]] gives.
 priv fn effect_named(name: str, x: f64) -> Option<Effect> {
-    for e in [Effect.HedgesG(x), .Superiority(x), .RSquared(x), .PartialRSquared(x), .McFaddenRSquared(x), .DevianceRSquared(x), .EventRSquared(x), .OmegaSquared(x), .PartialOmegaSquared(x), .EpsilonSquared(x), .CramersV(x), .PartialEtaSquared(x), .KendallsW(x)] {
+    for e in [Effect.HedgesG(x), .Superiority(x), .RSquared(x), .PartialRSquared(x), .McFaddenRSquared(x), .DevianceRSquared(x), .EventRSquared(x), .OmegaSquared(x), .PartialOmegaSquared(x), .EpsilonSquared(x), .CramersV(x), .CohensW(x), .PartialEtaSquared(x), .KendallsW(x)] {
         if e.named().0 == name { return .Some(e) }
     }
     .None

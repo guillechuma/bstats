@@ -7,7 +7,7 @@ struct Out { id: str, keys: Vec<str>, values: Vec<Option<f64>>, errors: Vec<str>
 
 fn Out.put(mut o: Out, k: str, v: f64) { o.keys.push(k.clone()); o.values.push(if v.is_finite() { .Some(v) } else { .None }) }
 fn effect_of(e: bstats.Effect) -> f64 {
-    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
+    match e { .HedgesG(x) | .Superiority(x) | .RSquared(x) | .EventRSquared(x) | .McFaddenRSquared(x) | .DevianceRSquared(x) | .PartialRSquared(x) | .OmegaSquared(x) | .PartialOmegaSquared(x) | .EpsilonSquared(x) | .CramersV(x) | .CohensW(x) | .PartialEtaSquared(x) | .KendallsW(x) => x }
 }
 fn Out.finding(mut o: Out, k: str, r: Result<bstats.Finding, bstats.Error>) {
     match r {
@@ -199,6 +199,7 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
             if c.counts[1][0] > 0 { o.finding("times", try bstats.proportion_ratio_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t)) }
         }
+        "apart" => o.finding("apart", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], bstats.TestOptions { against: c.against, ..t }))
         "change" => o.finding("change", try bstats.proportion_change_test(c.counts[0][0], c.counts[0][1], c.counts[0][2], t))
         "shape" => {
             let f = bstats.shapiro_wilk_test(c.a)?
@@ -562,6 +563,11 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             let x = bstats.Crosstab.from_counts(c.counts.clone())?
             o.overall("chi", .Ok(bstats.chi_squared_test(x)))
             for i in 0..x.rows() { for j in 0..x.columns() { o.put("expected$i$j", x.expected(i, j)); o.put("residual$i$j", x.residual(i, j)) } }
+        }
+        "known" => {
+            let x = bstats.KnownProportions.from_counts(c.counts[0].clone(), c.a)?
+            o.overall("fit", .Ok(bstats.goodness_of_fit_test(x)))
+            for i in 0..x.kinds() { o.put("expected$i", x.expected(i)); o.put("residual$i", x.residual(i)) }
         }
         "fisher" => o.finding("fisher", try bstats.fisher_test(bstats.TwoByTwo { a: c.counts[0][0], b: c.counts[0][1], c: c.counts[1][0], d: c.counts[1][1] }, t))
         "adjust" => {

@@ -154,6 +154,17 @@ def run(c):
             for i in range(m.shape[0]):
                 for j in range(m.shape[1]): o[f"scipy|expected{i}{j}"]=float(r.expected_freq[i,j]); o[f"statsmodels|residual{i}{j}"]=float(T[i,j])
         go(d)
+    elif k=="known":
+        def d():
+            n=np.array(c["counts"][0]); e=n.sum()*a/math.fsum(a); r=stats.chisquare(n,e); put("scipy",fit__stat=r.statistic,fit__p=r.pvalue,**{f"expected{i}":v for i,v in enumerate(e)})
+            put("statsmodels",fit__effect=sm.stats.gof.chisquare_effectsize(a/math.fsum(a),n/n.sum(),correction=None))
+        go(d)
+    elif k=="apart":
+        def d():
+            (h,n),(g,m)=c["counts"]
+            # Not its test: score_test_proportions_2indep (0.15.0) has a count where the paper has a group size, and its proportions are not the likeliest. gsDesign has it right.
+            if t=="two-sided": lo,hi=smp.confint_proportions_2indep(h,n,g,m,method="newcomb",compare="diff",alpha=1-lv); put("statsmodels",apart__low=lo,apart__high=hi)
+        go(d)
     elif k=="fisher":
         def d():
             m=c["counts"]; put("scipy",fisher__p=stats.fisher_exact(m,alternative=t).pvalue); r=stats.contingency.odds_ratio(m); ci=r.confidence_interval(lv,alternative=t); put("scipy (search)",fisher__value=r.statistic,fisher__low=ci.low,fisher__high=ci.high)

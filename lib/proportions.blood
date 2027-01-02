@@ -64,9 +64,12 @@ priv fn as_unlikely(d: dist.Binomial, k: u64) -> f64 {
 }
 
 /// The first proportion minus the second. The interval is Newcombe's, made from the two Wilson intervals. The
-/// p-value takes the proportions to be equal, so `against` has to stay 0.
+/// p-value comes from the likeliest proportions that differ by exactly `against` (Farrington and Manning, 1990). For 0 that is
+/// one proportion for both, as in the usual test.
+///
+///     bstats.proportion_difference_test(958, 1000, 899, 1000, against: 0.03)?.p
 pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
-    if o.against != 0.0 { fail .OutOfRange { name: "against", value: o.against, low: 0.0, high: 0.0 } }
+    if !(o.against > -1.0 && o.against < 1.0) { fail .OutOfRange { name: "against", value: o.against, low: -1.0, high: 1.0 } }
     check_many(n_b)?
     let a = wilson_interval(hits_a, n_a, o)?
     let (na, nb) = (n_a.to_f64(), n_b.to_f64())
@@ -77,9 +80,27 @@ pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, 
     let b = wilson_interval(hits_b, n_b, TestOptions { tail: match o.tail { .Less => .Greater, .Greater => .Less, .TwoSided => .TwoSided }, ..o })?
     let low = if left > 0.0 { value - std.f64.hypot(pa - a.low, b.high - pb) } else { -1.0 }
     let high = if right > 0.0 { value + std.f64.hypot(a.high - pa, pb - b.low) } else { 1.0 }
-    let (statistic, p) = same_proportion(hits_a, n_a, hits_b, n_b, o.tail)
+    let (statistic, p) = if o.against == 0.0 { same_proportion(hits_a, n_a, hits_b, n_b, o.tail) } else {
+        // The other way around for a negative one, so that the smaller proportion keeps its digits.
+        let z = if o.against > 0.0 { difference_score(hits_a, n_a, hits_b, n_b, o.against) } else { -difference_score(hits_b, n_b, hits_a, n_a, -o.against) }
+        (z, dist.p_value(dist.Normal {}, z, o.tail))
+    }
     let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
-    Judgement { estimate, p, statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
+    Judgement { estimate, p, statistic }.finding(if o.against == 0.0 { .TwoProportionZ } else { .FarringtonManning }, .ProportionDifference, o, .None, .None, n_a + n_b)
+}
+
+/// How many standard errors the first proportion minus the second is above `d`, if that is the true difference. `d` is between 0 and 1.
+priv fn difference_score(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, d: f64) -> f64 {
+    let (a, na, b, nb) = (hits_a.to_f64(), n_a.to_f64(), hits_b.to_f64(), n_b.to_f64())
+    let far = a / na - b / nb - d
+    if far == 0.0 { return 0.0 }
+    // The likeliest second proportion if the first is `d` higher: where the slope of the log-likelihood, here times what it is divided by, turns negative.
+    let second = crossing(0.0, 1.0 - d) { p => {
+        let (q, left, over) = (p + d, 1.0 - p, 1.0 - p - d)
+        (na - a) * p * left * q - a * p * left * over + (nb - b) * p * q * over - b * left * q * over
+    } }
+    let first = second + d
+    far / (first * (1.0 - first).max(0.0) / na + second * (1.0 - second) / nb).sqrt()
 }
 
 /// How many standard errors two proportions are apart if there is only one, and how surprising that is.

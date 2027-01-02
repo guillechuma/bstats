@@ -13,7 +13,7 @@ priv fn mean_prior(bayes: bool, given_prior: Option<str>, compared: bool) -> bst
 }
 
 /// The prior for a proportion, and what else `proportion --bayes` can't go with.
-priv fn proportion_prior(a: ProportionArgs) -> bstats.dist.Beta fails { Problem } {
+priv fn proportion_prior(a: ProportionArgs, against: Option<f64>) -> bstats.dist.Beta fails { Problem } {
     needs_bayes(a.bayes, a.prior)?
     let flat = bstats.dist.Beta { a: 1.0, b: 1.0 }
     if !a.bayes {
@@ -22,10 +22,10 @@ priv fn proportion_prior(a: ProportionArgs) -> bstats.dist.Beta fails { Problem 
     }
     check_beliefs(a.tail, a.level)?
     if !(a.adjust is .Holm) { fail Problem { code: "conflicting_options", at: "--adjust", message: "--bayes has no p-values to correct", suggest: "leave out one of them" } }
-    if a.against is .Some(p) && !(p > 0.0 && p < 1.0) { fail Problem { code: "out_of_range", at: "--against", message: "with --bayes, ${given(p)} has to be between 0 and 1, and not 0 or 1 itself", suggest: "--against 0.5" } }
+    if against is .Some(p) && !(p > 0.0 && p < 1.0) { fail Problem { code: "out_of_range", at: "--against", message: "with --bayes, ${given(p)} has to be between 0 and 1, and not 0 or 1 itself", suggest: "--against 0.5" } }
     if a.margin is .Some(m) {
         if !(m > 0.0 && m < 1.0) { fail Problem { code: "out_of_range", at: "--margin", message: "${given(m)} has to be between 0 and 1", suggest: "--margin 0.05 for 5 percentage points" } }
-        if a.against is .None && a.by is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the proportion should be the same as", suggest: "--against 0.5, or --by to compare groups" } }
+        if against is .None && a.by is .None { fail Problem { code: "missing_option", at: "--against", message: "say what the proportion should be the same as", suggest: "--against 0.5, or --by to compare groups" } }
     }
     let text = a.prior ?? return flat
     if squash(text) == "flat" { return flat }
@@ -161,14 +161,14 @@ priv fn note_clumps(mut r: Report, y: str, counts: [f64], means: [f64], groups: 
 }
 
 /// The proportions of one or more groups, and every difference between two of them.
-priv fn believed(move r: Report, a: ProportionArgs, what: str, prior: bstats.dist.Beta, spoken_names: Vec<str>, names: Vec<str>, counts: Vec<(u64, u64)>) -> Report fails { Problem } {
+priv fn believed(move r: Report, a: ProportionArgs, against: Option<f64>, what: str, prior: bstats.dist.Beta, spoken_names: Vec<str>, names: Vec<str>, counts: Vec<(u64, u64)>) -> Report fails { Problem } {
     let alone = a.by is .None
     for i in 0..counts.len() {
         let (h, n) = counts[i]
-        let priors = with_others(prior, a.against)
-        let found: Vec<bstats.Posterior> = try { [bstats.proportion_posterior(h, n, bstats.ProportionBeliefs { prior: p, level: a.level, against: a.against, margin: if alone { a.margin } else { .None } })? for p in priors] } catch { e => fail explained(e, "--is") }
+        let priors = with_others(prior, against)
+        let found: Vec<bstats.Posterior> = try { [bstats.proportion_posterior(h, n, bstats.ProportionBeliefs { prior: p, level: a.level, against, margin: if alone { a.margin } else { .None } })? for p in priors] } catch { e => fail explained(e, "--is") }
         let says = "Proportion of $what${if names[i] != "" { " in ${spoken_names[i]}" } else { "" }}, $h of $n"
-        r.posteriors.push(Belief.of(found[0], About { what: says, a: names[i].clone(), compared: a.against is .Some(_) }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
+        r.posteriors.push(Belief.of(found[0], About { what: says, a: names[i].clone(), compared: against is .Some(_) }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
     }
     for i in 0..counts.len() { for j in i + 1..counts.len() {
         let ((h, n), (k, m)) = (counts[i], counts[j])
