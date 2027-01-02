@@ -127,6 +127,7 @@ pub enum Bstats {
     /// Explain how to use bstats and which method to choose. Agents should start with `bstats guide quick`.
     Guide {
         @cli.Command(positional: true, value_name: "TOPIC", help: "Read the start, or choose a topic. all has everything", default: "quick") topic: Topic
+        @cli.Command(help: "Print text, which it does anyway") text: bool
     }
 }
 
@@ -541,7 +542,7 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.tasks.Tasks, std.sy
     let (file, missing, new, conditions): (str, Vec<str>, Vec<str>, Vec<str>) = match args {
         .Adjust(a) => return adjusted(a, json)?
         .Dist(a) => return look_up(a, json)?
-        .Guide { topic } => return guide(topic)
+        .Guide { topic, .. } => return guide(topic)
         .Power(a) => { let r = power(a)?; return if json { std.json.encode(r) } else { r.to_text() } }
         .Describe(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())
         .Compare(a) => (a.file.clone(), a.missing.clone(), a.new.clone(), a.r#where.clone())

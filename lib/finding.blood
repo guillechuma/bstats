@@ -24,7 +24,7 @@ pub enum Measure { Mean, MeanDifference, MedianDifference, Proportion, Proportio
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, TwoProportionZ, FarringtonManning, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, GoodnessOfFit, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, Gamma, Binomial, QuasiBinomial, OrderedLogistic, Multinomial, PetersonHarrell, @std.Json(rename: "mcnemar") McNemar, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau, KenwardRoger, MixedLogistic, MixedPoisson, MixedQuasiPoisson, MixedBinomial, MixedQuasiBinomial, Koopman }
+pub enum Method { OneSampleT, PairedT, WelchT, PooledT, MannWhitneyExact, MannWhitneyNormal, WilcoxonExact, WilcoxonNormal, BinomialExact, Wilson, TwoProportionZ, FarringtonManning, Pearson, Spearman, LeastSquares, WelchAnova, PooledAnova, KruskalWallis, ChiSquared, GoodnessOfFit, FisherExact, RepeatedAnova, Friedman, WelchContrast, PooledContrast, WelchTwoWay, PooledTwoWay, SpearmanExact, Logistic, Poisson, QuasiPoisson, NegativeBinomial, Gamma, Binomial, QuasiBinomial, OrderedLogistic, Multinomial, PetersonHarrell, @std.Json(rename: "mcnemar") McNemar, ShapiroWilk, Levene, LogRank, Cox, RestrictedMean, GrambschTherneau, KenwardRoger, MixedLogistic, MixedPoisson, MixedQuasiPoisson, MixedBinomial, MixedQuasiBinomial, Koopman }
 
 /// The size of a difference or relation in terms that don't depend on the unit.
 /// In JSON it is its name with its size, such as `{"hedges_g":0.52}`.

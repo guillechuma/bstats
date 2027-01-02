@@ -37,7 +37,7 @@ Some of these are what most programs do, and some are not. The simulations are o
 
 | `--new` has arithmetic and a few functions, and no more | Ratios, sums and logarithms are what questions about data needed, and writing another file for them leaves no trace in the answer. Where a result is no number, such as the log of 0, the row is missing and a note says why |
 | A name in a formula is the longest column that fits, and an error when a shorter one does too | `a-b` can be a column, or one minus another. Guessing would give an answer to another question |
-| A carriage return in the middle of a line is an error | Some readers end a row there and some don't, so cells could go to the wrong column without a word |
+| A carriage return in the middle of a line is an error, unless no line ends in another way | Some readers end a row there and some don't, so cells could go to the wrong column without a word |
 
 ### Comparing groups and numbers
 

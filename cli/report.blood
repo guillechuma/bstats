@@ -134,7 +134,8 @@ priv fn tested(f: bstats.Finding) -> Told {
 }
 
 priv fn only_estimated(f: bstats.Finding) -> Told {
-    Told { p: .None, against: .None, tail: if f.tail is .TwoSided { .None } else { .Some(f.tail) }, statistic: .None, df: .None, effect: .None, ..tested(f) }
+    // The test is left out with the p-value, and the interval has a method of its own.
+    Told { method: if f.method is .BinomialExact { .Wilson } else { f.method }, p: .None, against: .None, tail: if f.tail is .TwoSided { .None } else { .Some(f.tail) }, statistic: .None, df: .None, effect: .None, ..tested(f) }
 }
 
 /// Whether the true value is within `margin` of what is tested against.
@@ -466,7 +467,8 @@ priv fn known_as(m: bstats.Method, with_p: bool) -> str {
         .MannWhitneyNormal => "Mann-Whitney U test"
         .WilcoxonExact => "exact Wilcoxon signed-rank test"
         .WilcoxonNormal => "Wilcoxon signed-rank test"
-        .BinomialExact => if with_p { "exact binomial test with Wilson's interval" } else { "Wilson's interval" }
+        .BinomialExact => "exact binomial test with Wilson's interval"
+        .Wilson => "Wilson's interval"
         .FarringtonManning => "Farrington and Manning's score test with Newcombe's interval, and Koopman's for the ratio"
         .TwoProportionZ => "two-proportion z-test with Newcombe's interval, and Koopman's for the ratio"
         .Koopman => "two-proportion z-test with Koopman's interval"

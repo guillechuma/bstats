@@ -48,13 +48,14 @@ pub fn Table.parse(data: [u8]) -> Table fails { Problem } {
         let wide = data.len() > 1 && ((data[0] == 0xff && data[1] == 0xfe) || (data[0] == 0xfe && data[1] == 0xff))
         fail Problem { code: "not_utf8", message: if wide { "the file is UTF-16, and this reads UTF-8" } else { "line $line has letters that are not UTF-8" }, suggest: "save it as UTF-8, or: iconv -f ${if wide { "UTF-16" } else { "WINDOWS-1252" }} -t UTF-8 FILE | bstats COMMAND -" }
     } }
-    // Old programs for the Mac end lines like this, which would make all of the file its header.
-    if std.bytes.find_byte_opt(data, '\n') is .None && std.bytes.find_byte_opt(data, '\r') is .Some(_) { fail Problem { code: "unreadable_data", message: "the lines end in a carriage return without a line feed", suggest: "tr '\\r' '\\n' < FILE | bstats COMMAND -" } }
-    if stray_return(data) is .Some(line) { fail Problem { code: "unreadable_data", message: "line $line has a carriage return in the middle, and there is no telling whether a row ends there", suggest: "`tr -d '\\r' < FILE | bstats COMMAND -` if it doesn't, which is common after adding a column to a file from Windows, or `tr '\\r' '\\n'` if it does" } }
+    let (feeds, stray) = line_ends(data)
+    if stray is .Some(line) && feeds { fail Problem { code: "unreadable_data", message: "line $line has a carriage return in the middle, and there is no telling whether a row ends there", suggest: "`tr -d '\\r' < FILE | bstats COMMAND -` if it doesn't, which is common after adding a column to a file from Windows, or `tr '\\r' '\\n'` if it does" } }
     let options = csv.Options { delimiter: delimiter_of(data) }
     let cursor = csv.Cursor.new(csv.bom_len(data), 1)
     let spans: Vec<csv.FieldSpan> = []
     let table = Table { names: [], rows: 0, cells: [] }
+    // Old programs for the Mac end every line like this. Nothing else can be meant when all of them do.
+    if stray is .Some(_) { table.made.push(Problem { code: "old_line_ends", message: "the lines of this file end in a carriage return alone, as in files from old programs for the Mac, and each was taken as the end of a row" }) }
     let blank: u64 = 0
     let (line, next): (u64, u64) = (1, 1)
     while next_row(mut cursor, data, options, mut spans)? is .Some(row) {
@@ -98,15 +99,17 @@ priv fn next_row(mut cursor: csv.Cursor, data: [u8], options: csv.Options, mut s
     }
 }
 
-/// The line with a carriage return that neither ends it nor is inside quotes. A reader takes it for the end of a row, and then cells go to the wrong one.
-priv fn stray_return(data: [u8]) -> Option<u64> {
-    let (line, quoted): (u64, bool) = (1, false)
+/// Whether any line ends in a line feed, and the first line with a carriage return that is neither before one nor inside quotes. With both, there is no
+/// telling where rows end: a reader that guesses puts cells in the wrong one.
+priv fn line_ends(data: [u8]) -> (bool, Option<u64>) {
+    let (line, quoted, feeds): (u64, bool, bool) = (1, false, false)
+    let stray: Option<u64> = .None
     for i in 0..data.len() {
         if data[i] == '"' { quoted = !quoted }
-        if data[i] == '\n' { line += 1 }
-        if data[i] == '\r' && !quoted && i + 1 < data.len() && data[i + 1] != '\n' && data[i + 1] != '\r' { return .Some(line) }
+        if data[i] == '\n' { line += 1; if !quoted { feeds = true } }
+        if data[i] == '\r' && !quoted && stray is .None && i + 1 < data.len() && data[i + 1] != '\n' && data[i + 1] != '\r' { stray = .Some(line) }
     }
-    .None
+    (feeds, stray)
 }
 
 priv fn delimiter_of(data: [u8]) -> u8 {
@@ -115,7 +118,7 @@ priv fn delimiter_of(data: [u8]) -> u8 {
     for b in data {
         if b == '"' { quoted = !quoted }
         if quoted { continue }
-        if b == '\n' { break }
+        if b == '\n' || b == '\r' { break }
         if b == '\t' { tabs += 1 } else if b == ',' { commas += 1 } else if b == ';' { semicolons += 1 }
     }
     if tabs > commas && tabs >= semicolons { '\t' } else if semicolons > commas { ';' } else { ',' }
