@@ -14,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 import mpmath, numpy as np, pandas as pd
 from scipy import stats
-from assumptions import change, levene, shapiro
+from assumptions import change, koopman, levene, shapiro
 from likelihood import Trials, binomial, clumped, gamma, logistic, poisson
 import bayes, survival
 from mixture import mixture
@@ -190,7 +190,7 @@ def share(hits, n, against, tail):
 def shares(h1, n1, h2, n2):
     z, p = proportions_ztest([h1, h2], [n1, n2])
     ci = confint_proportions_2indep(h1, n1, h2, n2, method="newcomb")
-    return {"hits": [h1, h2], "n": [n1, n2], "want": want(h1 / n1 - h2 / n2, ci, p, z)}
+    return {"hits": [h1, h2], "n": [n1, n2], "want": want(h1 / n1 - h2 / n2, ci, p, z), "ratio": want(h1 / n1 / (h2 / n2), koopman(h1, n1, h2, n2, "two_sided", 0.95).values(), p, z)}
 
 
 def exact_f(groups, equal):
@@ -420,7 +420,7 @@ data = {
         pairs("ties greater", x, [v + round(r.gauss(0.4, 1)) for v in x], "greater"),
     ],
     "shares": [share(h, n, p, t) for h, n, p, t in ((7, 10, 0.5, "two_sided"), (0, 12, 0.2, "two_sided"), (3, 15, 0.1, "greater"), (40, 200, 0.27, "less"), (560, 1000, 0.5, "two_sided"), (12, 12, 0.9, "two_sided"), (2, 40, 0.15, "two_sided"))],
-    "two_shares": [shares(30, 100, 45, 110), shares(1, 20, 9, 22), shares(0, 15, 5, 15)],
+    "two_shares": [shares(30, 100, 45, 110), shares(1, 20, 9, 22), shares(0, 15, 5, 15), shares(36, 40, 16, 80)],
     "several": [
         several("three", draw(8, 5, 1), draw(12, 6, 2), draw(10, 7, 1)),
         several("two", draw(9, 5, 1), draw(14, 6, 3)),

@@ -195,7 +195,10 @@ fn work(c: Case, mut o: Out) fails { bstats.Error } {
             o.put("next.high", n.interval.high)
         }
         "prop" => o.finding("prop", try bstats.proportion_test(c.counts[0][0], c.counts[0][1], c.against, t))
-        "props" => o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+        "props" => {
+            o.finding("props", try bstats.proportion_difference_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t))
+            if c.counts[1][0] > 0 { o.finding("times", try bstats.proportion_ratio_test(c.counts[0][0], c.counts[0][1], c.counts[1][0], c.counts[1][1], t)) }
+        }
         "change" => o.finding("change", try bstats.proportion_change_test(c.counts[0][0], c.counts[0][1], c.counts[0][2], t))
         "shape" => {
             let f = bstats.shapiro_wilk_test(c.a)?

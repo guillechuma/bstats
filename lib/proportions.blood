@@ -72,17 +72,67 @@ pub fn proportion_difference_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, 
     let (na, nb) = (n_a.to_f64(), n_b.to_f64())
     let (pa, pb) = (hits_a.to_f64() / na, hits_b.to_f64() / nb)
     let value = pa - pb
-    let whole = (hits_a + hits_b).to_f64() / (na + nb)
-    let error = (whole * (1.0 - whole) * (1.0 / na + 1.0 / nb)).sqrt()
     let (left, right) = o.outside()
     // The low end is a's low minus b's high, so b's interval has to be open on the other side.
     let b = wilson_interval(hits_b, n_b, TestOptions { tail: match o.tail { .Less => .Greater, .Greater => .Less, .TwoSided => .TwoSided }, ..o })?
     let low = if left > 0.0 { value - std.f64.hypot(pa - a.low, b.high - pb) } else { -1.0 }
     let high = if right > 0.0 { value + std.f64.hypot(a.high - pa, pb - b.low) } else { 1.0 }
-    // None at all or all of them in both groups: no data could show less of a difference.
-    let (statistic, p) = if error > 0.0 { (value / error, dist.p_value(dist.Normal {}, value / error, o.tail)) } else { (0.0f64, 1.0f64) }
+    let (statistic, p) = same_proportion(hits_a, n_a, hits_b, n_b, o.tail)
     let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
     Judgement { estimate, p, statistic }.finding(.TwoProportionZ, .ProportionDifference, o, .None, .None, n_a + n_b)
+}
+
+/// How many standard errors two proportions are apart if there is only one, and how surprising that is.
+priv fn same_proportion(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, tail: dist.Tail) -> (f64, f64) {
+    let (na, nb) = (n_a.to_f64(), n_b.to_f64())
+    let whole = (hits_a + hits_b).to_f64() / (na + nb)
+    let error = (whole * (1.0 - whole) * (1.0 / na + 1.0 / nb)).sqrt()
+    // None at all or all of them in both groups: no data could show less of a difference.
+    if !(error > 0.0) { return (0.0, 1.0) }
+    let z = (hits_a.to_f64() / na - hits_b.to_f64() / nb) / error
+    (z, dist.p_value(dist.Normal {}, z, tail))
+}
+
+/// The first proportion divided by the second, which is the risk ratio when it is about something bad. The p-value is the one of
+/// [[proportion_difference_test]], and the interval is Koopman's: all ratios that the same test, with that ratio in the place of 1, would not
+/// reject. So it leaves out 1 exactly when p is below what is left. `against` is 1 and has to stay so. Fails when there are no hits in the second group, because no
+/// number of times none is some.
+///
+///     bstats.proportion_ratio_test(22, 117, 42, 116)?.estimate.value
+pub fn proportion_ratio_test(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, o: TestOptions = TestOptions {}) -> Finding fails { Error } {
+    if o.against != 0.0 && o.against != 1.0 { fail .OutOfRange { name: "against", value: o.against, low: 1.0, high: 1.0 } }
+    check_share("level", o.level)?
+    check_hits(hits_a, n_a)?
+    check_hits(hits_b, n_b)?
+    if hits_b == 0 { fail .OutOfRange { name: "hits_b", value: 0.0, low: 1.0, high: n_b.to_f64() } }
+    let (left, right) = o.outside()
+    let low = if left > 0.0 && hits_a > 0 { ratio_end(hits_a, n_a, hits_b, n_b, dist.Normal {}.upper_quantile(left)) } else { 0.0 }
+    let high = if right > 0.0 { ratio_end(hits_a, n_a, hits_b, n_b, dist.Normal {}.quantile(right)) } else { std.f64.INFINITY }
+    let (statistic, p) = same_proportion(hits_a, n_a, hits_b, n_b, o.tail)
+    let value = (hits_a.to_f64() / n_a.to_f64()) / (hits_b.to_f64() / n_b.to_f64())
+    let estimate = Estimate { value, error: .None, interval: Interval { low, high, level: o.level } }
+    Judgement { estimate, p, statistic }.finding(.Koopman, .ProportionRatio, TestOptions { against: 1.0, ..o }, .None, .None, n_a + n_b)
+}
+
+/// The log of a ratio that is further away than any two counts can show.
+priv const FAR: f64 = 150.0
+
+/// The ratio that the data is `z` standard errors above. On a log scale, so that small ones have as many digits as large ones.
+priv fn ratio_end(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, z: f64) -> f64 {
+    crossing(-FAR, FAR) { log => z - ratio_score(hits_a, n_a, hits_b, n_b, log.exp()) }.exp()
+}
+
+/// How many standard errors the first proportion is above `ratio` times the second, if that is the true ratio.
+priv fn ratio_score(hits_a: u64, n_a: u64, hits_b: u64, n_b: u64, ratio: f64) -> f64 {
+    let (a, na, b, nb) = (hits_a.to_f64(), n_a.to_f64(), hits_b.to_f64(), n_b.to_f64())
+    let far = a / na - ratio * (b / nb)
+    if far == 0.0 { return 0.0 }
+    // The likeliest second proportion if the first is `ratio` times as high solves a quadratic equation.
+    let half = 0.5 * (ratio * (na + b) + a + nb)
+    let product = ratio * (na + nb) * (a + b)
+    let second = (a + b) / (half + (half * half - product).max(0.0).sqrt())
+    let first = (ratio * second).min(1.0)
+    far / (first * (1.0 - first) / na + ratio * ratio * second * (1.0 - second).max(0.0) / nb).sqrt()
 }
 
 /// How much a proportion changed when the same `n` subjects answered twice: `gained` went from no to yes, and `lost`

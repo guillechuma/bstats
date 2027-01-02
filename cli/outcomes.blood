@@ -10,8 +10,10 @@ priv fn hits(t: Table, column: u64, yes: str) -> Vec<Option<f64>> {
 /// The problem that no cell has the text for a yes.
 priv fn not_there(t: Table, column: u64, yes: str) -> Problem {
     let seen: Vec<str> = [c.value.clone() for c in words(t, column).common]
-    let near = closest(yes, seen)
-    Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `${t.names[column]}`. The most common values are ${listed(seen)}", suggest: if near != "" { "--is ${word(near)}" } else { "" } }
+    let (near, name) = (closest(yes, seen), t.names[column].clone())
+    // A limit or several values are a condition, which goes where the column does.
+    let condition = if SIGNS.any({ s => yes.trim_start().starts_with(s.0) }) { "$name${yes.trim()}" } else if values_in(yes, t, column) is .Some(ways) { std.text.join(["$name=$v" for v in ways], " or ") } else { "" }
+    Problem { code: "value_not_found", at: "--is", message: "no row has `$yes` in `$name`. The most common values are ${listed(seen)}", suggest: if condition != "" { "${quoted(condition)} in the place of ${word(name)}, with --is yes" } else if near != "" { "--is ${word(near)}" } else { "" } }
 }
 
 /// The numbers of a column. When it has two words instead, the problem suggests `--is`, which is `to` do what.

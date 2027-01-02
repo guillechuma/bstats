@@ -14,7 +14,7 @@ import mixed as levels
 from alike import solved
 from categories import categories, separated
 from settle import is_end
-from assumptions import shapiro, levene, change
+from assumptions import shapiro, levene, change, koopman
 from scipy.optimize import linprog
 from scipy import stats
 m.mp.dps=50
@@ -102,6 +102,7 @@ def assumed(c):
     # The SmLs files have 13 digits and equal distances, which are only equal as written. bstats takes them as equal too.
     if c["kind"]=="shape": return dict(zip(("shape.w","shape.p"),shapiro(c["a"])))
     if c["kind"]=="several": f=levene(c["groups"],*[lambda v:F(repr(v))]*("NIST SmLs" in c["id"])); p=welch(c["groups"]); return {**(dict(zip(("levene.stat","levene.p","levene.effect"),f)) if f else {}),**({"welch.p":p} if p is not None else {})}
+    if c["kind"]=="props": (h,n),(g,k)=c["counts"]; return {"times."+e:v for e,v in koopman(h,n,g,k,c["tail"],c["level"]).items()} if g else {}
     return {"change."+k:v for k,v in change(*c["counts"][0],c["tail"],c["level"]).items()}
 def welch(groups):
     # For the numbers as they are stored. On NIST's hardest sets the libraries have no digit of it.
@@ -175,7 +176,7 @@ moved=[c for c in C.values() if c["kind"] in("logit","trials","picks") and any(k
 watched=[c for c in C.values() if c["kind"]=="waits"]; curves=pool.map(waited,watched,chunksize=2); hazards=[c for c in C.values() if c["kind"]=="hazards"]; orders=pool.map(ordered,hazards,chunksize=2)
 layers=[c for c in C.values() if c["kind"]=="strata"]; inside=pool.map(stratified,layers,chunksize=4); shapes=[c for c in C.values() if c["kind"]=="density"]; smoothed=pool.map(smooth,shapes,chunksize=4)
 believed=[c for c in C.values() if c["kind"] in("beliefs","parts","relations","slopes","rates")]; posteriors=pool.map(belief,believed,chunksize=2)
-others=[c for c in C.values() if c["kind"] in("shape","several","change")]; assumptions=pool.map(assumed,others,chunksize=4)
+others=[c for c in C.values() if c["kind"] in("shape","several","change","props")]; assumptions=pool.map(assumed,others,chunksize=4)
 def judge(i,k,truth): out[i]["exact|"+k]=float(m.mpf(truth.numerator)/truth.denominator if isinstance(truth,F) else truth)
 root=lambda f: m.sqrt(m.mpf(f.numerator)/f.denominator)
 over_root=lambda v,f: float(m.mpf(v.numerator)/v.denominator/root(f))

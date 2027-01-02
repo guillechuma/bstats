@@ -70,6 +70,12 @@ def run(c):
         def d():
             (h,n),(g,m)=c["counts"]; z,p=smp.proportions_ztest([h,g],[n,m],alternative=S[c["tail"]]); put("statsmodels",props__p=p,props__stat=z)
             if t=="two-sided": lo,hi=smp.confint_proportions_2indep(h,n,g,m,method="newcomb",compare="diff",alpha=1-lv); put("statsmodels",props__low=lo,props__high=hi)
+            if g:
+                # A one-sided interval leaves out twice as much on two sides, and one of those.
+                lo,hi=smp.confint_proportions_2indep(h,n,g,m,method="score",compare="ratio",correction=False,alpha=(1-lv)*(1 if t=="two-sided" else 2)); put("statsmodels",times__value=h/n/(g/m),times__p=p,times__stat=z)
+                # Its search can stop at a wrong place, such as 0.64 for an end at 0.12.
+                if t!="less": put("statsmodels (search)",times__low=lo)
+                if t!="greater": put("statsmodels (search)",times__high=hi)
         go(d)
     elif k=="logit" and mine[c["id"]]:
         def lg():

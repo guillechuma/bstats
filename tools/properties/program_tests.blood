@@ -3,7 +3,8 @@ namespace properties
 
 priv const CELLS: [str; 26] = ["", "NA", "0", "1", "2", "3", "1", "2", "0.1", "0.3", "-4", "5.5", "7", "1e9", "1e200", "-1e200", "1e-200", "yes", "no", "yes", "a, b", "inf", "é", "12x", "\u{1B}[31mred", "tab\tbed"]
 
-priv const COMMANDS: [str; 96] = [
+priv const COMMANDS: [str; 102] = [
+    "proportion f.csv --value a>2 --is yes --by g", "compare f.csv --value a --by c>=3", "fit f.csv --y b>2 --is yes --x a --x c<3", "survival f.csv --wait a --event b=1 --is yes --by c>2", "fit f.csv --y a --x c --subject g,d", "fit f.csv --y a --x c --subject g,d --subject d"
     "describe f.csv --column a --by g --by b --histogram"
     "fit f.csv --y a --x c --x g --x d --interaction g,c,d", "fit f.csv --y a --x c --x g --x d --interaction g,c --interaction g,d --at c=1,g=x,d=2", "fit f.csv --y b --is 1 --x c --x g --x d --interaction c,g,d"
     "fit f.csv --y a --x c --x g --x d --interaction g,c --interaction g,c,d --subject b", "fit f.csv --y a --x c --x g --subject b --start g=x", "fit f.csv --y a --x c --x g --interaction c,g --subject b --start g=x"

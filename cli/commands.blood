@@ -50,7 +50,13 @@ priv fn groups_of(t: Table, values: Vec<Option<f64>>, by: u64) -> Vec<Group> {
         if at == out.len() { places.insert(name.to_owned(), at); out.push(Group { name: name.to_owned(), values: [], missing: 0 }) }
         if values[row] is .Some(x) { out[at].values.push(x) } else { out[at].missing += 1 }
     }
-    out
+    yes_first(t, by, out)
+}
+
+/// Those that a condition holds for are compared with the others, and not the other way around.
+priv fn yes_first(t: Table, by: u64, move groups: Vec<Group>) -> Vec<Group> {
+    if t.yes_or_no.contains(t.names[by]) && groups.len() == 2 && groups[0].name == "no" { groups.reverse() }
+    groups
 }
 
 /// Groups that are all numbers, such as visits, from low to high, and others as they are. Only to look at: which group is subtracted from
@@ -315,7 +321,7 @@ priv fn Same.text(s: Same, level: f64, less: str) -> str {
 
 /// A group as sentences name it. `1` and `yes` say nothing without their column.
 priv fn spoken(by: str, group: str) -> str {
-    let short: Vec<str> = ["yes", "no", "true", "false"]
+    let short: Vec<str> = ["yes", "no", "true", "false", "y", "n"]
     let plain = number_in(group) is .Some(_) || short.contains(squash(group))
     if by != "" && plain { "$by=$group" } else { group.clone() }
 }
@@ -787,6 +793,8 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     if by is .Some(_) && a.against is .Some(_) { fail Problem { code: "conflicting_options", at: "--against", message: "with --by, groups are compared with each other", suggest: "leave out --against or --by" } }
     if a.group.len() > 0 && by is .None { fail Problem { code: "missing_option", at: "--by", message: "say which column has these groups", suggest: "--by COLUMN, or --where to only use some rows" } }
     let prior = proportion_prior(a)?
+    // A condition says better what was counted than that the answer is yes.
+    let counted_text = if a.r#is == "yes" && t.yes_or_no.contains(a.value) { a.value.clone() } else { a.r#is.clone() }
     // 1 where the cell has the text and 0 where it has another, so that groups can be split as numbers.
     let marks = hits(t, column, a.r#is)
     // Rows of groups that were not chosen are not missing anything.
@@ -801,13 +809,13 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
     if found == 0 { fail not_there(t, column, a.r#is) }
     r.rows = .Some(Rows { read: t.rows, used })
     note_missing(mut r, t.rows - usable, "had no `${a.value}`${if a.by is .Some(b) { " or no `$b`" } else { "" }}")
-    if a.bayes { return believed(move r, a, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
+    if a.bayes { return believed(move r, a, counted_text, prior, [spoken(a.by ?? "", g.name) for g in groups], [g.name.clone() for g in groups], counts)? }
     let o = bstats.TestOptions { tail: a.tail, level: a.level }
     // Each group's own proportion first. Without --against there is nothing to test.
     for i in 0..groups.len() {
         let f = try { bstats.proportion_test(counts[i].0, counts[i].1, a.against ?? 0.5, if by is .Some(_) { bstats.TestOptions { level: a.level } } else { o })? } catch { e => fail explained(e, if a.against is .Some(_) { "--against" } else { "--value" }) }
         let asked = if a.against is .Some(x) { ", tested against ${percent_given(x)}" } else { "" }
-        let what = "Proportion of ${a.r#is}${if groups[i].name != "" { " in ${spoken(a.by ?? "", groups[i].name)}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
+        let what = "Proportion of $counted_text${if groups[i].name != "" { " in ${spoken(a.by ?? "", groups[i].name)}" } else { "" }}, ${counts[i].0} of ${counts[i].1}$asked"
         r.answers.push(Answer { says: sentence(what, f, .None, a.against is .Some(_)), a: groups[i].name.clone(), b: "", finding: if a.against is .Some(_) { tested(f) } else { only_estimated(f) }, p_adjusted: .None })
         if a.against is .Some(_) { note_differ(mut r, f, "the p-value is exact, and the interval is an approximation") }
     }
@@ -819,7 +827,17 @@ priv fn proportion(t: Table, a: ProportionArgs) -> Report fails { Problem } {
         note_differ(mut pairs, f, "${spoken(a.by ?? "", groups[i].name)} and ${spoken(a.by ?? "", groups[j].name)}: the p-value takes the proportions to be equal, and the interval doesn't", [counts[i], counts[j]].any({ c => c.0 < 5 || c.1 - c.0 < 5 }))
         for (h, n) in [counts[i], counts[j]] { if (h < 5 || n - h < 5) && !pairs.notes.contains(FEW_HITS) { pairs.notes.push(FEW_HITS.clone()) } }
     } }
-    finish_pairs(mut pairs, "Difference in proportion of ${a.r#is}", a.by ?? "", a.adjust)?
+    finish_pairs(mut pairs, "Difference in proportion of $counted_text", a.by ?? "", a.adjust)?
+    let at: u64 = 0
+    for i in 0..groups.len() { for j in i + 1..groups.len() {
+        // Nothing is a number of times as often as never.
+        if counts[j].0 == 0 { pairs.note("no_ratio", "no row in ${spoken(a.by ?? "", groups[j].name)} has it, so there is no saying how many times as often others do", "") } else {
+            let e = (try { bstats.proportion_ratio_test(counts[i].0, counts[i].1, counts[j].0, counts[j].1, o)? } catch { e => fail explained(e, "--is") }).estimate
+            pairs.answers[at].ratio = .Some(e)
+            pairs.answers[at].says.push(". That is ${short(e.value)} times as often ${interval_text(e.interval) { x => short(x) }}")
+        }
+        at += 1
+    } }
     for x in move pairs.answers { r.answers.push(move x) }
     for x in move pairs.notes { r.notes.push(move x) }
     r

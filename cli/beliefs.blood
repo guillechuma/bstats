@@ -161,20 +161,20 @@ priv fn note_clumps(mut r: Report, y: str, counts: [f64], means: [f64], groups: 
 }
 
 /// The proportions of one or more groups, and every difference between two of them.
-priv fn believed(move r: Report, a: ProportionArgs, prior: bstats.dist.Beta, spoken_names: Vec<str>, names: Vec<str>, counts: Vec<(u64, u64)>) -> Report fails { Problem } {
+priv fn believed(move r: Report, a: ProportionArgs, what: str, prior: bstats.dist.Beta, spoken_names: Vec<str>, names: Vec<str>, counts: Vec<(u64, u64)>) -> Report fails { Problem } {
     let alone = a.by is .None
     for i in 0..counts.len() {
         let (h, n) = counts[i]
         let priors = with_others(prior, a.against)
         let found: Vec<bstats.Posterior> = try { [bstats.proportion_posterior(h, n, bstats.ProportionBeliefs { prior: p, level: a.level, against: a.against, margin: if alone { a.margin } else { .None } })? for p in priors] } catch { e => fail explained(e, "--is") }
-        let what = "Proportion of ${a.r#is}${if names[i] != "" { " in ${spoken_names[i]}" } else { "" }}, $h of $n"
-        r.posteriors.push(Belief.of(found[0], About { what, a: names[i].clone(), compared: a.against is .Some(_) }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
+        let says = "Proportion of $what${if names[i] != "" { " in ${spoken_names[i]}" } else { "" }}, $h of $n"
+        r.posteriors.push(Belief.of(found[0], About { what: says, a: names[i].clone(), compared: a.against is .Some(_) }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
     }
     for i in 0..counts.len() { for j in i + 1..counts.len() {
         let ((h, n), (k, m)) = (counts[i], counts[j])
         let priors = with_others(prior, if n + m > 0 { .Some((h + k).to_f64() / (n + m).to_f64()) } else { .None })
         let found: Vec<bstats.Posterior> = try { [bstats.proportion_difference_posterior(h, n, k, m, bstats.ProportionBeliefs { prior: p, level: a.level, margin: a.margin })? for p in priors] } catch { e => fail explained(e, "--is") }
-        r.posteriors.push(Belief.of(found[0], About { what: "Difference in proportion of ${a.r#is}, ${spoken_names[i]} minus ${spoken_names[j]}", a: names[i].clone(), b: names[j].clone() }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
+        r.posteriors.push(Belief.of(found[0], About { what: "Difference in proportion of $what, ${spoken_names[i]} minus ${spoken_names[j]}", a: names[i].clone(), b: names[j].clone() }, [OtherBelief.of(found[k], "") for k in 1..found.len()]))
     } }
     note_priors(mut r)
     r

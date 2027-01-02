@@ -1,4 +1,4 @@
-/// `--where`: only some rows of a file.
+/// Conditions, such as `age>=65`, and `--where`, which only keeps the rows that meet them.
 namespace bstats_cli
 
 @derive(Copy, Eq, Show)
@@ -11,7 +11,7 @@ struct Condition { column: u64, how: Compares, value: str }
 priv const SIGNS: [(str, Compares); 8] = [("<>", .IsNot), ("!=", .IsNot), (">=", .AtLeast), ("<=", .AtMost), ("==", .Is), ("=", .Is), (">", .Above), ("<", .Below)]
 
 /// Reads `COLUMN=VALUE` and the like. Names of columns can have signs in them, so the longest name that is there counts.
-priv fn Table.condition(t: Table, text: str) -> Condition fails { Problem } {
+fn Table.condition(t: Table, text: str, at: str) -> Condition fails { Problem } {
     let (best, found): (u64, Option<Condition>) = (0, .None)
     for c in 0..t.names.len() {
         if !text.trim_start().starts_with(t.names[c]) || t.names[c].len() < best || t.names[c] == "" { continue }
@@ -25,15 +25,15 @@ priv fn Table.condition(t: Table, text: str) -> Condition fails { Problem } {
     if found is .Some(c) { return c }
     for (sign, _) in SIGNS { if text.contains(sign) {
         let parts = std.text.splitn(text, sign, 2)
-        let _ = try { t.find(parts[0].trim(), "--where")? } catch { e => {
+        let _ = try { t.find(parts[0].trim(), at)? } catch { e => {
             let near = closest(parts[0].trim(), t.names)
-            fail Problem { suggest: if near != "" { "--where ${quoted("$near$sign${parts[1].trim()}")}" } else { "" }, ..e }
+            fail Problem { suggest: if near != "" { "$at ${quoted("$near$sign${parts[1].trim()}")}" } else { "" }, ..e }
         } }
         break
     } }
     // An unquoted > never gets here, because the shell takes it for the name of a file.
     let name = if t.names.contains(text.trim()) { text.trim() } else { t.names[0].clone() }
-    fail Problem { code: "unreadable_option", at: "--where", message: "`$text` is not a condition. It takes a column, one of = != < <= > >=, and a value", suggest: "--where ${quoted("$name=VALUE")}, with the quotes, because a shell reads < and > itself" }
+    fail Problem { code: "unreadable_option", at: at.clone(), message: "`$text` is not a condition. It takes a column, one of = != < <= > >=, and a value", suggest: "$at ${quoted("$name=VALUE")}, with the quotes, because a shell reads < and > itself" }
 }
 
 priv fn unquoted(text: str) -> str {
@@ -41,29 +41,39 @@ priv fn unquoted(text: str) -> str {
     text.clone()
 }
 
-/// Whether each row is like this. A missing cell is only like `=NA`.
-priv fn Table.like(t: Table, c: Condition, text: str) -> Vec<bool> fails { Problem } {
+/// Whether each row is like this. For a missing cell there is no telling, unless the condition is about that, with `=NA`.
+fn Table.like(t: Table, c: Condition, text: str, at: str) -> Vec<Option<bool>> fails { Problem } {
     let name = t.names[c.column].clone()
     let equal = c.how is .Is || c.how is .IsNot
     if is_missing(c.value) {
-        if !equal { fail Problem { code: "unreadable_option", at: "--where", message: "`$text` compares with a missing value", suggest: "--where ${quoted("$name!=NA")} for the rows that have one" } }
-        return [is_missing(t.cell(row, c.column)) == (c.how is .Is) for row in 0..t.rows]
+        if !equal { fail Problem { code: "unreadable_option", at: at.clone(), message: "`$text` compares with a missing value", suggest: "$at ${quoted("$name!=NA")} for the rows that have one" } }
+        return [.Some(is_missing(t.cell(row, c.column)) == (c.how is .Is)) for row in 0..t.rows]
     }
     let number = number_in(c.value)
     if !equal {
-        let limit = number ?? fail Problem { code: "not_a_number", at: "--where", message: "`${c.value}` is not a number, and < and > compare numbers", suggest: "--where ${quoted("$name=${c.value}")}" }
+        let limit = number ?? fail Problem { code: "not_a_number", at: at.clone(), message: "`${c.value}` is not a number, and < and > compare numbers", suggest: "$at ${quoted("$name=${c.value}")}" }
         return [match v {
-            .None => false
-            .Some(x) => match c.how { .Above => x > limit, .AtLeast => x >= limit, .Below => x < limit, _ => x <= limit }
-        } for v in t.numbers(c.column, "--where")?]
+            .None => .None
+            .Some(x) => .Some(match c.how { .Above => x > limit, .AtLeast => x >= limit, .Below => x < limit, _ => x <= limit })
+        } for v in t.numbers(c.column, at)?]
     }
     let same = t.same_as(c.column, c.value)
     if !same.contains(true) {
         let seen: Vec<str> = [w.value.clone() for w in words(t, c.column).common]
         let near = closest(c.value, seen)
-        fail Problem { code: "value_not_found", at: "--where", message: "no row has `${c.value}` in `$name`. The most common values are ${listed(seen)}", suggest: if c.value.contains(",") || c.value.contains("&") { "repeat --where for each condition" } else if near != "" { "--where ${quoted("$name=$near")}" } else { "" } }
+        let several = values_in(c.value, t, c.column)
+        fail Problem { code: "value_not_found", at: at.clone(), message: "no row has `${c.value}` in `$name`. The most common values are ${listed(seen)}", suggest: if several is .Some(ways) { "$at ${quoted(std.text.join(["$name=$v" for v in ways], " or "))}" } else if at == "--where" && c.value.contains(",") || c.value.contains("&") { "repeat --where for each condition" } else if near != "" { "$at ${quoted("$name=$near")}" } else { "" } }
     }
-    if c.how is .Is { same } else { [!same[row] && !is_missing(t.cell(row, c.column)) for row in 0..t.rows] }
+    [if is_missing(t.cell(row, c.column)) { .None } else { .Some(same[row] == (c.how is .Is)) } for row in 0..t.rows]
+}
+
+/// The values in `1 or 2`, `1,2` or `1|2`, when a column has all of them.
+priv fn values_in(text: str, t: Table, column: u64) -> Option<Vec<str>> {
+    for between in [" or ", ",", "|"] {
+        let parts: Vec<str> = [p.trim() for p in text.split(between)]
+        if parts.len() > 1 && parts.all({ p => p != "" && t.same_as(column, p).contains(true) }) { return .Some(parts) }
+    }
+    .None
 }
 
 /// The rows that every condition holds for.
@@ -71,8 +81,8 @@ fn Table.only(move t: Table, conditions: [str]) -> Table fails { Problem } {
     if conditions.len() == 0 { return t }
     let keep = Vec.filled<bool>(t.rows, true)
     for text in conditions {
-        let like = t.like(t.condition(text)?, text)?
-        for row in 0..t.rows { if !like[row] { keep[row] = false } }
+        let like = t.holds(text, "--where")?
+        for row in 0..t.rows { if like[row] != .Some(true) { keep[row] = false } }
     }
     let out = Table { names: t.names.clone(), rows: 0, cells: [], file_rows: t.rows, chosen: conditions.to_vec(), filled: t.filled.clone() }
     for row in 0..t.rows { if keep[row] {
@@ -103,6 +113,7 @@ fn Report.missing_words(move r: Report, t: Table) -> Report {
 fn Report.chosen(move r: Report, t: Table) -> Report {
     let notes: Vec<Problem> = []
     for f in t.filled { notes.push(if f.cells == 0 { Problem { code: "nothing_missing", message: "--missing ${f.text} changed nothing, because every row has a value there" } } else { Problem { code: "filled_in", message: "${counted(f.cells, "empty cell")} of the file ${if f.cells == 1 { "is" } else { "are" }} taken as ${f.text}. That is only right if ${if f.cells == 1 { "it means" } else { "they mean" }} that, and not that nobody knows" } }) }
+    for p in t.made { notes.push(p.clone()) }
     if t.chosen.len() > 0 { notes.push(Problem { code: "rows_chosen", message: "only the ${t.rows} of ${t.file_rows} rows with ${std.text.join(t.chosen, " and ")} were used" }) }
     if notes.len() == 0 { return r }
     for x in r.notes { notes.push(t.again(x)) }

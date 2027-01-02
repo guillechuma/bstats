@@ -28,7 +28,7 @@ fn from_start(t: Table, a: FitArgs, text: str) -> Started fails { Problem } {
     if t.names.contains(name) { fail Problem { code: "duplicate_column", at: "--start", message: "there is a column `$name` already", suggest: "leave out --start, and add --x ${word(name)}" } }
     let (names, lines): (Vec<str>, Vec<u64>) = (t.names.clone(), [])
     names.push(name.clone())
-    let out = Table { names, rows: 0, cells: [], file_rows: t.file_rows, chosen: t.chosen.clone(), filled: t.filled.clone() }
+    let out = Table { names, rows: 0, cells: [], file_rows: t.file_rows, chosen: t.chosen.clone(), filled: t.filled.clone(), yes_or_no: t.yes_or_no.clone() }
     let (moved, without): (u64, Vec<str>) = (0, [])
     // How many rows each subject has left that can be used.
     let (left, most): (Map<str, u64>, u64) = (Map.new(), 0)

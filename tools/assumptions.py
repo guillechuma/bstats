@@ -111,3 +111,27 @@ def change(gained, lost, n, tail, level):
         out = (1 - m.mpf(level)) / (2 if tail == "two_sided" else 1)
         z = m.sqrt(2) * m.erfinv(1 - 2 * out)
         return dict(value=(gained - lost) / n, p=float(p), low=-1.0 if tail == "less" else end(z), high=1.0 if tail == "greater" else end(-z))
+
+
+def koopman(a, n, b, k, tail, level):
+    """The ratios of two proportions whose score is as far from 0 as the level says, with the likeliest proportions for each found by looking and not by a formula."""
+    with m.workdps(40):
+        out = (1 - m.mpf(level)) / (2 if tail == "two_sided" else 1)
+        limit = m.sqrt(2) * m.erfinv(1 - 2 * out)
+        def score(ratio):
+            slope = lambda p: a / p - (n - a) * ratio / (1 - ratio * p) + b / p - (k - b) / (1 - p)
+            low, high = m.mpf(0), min(m.mpf(1), 1 / ratio)
+            for _ in range(110):
+                p = (low + high) / 2
+                if slope(p) > 0: low = p
+                else: high = p
+            p = (low + high) / 2
+            return (m.mpf(a) / n - ratio * m.mpf(b) / k) / m.sqrt(ratio * p * (1 - ratio * p) / n + ratio**2 * p * (1 - p) / k)
+        def end(z):
+            low, high = m.mpf(-20), m.mpf(20)
+            for _ in range(80):
+                t = (low + high) / 2
+                if score(m.exp(t)) > z: low = t
+                else: high = t
+            return m.exp((low + high) / 2)
+        return {"low": end(limit) if a and tail != "less" else m.mpf(0), "high": end(-limit) if tail != "greater" else m.inf}

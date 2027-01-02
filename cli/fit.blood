@@ -577,7 +577,8 @@ priv fn add_category(mut r: Report, t: Table, a: FitArgs, mut p: Predictor, used
     low_to_high(mut names, mut group)
     if names.len() < 2 { fail Problem { code: "too_few_groups", at: "--x", message: "`${p.name}` is `${names[0]}` in every row that is used, so there is nothing to compare", suggest: "leave it out" } }
     if names.len() > MOST_GROUPS { fail Problem { code: "too_many_categories", at: "--x", message: "`${p.name}` has ${names.len()} groups, and at most $MOST_GROUPS are compared", suggest: "leave it out, or join groups" } }
-    let first: u64 = 0
+    // Those that a condition holds for are compared with the others.
+    let first: u64 = if t.yes_or_no.contains(p.name) { names.find_index({ n => n == "no" }) ?? 0 } else { 0 }
     let asked = false
     for w in a.reference {
         let (column, wanted) = reference_of(w, a.x)?

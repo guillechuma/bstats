@@ -32,7 +32,8 @@ Say how large the difference is and how sure that is, not only whether p is low.
 "Males are 683 g heavier on average (95% interval 526 to 841)".
 
 Data needs one row per observation and a header. Only `paired`, `repeated` and `fit --subject` take several rows for one subject, so choose one of
-them when there are more, or keep one row for each, for example with `--where event=death`. Every command that reads a file takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
+them when there are more, or keep one row for each, for example with `--where event=death`. Every command that reads a file takes `--where`, also as `--where "age>=60"`, and repeated for several conditions. A condition can also go in the place of a
+column, and is then a yes or a no for each row: `--by "age>=65"`, or `--value "outcome=dead or outcome=ill" --is yes`. Empty cells, `NA`, `N/A`, `NaN`, `null` and `None` are missing, and rows without a
 needed value are left out and counted. When empty means 0, or a group, say so: `--missing spent=0`. Any other text in a column of numbers is an error.
 Output is JSON when piped or with `--json`. `--text` prints only the sentences, which is much shorter. Errors have a `code`, and often a `suggest` to try.
 
@@ -46,6 +47,8 @@ priv const CHOOSE: str = """
 |---|---|
 | What is in this file? | `describe FILE` |
 | The same for some of the rows only? | add `--where "sex=male"` or `--where "age>=60"` to any command that reads a file |
+| Several values count as yes, or anything above 0? | a condition in the place of the column: `proportion FILE --value "outcome=dead or outcome=ill" --is yes --by arm`, or `--y "pain>0" --is yes` with `fit` |
+| A number splits rows into groups, such as 65 and older? | the same for the groups: `--by "age>=65"` or `--x "age>=65"`. The number itself says more when nothing special happens at the limit |
 | An empty cell means 0, or a group of its own? | add `--missing spent=0` or `--missing "treatment=no treatment"` to any command that reads a file |
 | What is typical for each group? | `describe FILE --column mass --by sex`, with another `--by` for every combination of two |
 | What do its values look like? What are the lowest 5%? | add `--histogram`, `--density` for a smooth curve, or `--quantile 0.05` |
@@ -71,12 +74,13 @@ priv const CHOOSE: str = """
 | Is that different for men and women? | add `--x sex`, and `--interaction treatment,week,sex` instead. At the last visit alone: leave the others out with `--where "week!=4"`, and use `--interaction treatment,sex` without `--x week` |
 | Does the treatment change how fast it goes? | add `--interaction week,treatment --varying week`. `interactions` compares how fast, for each pair of treatments |
 | Rows belong together: pupils in a class, seeds on a plate, answers to the same question. What does a column do? | `fit FILE --y score --x method --subject class`, with `--subject` once for each such column |
-| The same for yes or no, for how often something happens, or for 7 of 20 | the same with `--is yes`, `--counts` or `--of seeds`, and one `--subject` |
+| The same, when patient numbers start again at every site? | `--subject site,id` takes both together as one patient. Add `--subject site` when patients of one site are alike too |
+| The same for yes or no, for how often something happens, or for 7 of 20 | `fit FILE --y score --x method --subject class` with `--is yes`, `--counts` or `--of seeds`, and one `--subject` |
 | How much of the variation is between patients, and how much inside them? | the same: `share` in `mixed` |
 | Do values look normally distributed? Do groups have the same spread? | `check FILE --value mass --by sex`, but not to choose a test |
 | What is the average, and is it different from 100? | `mean FILE --value score --against 100` |
 | What proportion of rows is `yes`? | `proportion FILE --value answer --is yes` |
-| Does that proportion differ between groups? | `proportion FILE --value answer --is yes --by city` |
+| Does that proportion differ between groups, and how many times as often is it in one (risk ratio)? | `proportion FILE --value answer --is yes --by city` |
 | Do two sets of categories go together? | `crosstab FILE --rows treatment --columns outcome`. Repeat `--group outcome=low` for each group to choose their order |
 | The same with small counts, or to get an odds ratio | add `--method fisher`, for two rows and two columns |
 | Do two numbers go together? | `relate FILE --x age --y income` |
@@ -152,6 +156,8 @@ Read the first part, and the one for your command.
 - **Groups can start differently.** Chance alone makes one group start higher, and then the difference at the last visit says too little or too much. With a
   measurement from before the treatment, give `--start week=0`, which compares patients who started the same. That doesn't make groups fair that were not made at random:
   those who chose the treatment can differ in more than where they started.
+- **Numbers that start again are not the same subject.** When every site has a patient 1, `--subject id` makes one patient of all of them, and the intervals are
+  wrong, often far too narrow. Write `--subject site,id`. A note says when a number is in several sites.
 - **`--subject` is for a sample of many.** For three hospitals that are all there is, use `--x hospital`.
 
 ### Interactions
@@ -165,6 +171,12 @@ Read the first part, and the one for your command.
 - **Three columns need many rows.** `--interaction treatment,week,sex` asks for a difference between differences between differences. A high p there says little.
 - **An interaction of odds or rates is about ratios.** The same difference in chances can be another odds ratio
   when the chances are higher to begin with. Compare `--at` for each combination before saying that something works better.
+
+### `proportion` and conditions
+
+- **Say both the difference and the ratio.** Twice as often can be from 1% to 2%, or from 40% to 80%.
+- **Set a limit before looking.** With `--by "age>=65"`, trying several limits and keeping the best one finds something by chance. Splitting also takes 64 and 30 to be the
+  same, and 64 and 65 to be different. Use the number itself when there is no reason for a limit.
 
 ### `fit`
 
@@ -245,6 +257,7 @@ priv const REPORTS: str = """
 | `answers[].statistic`, `df`, `tail` | What `p` comes from: the test statistic, its degrees of freedom when it has them, and which direction counts as extreme (`two_sided`, `greater` or `less`) |
 | `answers[].effect` | The size without units, as its name and value, such as `{"hedges_g":0.93}`. See below |
 | `answers[].equivalence` | With `--margin`: a low `p` means that the difference is smaller than the `margin` either way. Use its `p_adjusted` when it is there. `interval` is the one that has to lie within the margin |
+| `answers[].ratio` | From `proportion --by`: how many times as often it is in `a` as in `b` (risk ratio), with its interval. Not there when it is never in `b` |
 | `answers[].by` | The category that `a` and `b` are groups of, when there are several. `within` is the group, or the value, of the other one that it is about |
 | `posteriors` | From `--bayes`, instead of `answers`. Each has `says`, `a` and `b`, the `prior`, the `median` of what is probable, and a `credible_interval` that holds the true value with a probability of its `level`. `observed` is the value in the data itself, which a prior pulls a little toward `against` |
 | `posteriors[].probability` | How probable it is that the true value is `above` or `below` `against` |
@@ -356,7 +369,8 @@ priv const METHODS: str = """
   Schoenfeld's formula, where only the number of events counts.
 - **crosstab** has Pearson's chi-squared test without Yates's correction. **fisher** is exact. Its odds ratio
   is the conditional one, as in R, so it is a little closer to 1 than dividing the odds by hand.
-- **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval.
+- **proportion** has Wilson's interval and an exact binomial test. Differences have Newcombe's interval, and ratios (risk ratios)
+  Koopman's, which leaves out 1 exactly when the p-value before correction is below 0.05.
 - **relate** has Fisher's interval, wider for ranks (Bonett and Wright). For ranks of up to 12 rows the p-value
   counts every possible order, also with ties. Above that it comes from Student's t, as in SciPy.
 - **fit** is least squares. With several columns each answer is for that column with the others equal. A category
@@ -446,6 +460,8 @@ bstats uses plain words, each for one idea. These are the names that books, pape
 | curve, knots | restricted (natural) cubic spline |
 | interaction | the same; effect modification is close, but is about a cause |
 | chance | predicted probability, risk |
+| times as often, ratio of proportions | risk ratio, relative risk |
+| a condition in the place of a column | dichotomized or indicator variable, composite outcome |
 | difference in chances (`--difference`) | average marginal effect, risk difference by standardization (g-computation) |
 | rate ratio, `--per` | incidence rate ratio, exposure or offset |
 | dispersion above 1, clumping | overdispersion, the negative binomial's alpha (1 / theta in R) |
@@ -503,6 +519,7 @@ The parts the tests are made of are there to build with:
 | `welch_two_way`, `pooled_two_way` | Two categories at once: each one, and their interaction |
 | `contrast_test`, `pooled_contrast_test` | Any weighted difference between the means of several groups, with an interval |
 | `welch_anova`, `pooled_anova`, `kruskal_wallis_test` | Several groups at once, as an `Overall` |
+| `proportion_difference_test`, `proportion_ratio_test` | Two proportions, by their difference or their ratio (risk ratio) |
 | `proportion_change_test` | Yes or no before and after (McNemar) |
 | `shapiro_wilk_test`, `levene_test` | Whether values look normally distributed, and whether groups have the same spread |
 | `repeated_anova`, `friedman_test` | The same subjects at several times, as an `Overall` |

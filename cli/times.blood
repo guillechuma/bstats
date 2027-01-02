@@ -105,7 +105,7 @@ priv fn times_in_rows(t: Table, of: RowsOf, wanted: Vec<Named>, yes: Option<str>
         if filled[who * k + i] is .Some(first) {
             fail Problem {
                 code: "measured_twice", at: "--subject", message: "`${subjects[who]}` has more than one number for `${times[when]}`, on lines ${t.line(first)} and ${t.line(row)}"
-                suggest: "check that --subject tells all subjects apart. If they were measured more than once, average that first"
+                suggest: if t.told_apart(subject, time) is .Some(both) { "--subject ${word(both)}, if numbers start again in every `${std.text.splitn(both, ",", 2)[0]}`. Otherwise average the numbers of the same time first" } else { "check that --subject tells all subjects apart, such as with --subject site,id. If they were measured more than once, average that first" }
             }
         }
         filled[who * k + i] = .Some(row)

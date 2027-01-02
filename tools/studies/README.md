@@ -22,20 +22,24 @@ bstats on every number that both give. The adjusted blood storage model was not 
 | Neck pain in virtual reality, 24 (Psych Sci 2015) | Pain at 7% less and 6% more rotation | 6.9% less, 6.5% more | Same. Showed that `repeated` didn't warn of two rows for each person |
 | Red cards and skin tone, 146,028 pairs (AMPPS 2018) | 29 teams: odds ratios 0.89 to 2.93, median 1.31 | 1.34, or 1.40 with players as subjects, and 1.36 with positions and leagues too | Inside the range. Players and referees together isn't possible |
 
+The table is from before the gaps below were closed.
+
 ## Fixed
 
 1. `proportion` said to go by the p-value, and in another note that it is rough. Now it points to Fisher's exact test when groups have few rows.
 2. `paired` and `repeated` with a column for each time didn't notice several rows for each person.
 3. `fit --subject patient` warned about repeated numbers in `id`, when the patients were told apart already.
+4. **Wrong without a warning:** `--subject site --subject id` when numbers start again at every site. Patient 1 of every site was taken to be the
+   same one, and in the botulinum trial intervals were less than half as wide as they should be. Now a note says so, and `--subject site,id` takes both together.
+5. Several values couldn't count as yes, nor a limit, and a number couldn't be split into groups. Now a condition can take the place of a column. This gives
+   the figures of the stroke trial (`--value "OCCODE=1 or OCCODE=2" --is yes`, without the rows where `OCCODE` is 0 or 9), of the virus
+   after a transplant (`survival --by "aKIRs>=5"`, log-rank p = 0.029) and of the licorice gargle (`--value "pacu30min_throatPain>0" --is yes`), straight from the files.
+6. No risk ratios. Now `proportion --by` gives them: 0.52 (0.33 to 0.80) for the licorice gargle 30 minutes after waking up, where the paper has 0.54 after adjustment.
 
 ## Not fixed
 
-1. **Wrong without a warning:** `--subject site --subject id` when numbers start again at every site. Patient 1 of every site is taken to be the
-   same one. In the botulinum trial the interval is 2.2 either way instead of 5.1. `--subject site,id` for both together is missing, and so is a note.
-2. Several values can't count as yes (`--is 1 --is 2`), nor can a limit (`--is ">0"`).
-3. A number can't be split at a limit into groups (`--by "aKIRs>=5"`).
-4. No risk ratios, which trials report most.
-5. With `--is`, `--of` or `--counts` there can be only one `--subject`.
-6. Mixed models for yes or no are slow on many rows: the red cards (124,621 rows, 1,585 players) take
+1. No risk ratios that are adjusted for other columns. `fit --difference` has the difference in percentage points.
+2. With `--is`, `--of` or `--counts` there can be only one `--subject`.
+3. Mixed models for yes or no are slow on many rows: the red cards (124,621 rows, 1,585 players) take
    82 seconds with skin alone, and R 17. With positions and leagues R needs 512 to 529 seconds, and bstats 270 on a busy computer.
-7. Files that aren't UTF-8 have to be converted first. The error says how, and that works.
+4. Files that aren't UTF-8 have to be converted first. The error says how, and that works.

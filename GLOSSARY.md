@@ -33,6 +33,15 @@ A class, a plate or a question can be one too, when rows that share it are alike
 _Standard term_: Cluster, or level of a grouping factor. Its random effect is its **base**
 _Avoid_: Participant, sample, case
 
+**Joined subject**:
+A subject that only several columns together tell apart, such as a site and a patient number that starts again at every site.
+_Avoid_: Composite key, nested subject
+
+**Condition**:
+What a row has to be like, such as `age>=65`. In the place of a column it is a yes or a no for each row.
+_Standard term_: Dichotomized variable, when it splits a number at a limit
+_Avoid_: Filter, which is only one use of it
+
 **Kind of subject**:
 One of several ways in which rows belong together, such as by pupil and by class. They can lie inside each other or cross.
 _Standard term_: Grouping factor
@@ -292,13 +301,18 @@ _Avoid_: Z-score, which is about the value itself
 The part of observations that have a certain value, from 0 to 1.
 _Avoid_: Share, rate, percentage
 
+**Ratio of proportions**:
+One proportion divided by another: how many times as often something happens in one group as in the other. 1 is no difference.
+_Standard term_: Risk ratio, relative risk
+_Avoid_: Using it for an odds ratio, which is further from 1
+
 **Odds**:
 How often something happens, divided by how often it doesn't. A chance of 80% is odds of 4. With several categories, how often it is one of them, divided by how often it is a named other one.
 _Avoid_: Using it for a chance
 
 **Odds ratio**:
 The odds in one case divided by those in another, such as between the rows of a table or for 1 more of a predictor. 1 is no difference.
-_Avoid_: Relative risk, which divides proportions
+_Avoid_: Relative risk, which is a ratio of proportions
 
 **Difference in chances**:
 How much higher a chance is in one case than in another, in percentage points, averaged over all rows with everything else about them as it is. From 10% to 15% is 5 points, and not 50%. The same odds ratio is a small difference where a chance is near 0% or 100%, and a large one near 50%.

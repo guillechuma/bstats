@@ -68,6 +68,8 @@ Examples (from the repository root):
   bstats survival examples/healing.csv --wait days --event healed --is yes --by treatment --where smoker=no
   bstats fit examples/healing.csv --y days --event healed --is yes --x treatment --x age --at treatment=gel,age=70 --after 30
   bstats proportion examples/penguins.csv --value sex --is male --by species
+  bstats proportion examples/relief.csv --value "relief=some or relief=full" --is yes --by treatment
+  bstats compare examples/penguins.csv --value body_mass_g --by "flipper_length_mm>=200"
   bstats paired examples/exam.csv --before before --after after --is pass
   bstats check examples/penguins.csv --value body_mass_g --by species
   bstats mean examples/penguins.csv --value body_mass_g --against 4000
@@ -168,7 +170,7 @@ pub struct PairedArgs {
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "Column with the first measurement. With --time, the text in that column instead") pub before: str
     @cli.Command(value_name: "COLUMN", allow_hyphen_values: true, help: "The same for the second measurement") pub after: str
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
-    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured, or several such as site,id when only both together do") pub subject: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says when") pub time: Option<str>
     @cli.Command(value_name: "VALUE", allow_hyphen_values: true, help: "Compare how many have this value, such as yes or 1 (McNemar's test). Anything else counts as no") pub r#is: Option<str>
     @cli.Command(help: "t compares means, signed-rank compares ranks", default: "t") pub method: PairedMethod
@@ -188,7 +190,7 @@ pub struct RepeatedArgs {
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with the measurements of one time. Repeat it for each time, in order") pub column: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "When each measurement has its own row: column with the numbers") pub value: Option<str>
-    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured") pub subject: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Then also: column that says who or what was measured, or several such as site,id when only both together do") pub subject: Option<str>
     @cli.Command(value_name: "COLUMN", help: "Then also: column that says when") pub time: Option<str>
     @cli.Command(value_name: "TIME", allow_hyphen_values: true, help: "With --time: only these times, in this order. Repeat it for each time") pub at: Vec<str>
     @cli.Command(help: "anova compares means, friedman compares ranks. The matching test for pairs follows", default: "anova") pub method: RepeatedMethod
@@ -231,9 +233,9 @@ pub struct ProportionArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
-    @cli.Command(value_name: "COLUMN", help: "Column to look at") pub value: str
+    @cli.Command(value_name: "COLUMN", help: "Column to look at, or a condition such as \"pain>0\" or \"end=dead or end=ill\", which is yes or no") pub value: str
     @cli.Command(value_name: "TEXT", allow_hyphen_values: true, help: "Count the rows with this") pub r#is: str
-    @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column") pub by: Option<str>
+    @cli.Command(value_name: "COLUMN", help: "Compare the proportion between the groups of this column, or of a condition such as \"age>=65\": by their difference and their ratio (risk ratio)") pub by: Option<str>
     @cli.Command(value_name: "GROUP", help: "With --by: only these groups, in this order. Repeat it for each group") pub group: Vec<str>
     @cli.Command(value_name: "NUMBER", help: "Test whether the true proportion is this, from 0 to 1. Not with --by") pub against: Option<f64>
     @cli.Command(help: "Ask whether the proportion is greater or less", default: "two-sided") pub tail: bstats.dist.Tail
@@ -285,7 +287,7 @@ pub struct FitArgs {
     @cli.Command(positional: true, value_name: "FILE", help: "CSV or TSV file, or - for standard input") pub file: str
     @cli.Command(value_name: "CONDITION", help: "Only use rows like this, such as \"sex=male\" or \"age>=60\", in quotes. Repeat it for rows that are like all of them") pub r#where: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "Take empty cells of this column as this value instead of leaving their rows out, such as spent=0, when that is what they mean. Can be repeated") pub missing: Vec<str>
-    @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories. Repeat it to take several into account at once") pub x: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Column to predict from, with numbers or categories, or a condition such as \"age>=65\". Repeat it to take several into account at once") pub x: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "Column with numbers to predict, with --is one with two outcomes, with --counts one with counts, with --amounts one with amounts, or with --of how many of the trials were hits") pub y: str
     @cli.Command(value_name: "VALUE", help: "Predict the chance that y is this, such as yes or 1 (logistic regression). Anything else in y counts as no") pub r#is: Option<str>
     @cli.Command(value_name: "LOW,..,HIGH", help: "y is one of these categories, given from low to high, such as none,mild,severe or 1,2,3,4,5: compare the odds of a higher one (ordered logistic regression)") pub ordered: Option<str>
@@ -298,7 +300,7 @@ pub struct FitArgs {
     @cli.Command(value_name: "COLUMN", help: "y is how long until something happened, and this column says if it did: 1 for yes, or what --is says (Cox regression)") pub event: Option<str>
     @cli.Command(value_name: "COLUMN", help: "With --event: only compare rows with the same value here, such as a hospital, because how soon it happens can be anything from one to the next (strata)") pub within: Option<str>
     @cli.Command(value_name: "TIME", help: "With --event and --at: predict the chance that it hasn't happened after this long. Can be repeated") pub after: Vec<f64>
-    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model with a random intercept). Also with --is, --counts and --of. Repeat it for several, such as pupil and class") pub subject: Vec<str>
+    @cli.Command(value_name: "COLUMN", help: "Rows with the same value here belong together, such as a patient, a school or a plate, and are alike (mixed model with a random intercept). Also with --is, --counts and --of. When numbers start again in every site, join the columns: site,id. Repeat it for several, such as pupil and class") pub subject: Vec<str>
     @cli.Command(value_name: "COLUMN", help: "With --subject: let what this --x does differ from one to the next, for the first --subject (random slope). Can be repeated") pub varying: Vec<str>
     @cli.Command(value_name: "COLUMN=VALUE", help: "With --subject: the rows like this, such as week=0, are where everyone started. Compare the rows after that between subjects that started the same (adjusts for the baseline, ANCOVA)") pub start: Option<str>
     @cli.Command(value_name: "COLUMN,COLUMN", help: "Ask whether what the first --x does depends on the second, such as treatment,age, or with a third one whether that is different again, such as treatment,week,sex. Can be repeated") pub interaction: Vec<str>
@@ -534,13 +536,46 @@ priv fn execute(args: Bstats, json: bool) -> str needs { std.tasks.Tasks, std.sy
         .Resemble(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
         .Mixture(a) => (a.file.clone(), a.missing.clone(), a.r#where.clone())
     }
-    let t = load(file, missing, conditions)?
+    let t = load(file, missing, conditions)?.with_conditions(args.columns())?.with_subjects(args.subjects())?
     let report = try { from_file(args, t)?.missing_words(t).chosen(t) } catch { p => {
         // There is only one problem, so what would be a note is part of it.
         let more = if p.code == "unknown_column" { "" } else if t.words_for_missing(p.message) is .Some(m) { ". ${m.message}: ${m.suggest}" } else { "" }
         fail t.again(Problem { message: "${p.message}$more", ..p })
     } }
     if json { std.json.encode(report) } else { report.to_text() }
+}
+
+priv fn add_option(mut out: Vec<(str, str)>, at: str, name: Option<str>) { if name is .Some(text) { out.push((at.clone(), text.clone())) } }
+
+/// The options that take a condition in the place of a column, each with what was given.
+priv fn Bstats.columns(args: Bstats) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    match args {
+        .Describe(a) => { for name in a.column { out.push(("--column", name.clone())) }; for name in a.by { out.push(("--by", name.clone())) } }
+        .Compare(a) => { out.push(("--value", a.value.clone())); for name in a.by { out.push(("--by", name.clone())) } }
+        .Check(a) => { out.push(("--value", a.value.clone())); add_option(mut out, "--by", a.by) }
+        .Mean(a) => out.push(("--value", a.value.clone()))
+        .Proportion(a) => { out.push(("--value", a.value.clone())); add_option(mut out, "--by", a.by) }
+        .Crosstab(a) => { out.push(("--rows", a.rows.clone())); out.push(("--columns", a.columns.clone())) }
+        .Relate(a) => { add_option(mut out, "--x", a.x); add_option(mut out, "--y", a.y) }
+        .Fit(a) => { for name in a.x { out.push(("--x", name.clone())) }; out.push(("--y", a.y.clone())); add_option(mut out, "--event", a.event); add_option(mut out, "--within", a.within) }
+        .Survival(a) => { out.push(("--event", a.event.clone())); add_option(mut out, "--by", a.by); add_option(mut out, "--within", a.within) }
+        // With --time, these are two values of that column.
+        .Paired(a) => if a.time is .Some(_) { add_option(mut out, "--value", a.value) } else { out.push(("--before", a.before.clone())); out.push(("--after", a.after.clone())) }
+        .Repeated(a) => add_option(mut out, "--value", a.value)
+        .Resemble(_) | .Mixture(_) | .Power(_) | .Adjust(_) | .Dist(_) | .Guide => {}
+    }
+    out
+}
+
+/// What was given for --subject.
+priv fn Bstats.subjects(args: Bstats) -> Vec<str> {
+    match args {
+        .Fit(a) => a.subject.clone()
+        .Paired(a) => if a.subject is .Some(name) { [name.clone()] } else { [] }
+        .Repeated(a) => if a.subject is .Some(name) { [name.clone()] } else { [] }
+        _ => []
+    }
 }
 
 /// What a command that reads a file says about it.
@@ -552,8 +587,8 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
             note_together(mut r, t, a.by) { name => "bstats fit FILE --y ${word(a.value)} ${std.text.join(["--x ${word(b)}" for b in a.by], " ")} --subject ${word(name)}" }
             r.checked(t, a.by)
         }
-        .Paired(a) => if a.subject is .None { paired(t, a)?.checked(t, [], [], true) } else { paired(t, a)? }
-        .Repeated(a) => if a.subject is .None { repeated(t, a)?.checked(t, [], [], true) } else { repeated(t, a)? }
+        .Paired(a) => if a.subject is .None { paired(t, a)?.checked(t, [], [], true) } else { paired(t, a)?.same_subjects(t, [(a.subject ?? "").clone()]) }
+        .Repeated(a) => if a.subject is .None { repeated(t, a)?.checked(t, [], [], true) } else { repeated(t, a)?.same_subjects(t, [(a.subject ?? "").clone()]) }
         .Check(a) => check(t, a)?.checked(t)
         .Mean(a) => mean(t, a)?.checked(t)
         .Proportion(a) => proportion(t, a)?.checked(t)
@@ -575,7 +610,7 @@ priv fn from_file(args: Bstats, t: Table) -> Report needs { std.tasks.Tasks } fa
             if a.within is .Some(name) { known.push(name.clone()) }
             let average = a.event is .None && !a.amounts && !a.bayes && !(a.spread is .NegativeBinomial)
             if a.subject.len() == 0 { note_together(mut r, t, known) { name => if average { "--subject ${word(name)}" } else if a.event is .Some(_) { "--within ${word(name)}" } else { "use one row for each `$name`, such as its total or average" } } }
-            r.checked(t, a.subject, a.subject)
+            r.checked(t, a.subject, a.subject).same_subjects(t, a.subject)
         }
         .Survival(a) => survival(t, a)?.checked(t)
         .Resemble(a) => resemble(t, a)?

@@ -42,6 +42,8 @@ priv fn guesses() -> Vec<Guess> {
         Guess { flags: ["filter", "subset", "query", "rows"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--where \"COLUMN=VALUE\"" }
         Guess { flags: ["fill", "fillna", "fillmissing", "impute", "na", "navalue", "default"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--missing COLUMN=VALUE, when that is what empty cells mean" }
         Guess { flags: ["baseline", "basevalue", "pre", "ancova"], commands: ["fit"], to: "--start COLUMN=VALUE, such as week=0, with --subject" }
+        Guess { flags: ["cut", "cutoff", "threshold", "split", "above", "below", "limit"], commands: ["compare", "proportion", "survival", "fit", "crosstab"], to: "a condition in the place of a column, such as --by \"age>=65\"" }
+        Guess { flags: ["rr", "riskratio", "relativerisk", "ratio"], commands: ["proportion"], to: "--by COLUMN, which gives the ratio as well" }
         Guess { flags: ["interact", "interactions", "moderator"], commands: ["fit"], to: "--interaction COLUMN,COLUMN" }
         Guess { flags: ["plain", "brief", "short", "human", "pretty", "quiet", "summary"], commands: ["describe", "compare", "check", "mean", "proportion", "relate", "fit", "survival", "paired", "repeated"], to: "--text" }
         Guess { flags: ["k", "g", "components", "clusters", "ncomponents", "nclusters"], commands: ["mixture"], to: "--groups N" }
@@ -89,7 +91,7 @@ priv fn refused(command: str, wrong: cli.Usage) -> Problem {
             Problem { code: "missing_option", message: "`bstats $command` also needs ${std.text.join(missing, " and ")}", suggest: help }
         }
         .MissingValue { flag, .. } => Problem { code: "missing_value", at: flag.clone(), message, suggest: help }
-        .Duplicate { flag, .. } => Problem { code: "repeated_option", at: flag.clone(), message, suggest: "leave out one of them" }
+        .Duplicate { flag, .. } => Problem { code: "repeated_option", at: flag.clone(), message, suggest: if flag == "--is" { "a condition in the place of the column, such as \"end=dead or end=ill\", with --is yes" } else { "leave out one of them" } }
         .UnexpectedArgument { token, .. } => Problem { code: "unexpected_argument", message, suggest: if token.contains(" ") { "" } else { "quote names that have spaces, and give the file once" } }
         _ => Problem { code: "usage", message, suggest: help }
     }

@@ -109,6 +109,8 @@ pub struct Answer {
     @std.Json(omit_empty) p_adjusted: Option<f64>
     /// Whether the difference is too small to matter, when a margin was given.
     @std.Json(omit_empty) equivalence: Option<Same> = .None
+    /// From `proportion --by`: how many times as often it is in `a` as in `b`.
+    @std.Json(omit_empty) ratio: Option<bstats.Estimate> = .None
 }
 
 /// What a test found. Without a question that it answers there is only the estimate: a p-value against a number that nobody asked about would be read as one.
@@ -462,7 +464,8 @@ priv fn known_as(m: bstats.Method, with_p: bool) -> str {
         .WilcoxonExact => "exact Wilcoxon signed-rank test"
         .WilcoxonNormal => "Wilcoxon signed-rank test"
         .BinomialExact => if with_p { "exact binomial test with Wilson's interval" } else { "Wilson's interval" }
-        .TwoProportionZ => "two-proportion z-test with Newcombe's interval"
+        .TwoProportionZ => "two-proportion z-test with Newcombe's interval, and Koopman's for the ratio"
+        .Koopman => "two-proportion z-test with Koopman's interval"
         .McNemar => "McNemar's mid-p test with Tango's interval"
         .FisherExact => "Fisher's exact test"
         .ChiSquared => "Pearson's chi-squared test"

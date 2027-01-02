@@ -57,6 +57,10 @@ Some of these are what most programs do, and some are not. The simulations are o
 |---|---|
 | Chi-squared without Yates's correction | The correction makes p-values too high. For small counts there is Fisher's test |
 | Wilson's interval for proportions | The textbook one gives 0% to 0% for 0 of 10 |
+| Ratios of proportions come with the difference, without being asked for | Papers report either, and each alone misleads: twice as often can be from 1% to 2%. Koopman's interval leaves out 1 exactly when the p-value is low, which the one from logs (Katz) doesn't, and it also works when nobody in the first group has it |
+| A condition goes where a column does, instead of `--is ">0"` | One rule covers the outcome, the groups and the event, for several values, several columns and limits. It is a column of yes and no, so that every command can use it. A note says how many rows are which |
+| Splitting a number gets a note | How far from the limit a value is gets lost, and a limit chosen by looking at the answers makes p-values too low |
+| `--subject site,id`, and a note when it may be missing | Numbers that start again at every site made 109 patients of a trial into 19, and an interval less than half as wide as it should be, without any sign of it. Patients who answer the same questions look just the same in the data, so it can't be an error |
 | McNemar's test has a mid-p value, with Tango's interval | The exact one finds too little: with 30 to 200 subjects of whom 20% to 60% changed and a limit of 5%, its false alarms are 1.3% to 4%, and those of the mid-p value 3.1% to 4.9%. Fagerland, Lydersen and Laake (2013) advise against the exact one. A note says when p and the interval disagree |
 
 ### Regression

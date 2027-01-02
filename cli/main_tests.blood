@@ -210,6 +210,102 @@ test "subjects in several rows are noticed" {
     }
 }
 
+test "numbers that start again at every site" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        // Six patients at each of 4 sites, all with the same numbers, and the same patients with numbers of their own.
+        let text = "site,id,own,visit,x,item\n"
+        for i in 0u64..96 { let (site, id) = (i / 24, i / 4 % 6); text.push("$site,$id,${site * 6 + id},${i % 4},${20 + (i * 11) % 47 + 5 * (i / 4 * 7 % 5)},${i % 4}\n") }
+        std.sys.Fs.write("s.csv", std.bytes.of_str(text))?
+        let fit = "fit s.csv --y x --x visit"
+        let same = "`id` 0 is in rows of 4 different `site`"
+        for (subjects, want) in [("--subject id", true), ("--subject site --subject id", true), ("--subject id --subject site", true), ("--subject site,id", false), ("--subject site,id --subject site", false), ("--subject own", false), ("--subject site", false), ("--subject own --subject site", false)] {
+            let (code, out) = bstats_with("$fit $subjects".split(" "))?
+            assert code == 0 && out.contains(same) == want && out.contains("same_subject") == want && out.contains("--subject site,id in the place of --subject id") == want
+        }
+        // Both columns together are the same as a number for each patient.
+        let (joined, own) = (bstats_with("$fit --subject site,id".split(" "))?.1, bstats_with("$fit --subject own".split(" "))?.1)
+        assert joined.contains("which makes 24 subjects") && sentence_of(joined, "Change in x") == sentence_of(own, "Change in x")
+        assert bstats_with("$fit --subject site,own".split(" "))?.1.contains("`own` alone makes as many, so --subject own is the same")
+        // Measurements in rows of their own.
+        let times = "paired s.csv --value x --time visit --before 0 --after 3"
+        assert bstats_with("$times --subject id".split(" "))?.1.contains("--subject site,id, if numbers start again in every `site`")
+        assert sentence_of(bstats_with("$times --subject site,id".split(" "))?.1, "Mean change") == sentence_of(bstats_with("$times --subject own".split(" "))?.1, "Mean change")
+        assert bstats_with("repeated s.csv --value x --time visit --subject site,id".split(" "))?.0 == 0
+        for (subject, want) in [("site,site", "repeated_column"), ("site,ib", "there is no column `ib`"), ("x,", "unknown_column")] { assert bstats_with("$fit --subject $subject".split(" "))?.1.contains(want) }
+        // Values with a comma in them don't run together: these are 4 subjects and not 3.
+        std.sys.Fs.write("c.csv", std.bytes.of_str("a,b,t,x\n\"1,2\",3,0,1\n\"1,2\",3,1,2\n1,\"2,3\",0,4\n1,\"2,3\",1,7\n1,2,0,3\n1,2,1,5\n2,2,0,3\n2,2,1,9\n"))?
+        assert bstats_with("paired c.csv --value x --time t --subject a,b --before 0 --after 1".split(" "))?.1.contains("which makes 4 subjects")
+    }
+}
+
+/// The sentence of an answer that starts like this.
+priv fn sentence_of(json: str, start: str) -> str { std.text.splitn(std.text.splitn(json, "\"says\":\"$start", 2)[1], "\"", 2)[0].clone() }
+
+test "a condition in the place of a column" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        let text = "end,arm,age,old,bad,days,died,a or b\n"
+        for i in 0..60u64 {
+            let (end, age) = (["dead", "ill", "well", "well", "dead", "well", ""][i % 7].clone(), 40 + (i * 13) % 50)
+            text.push("$end,${["a", "b"][i % 2]},$age,${if age >= 65 { "yes" } else { "no" }},${if end == "" { "" } else if end == "well" { "no" } else { "yes" }},${1 + (i * 7) % 23},${i % 3},${i % 4}\n")
+        }
+        std.sys.Fs.write("f.csv", std.bytes.of_str(text))?
+        // The same numbers as with a column that says it.
+        let same: Vec<(Vec<str>, Vec<str>)> = [
+            (["proportion", "f.csv", "--value", "end=dead or end=ill", "--is", "yes", "--by", "arm"], ["proportion", "f.csv", "--value", "bad", "--is", "yes", "--by", "arm"])
+            (["proportion", "f.csv", "--value", "bad", "--is", "yes", "--by", "age>=65"], ["proportion", "f.csv", "--value", "bad", "--is", "yes", "--by", "old", "--group", "yes", "--group", "no"])
+            (["compare", "f.csv", "--value", "days", "--by", "age >= 65"], ["compare", "f.csv", "--value", "days", "--by", "old", "--group", "yes", "--group", "no"])
+            (["fit", "f.csv", "--y", "end=dead or end=ill", "--is", "yes", "--x", "age>=65", "--x", "days"], ["fit", "f.csv", "--y", "bad", "--is", "yes", "--x", "old", "--x", "days", "--reference", "old=no"])
+            (["survival", "f.csv", "--wait", "days", "--event", "died>0", "--is", "yes", "--by", "age>=65"], ["survival", "f.csv", "--wait", "days", "--event", "died!=0", "--is", "yes", "--by", "old", "--group", "yes", "--group", "no"])
+            (["crosstab", "f.csv", "--rows", "age>=65", "--columns", "end=dead"], ["crosstab", "f.csv", "--rows", "old", "--columns", "end=dead", "--group", "old=no", "--group", "old=yes"])
+        ]
+        for (one, other) in same {
+            let (x, y) = (bstats_with(one)?, bstats_with(other)?)
+            assert x.0 == 0 && y.0 == 0 && x.1.contains("made_column")
+            assert numbers_of(x.1) == numbers_of(y.1)
+        }
+        // A missing cell leaves it open, unless another condition has decided it already.
+        assert counted_rows("end=dead or end=ill")?.contains("is yes in 26 rows and no in 26, and missing in 8")
+        assert counted_rows("end=dead or arm=a")?.contains("and missing in 4") && counted_rows("end=dead and arm=a")?.contains("and missing in 4")
+        assert counted_rows("end=NA")?.contains("is yes in 8 rows and no in 52") && !counted_rows("end=NA")?.contains("missing in")
+        // Splitting a number is a choice, and two values are not split.
+        assert counted_rows("age>=65")?.contains("split_number") && !counted_rows("end=dead")?.contains("split_number")
+        // --where reads the same.
+        assert bstats_with(["describe", "f.csv", "--where", "end=dead or end=ill"])?.1.contains("only the 26 of 60 rows with end=dead or end=ill were used")
+        // What people try first says what to write.
+        let wrong: Vec<(Vec<str>, str)> = [
+            (["proportion", "f.csv", "--value", "died", "--is", ">0"], "died>0"), (["proportion", "f.csv", "--value", "died", "--is", ">0"], "in the place of died, with --is yes"), (["proportion", "f.csv", "--value", "died", "--is", "1,2"], "died=1 or died=2"), (["proportion", "f.csv", "--value", "end", "--is", "dead|ill"], "end=dead or end=ill")
+            (["proportion", "f.csv", "--value", "end=dead or ill", "--is", "yes"], "end=dead or end=ill"), (["proportion", "f.csv", "--value", "end=dad or end=ill", "--is", "yes"], "in the place of `end=dad`")
+            (["proportion", "f.csv", "--value", "end=dead or end=ill and arm=a", "--is", "yes"], "no telling which goes first"), (["compare", "f.csv", "--value", "days", "--by", "agee>65"], "age>65"), (["compare", "f.csv", "--value", "age>65", "--by", "arm"], "bstats proportion FILE --value")
+            (["fit", "f.csv", "--y", "age>65", "--x", "days"], "--is yes to predict the chance of that"), (["compare", "f.csv", "--value", "days", "--by", "age>old"], "not_a_number")
+        ]
+        for (args, want) in wrong { let (code, out) = bstats_with(args)?; assert code == 1 && out.contains(want) }
+    }
+}
+
+/// What is said about the rows that are like this.
+priv fn counted_rows(text: str) -> str needs { std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed, cli.Usage } { bstats_with(["proportion", "f.csv", "--value", text.clone(), "--is", "yes"])?.1 }
+
+/// All numbers of the answers, without what the columns are called.
+priv fn numbers_of(json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in ["\"value\":", "\"low\":", "\"high\":", "\"p\":", "\"counts\":"] { { let parts = json.split(key); for i in 1..parts.len() { out.push("$key${std.text.splitn(parts[i], if key == "\"counts\":" { "]]" } else { "," }, 2)[0]}") } } }
+    out
+}
+
+test "proportion gives the ratio too" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        // The sore throats of a trial with a licorice gargle, and a third group without any.
+        let text = "arm,sore\n"
+        for (arm, sore, n) in [("licorice", 22u64, 117u64), ("sugar", 42, 116), ("none", 0, 20)] { for i in 0..n { text.push("$arm,${if i < sore { "1" } else { "0" }}\n") } }
+        std.sys.Fs.write("t.csv", std.bytes.of_str(text))?
+        let (code, out) = bstats_with(["proportion", "t.csv", "--value", "sore", "--is", "1", "--by", "arm", "--group", "licorice", "--group", "sugar"])?
+        assert code == 0 && out.contains("That is 0.5193 times as often (95% interval 0.331 to 0.8047)") && out.contains(r#""ratio":{"value":0.519"#) && !out.contains("no_ratio")
+        let (_, all) = bstats_with(["proportion", "t.csv", "--value", "sore", "--is", "1", "--by", "arm"])?
+        assert all.contains("no row in none has it, so there is no saying how many times as often others do") && all.split("\"ratio\":").len() == 2
+        assert bstats_with(["proportion", "t.csv", "--value", "sore", "--is", "1", "--by", "arm", "--group", "none", "--group", "sugar"])?.1.contains("That is 0 times as often (95% interval 0 to ")
+    }
+}
+
 test "where chooses rows" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         let (all, some) = ("id,kind,x,\"a=b\",a,g\n", "id,kind,x,\"a=b\",a,g\n")
@@ -1437,11 +1533,14 @@ test "the examples in the help work" {
         let ran: u64 = 0
         for line in help.lines() {
             if !line.starts_with("  bstats ") { continue }
-            let args = line.trim().split(" ")
+            let args: Vec<str> = []
+            // Every second part is in quotes, and stays in one piece.
+            let parts = line.trim().split("\"")
+            for i in 0..parts.len() { if i % 2 == 1 { args.push(parts[i].clone()) } else { for w in parts[i].split(" ") { if w != "" { args.push(w.clone()) } } } }
             let _ = execute(cli.parse<Bstats>(args.view_of()[1..].to_vec())?, true)?
             ran += 1
         }
-        assert ran == 52
+        assert ran == 54
     }
 }
 

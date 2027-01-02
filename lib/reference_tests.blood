@@ -12,7 +12,7 @@ struct PairsCase { name: str, x: Vec<f64>, y: Vec<f64>, tail: dist.Tail, level: 
 @derive(std.Json)
 struct ShareCase { hits: u64, n: u64, against: f64, tail: dist.Tail, want: Want }
 @derive(std.Json)
-struct SharesCase { hits: Vec<u64>, n: Vec<u64>, want: Want }
+struct SharesCase { hits: Vec<u64>, n: Vec<u64>, want: Want, ratio: Want }
 @derive(std.Json)
 struct SeveralCase { name: str, groups: Vec<Vec<f64>>, welch: Vec<f64>, pooled: Vec<f64>, ranks: Vec<f64>, spread: Vec<f64> }
 @derive(std.Json)
@@ -187,7 +187,13 @@ test "proportions match SciPy and statsmodels" {
         // SciPy ends one-sided intervals at 0 and 1 too.
         assert matches("${c.hits} of ${c.n}", f, c.want)
     }
-    for c in all.two_shares { assert matches("${c.hits[0]} against ${c.hits[1]}", proportion_difference_test(c.hits[0], c.n[0], c.hits[1], c.n[1])?, c.want) }
+    for c in all.two_shares {
+        assert matches("${c.hits[0]} against ${c.hits[1]}", proportion_difference_test(c.hits[0], c.n[0], c.hits[1], c.n[1])?, c.want)
+        assert matches("${c.hits[0]} times ${c.hits[1]}", proportion_ratio_test(c.hits[0], c.n[0], c.hits[1], c.n[1])?, c.ratio)
+    }
+    // The example of Koopman's paper (1984), which has 2.94 to 7.15.
+    let f = proportion_ratio_test(36, 40, 16, 80)?
+    assert f.estimate.value == 4.5 && (f.estimate.interval.low - 2.94).abs() < 0.005 && (f.estimate.interval.high - 7.15).abs() < 0.005
 }
 
 test "adjusted p-values match statsmodels" {

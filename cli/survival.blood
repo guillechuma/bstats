@@ -101,7 +101,8 @@ priv fn waited(t: Table, a: SurvivalArgs, lengths: Vec<Option<f64>>, happened: V
     if all.len() == 0 { fail Problem { code: "no_rows", at: "--wait", message: "no row has a value for all of these columns", suggest: "`bstats describe FILE` counts what is missing" } }
     if by is .Some(_) {
         // The same checks of --group as `compare` has.
-        let order = chosen_groups([Group { name: g.name.clone(), values: [], missing: 0 } for g in all], a.group, a.by ?? "", "")?
+        let found: Vec<Group> = [Group { name: g.name.clone(), values: [], missing: 0 } for g in all]
+        let order = chosen_groups(if by is .Some(b) { yes_first(t, b, found) } else { found }, a.group, a.by ?? "", "")?
         all = [{ let g = all[places.lookup(o.name) ?? 0]; Waited { name: g.name.clone(), lengths: g.lengths.clone(), happened: g.happened.clone(), within: g.within.clone() } } for o in order]
     }
     let used: u64 = 0

@@ -1,0 +1,178 @@
+/// Columns that a file doesn't have: whether a condition holds, such as `age>=65`, and several columns that only together say who was measured.
+namespace bstats_cli
+
+/// A word between two conditions, and whether one of them is enough.
+priv const JOINS: [(str, bool); 4] = [(" or ", true), (" OR ", true), (" and ", false), (" AND ", false)]
+
+/// A number with this many different values or fewer loses nothing by being split.
+priv const TWO_VALUES: u64 = 2
+
+/// Whether a text starts with a column and a sign.
+priv fn Table.reads(t: Table, text: str) -> bool {
+    for name in t.names {
+        if name == "" || !text.trim_start().starts_with(name) { continue }
+        let rest = text.trim_start()[name.len()..].trim()
+        for (sign, _) in SIGNS { if rest.starts_with(sign) { return true } }
+    }
+    false
+}
+
+/// The conditions of `a=1 or b=2`, and whether one of them is enough. A value can have such a word in it too, so there have to be
+/// conditions on two sides of it.
+priv fn Table.conditions(t: Table, text: str, at: str) -> (Vec<str>, bool) fails { Problem } {
+    for (join, any) in JOINS {
+        let parts: Vec<str> = [p.trim() for p in text.split(join)]
+        if parts.len() < 2 || parts.count({ p => t.reads(p) }) < 2 { continue }
+        for p in parts { for (other, _) in JOINS { if other != join && p.split(other).count({ q => t.reads(q) }) > 1 {
+            fail Problem { code: "unreadable_option", at: at.clone(), message: "`$text` has both `or` and `and`, and there is no telling which goes first", suggest: "use one of them here, and --where for a condition that all rows have to meet" }
+        } } }
+        return (parts, any)
+    }
+    ([text.clone()], true)
+}
+
+/// Whether each row is like this, which can have several conditions. `.None` where a missing cell leaves it open.
+fn Table.holds(t: Table, text: str, at: str) -> Vec<Option<bool>> fails { Problem } {
+    let (parts, any) = t.conditions(text, at)?
+    let out = Vec.filled<Option<bool>>(t.rows, .Some(!any))
+    for part in parts {
+        let like = try { t.like(t.condition(part, at)?, part, at)? } catch { p => fail if parts.len() > 1 && p.suggest != "" { Problem { suggest: "${p.suggest} in the place of `$part`", ..p } } else { p } }
+        for row in 0..t.rows {
+            // One that is enough decides it, whatever the others are. Otherwise a missing one leaves it open.
+            out[row] = if out[row] == .Some(any) || like[row] == .Some(any) { .Some(any) } else if out[row] is .None || like[row] is .None { .None } else { .Some(!any) }
+        }
+    }
+    out
+}
+
+/// Adds a column at the end.
+priv fn Table.with_column(move t: Table, name: str, column: [str]) -> Table {
+    let many = t.names.len()
+    let cells: Vec<str> = Vec.with_capacity(t.rows * (many + 1))
+    for row in 0..t.rows {
+        for c in 0..many { cells.push(t.cell(row, c).to_owned()) }
+        cells.push(column[row].clone())
+    }
+    t.names.push(name.clone())
+    t.cells = move cells
+    t
+}
+
+/// Adds a column of yes and no for each option that has a condition where the name of a column goes.
+fn Table.with_conditions(move t: Table, options: [(str, str)]) -> Table fails { Problem } {
+    let split: Vec<str> = []
+    for (at, text) in options {
+        if t.names.contains(text) || !SIGNS.any({ s => text.contains(s.0) }) { continue }
+        let holds = t.holds(text, at)?
+        let (parts, _) = t.conditions(text, at)?
+        let read = [t.condition(p, at)? for p in parts]
+        // A word for a missing value stays what it was, to be told about it.
+        let cells: Vec<str> = [match holds[row] {
+            .Some(true) => "yes"
+            .Some(false) => "no"
+            .None => if read.find({ c => is_missing(t.cell(row, c.column)) }) is .Some(c) { t.cell(row, c.column).to_owned() } else { "" }
+        } for row in 0..t.rows]
+        let (yes, no) = (cells.count({ c => c == "yes" }), cells.count({ c => c == "no" }))
+        let open = t.rows - yes - no
+        t.made.push(Problem { code: "made_column", message: "`$text` is yes in ${counted(yes, "row")} and no in $no${if open > 0 { ", and missing in $open" } else { "" }}" })
+        for c in read { if !(c.how is .Is | .IsNot) && !split.contains(t.names[c.column]) && words(t, c.column).distinct > TWO_VALUES { split.push(t.names[c.column].clone()) } }
+        t = t.with_column(text, cells)
+        t.yes_or_no.push(text.clone())
+    }
+    if split.len() > 0 { t.made.push(Problem { code: "split_number", message: "splitting ${listed(split)} at a limit loses how far from it a value is, and a limit that was chosen by looking at the answers makes p-values too low", suggest: "set the limit beforehand, or use the numbers themselves" }) }
+    t
+}
+
+/// Adds a column for each `--subject` that names several columns, such as `site,id`. The rows of a subject have the same value in each of them.
+fn Table.with_subjects(move t: Table, options: [str]) -> Table fails { Problem } {
+    for text in options {
+        let parts: Vec<str> = [p.trim() for p in text.split(",")]
+        if t.names.contains(text) || parts.len() < 2 || !parts.any({ p => t.names.contains(p) }) { continue }
+        let places = [t.find(p, "--subject")? for p in parts]
+        for i in 0..places.len() { for j in 0..i { if places[i] == places[j] { fail Problem { code: "repeated_column", at: "--subject", message: "`${parts[i]}` is there twice in `$text`" } } } }
+        let cells: Vec<str> = []
+        for row in 0..t.rows {
+            if places.any({ c => is_missing(t.cell(row, c)) }) { cells.push(""); continue }
+            // Quotes, as in a file, so that no two subjects get the same name.
+            cells.push(std.text.join([{ let cell = t.cell(row, c).to_owned(); if cell.contains(",") || cell.contains("\"") { "\"${cell.replace("\"", "\"\"")}\"" } else { cell } } for c in places], ","))
+        }
+        let own = [words(t, c).distinct for c in places]
+        t = t.with_column(text, cells)
+        let together = words(t, t.names.len() - 1).distinct
+        let alone = own.find_index({ n => n == together })
+        t.made.push(Problem { code: "joined_subject", message: "rows are of the same subject when ${std.text.join(["`$p`" for p in parts], " and ")} are all the same, which makes $together subjects", suggest: if alone is .Some(i) { "`${parts[i]}` alone makes as many, so --subject ${word(parts[i])} is the same. Rows that are alike in two ways, such as by pupil and by class, take --subject twice" } else { "" } })
+    }
+    t
+}
+
+/// How large what a name stands for is: 0 for who was measured, 1 for a few of them together, 2 for places with many, and `.None` for anything else.
+priv fn size_of_kind(name: str) -> Option<u64> {
+    let parts = name.replace("-", "_").replace(" ", "_").replace(".", "_").split("_")
+    if parts.any({ p => is_word(squash(p), PLACES) }) { return .Some(2) }
+    if parts.any({ p => is_word(squash(p), TOGETHER) }) { return .Some(1) }
+    if parts.any({ p => is_word(squash(p), WHO) || is_word(squash(p).replace("id", ""), WHO) }) { .Some(0) } else { .None }
+}
+
+/// The words of `TOGETHER` for places that have many subjects, and groups of them.
+priv const PLACES: [str; 8] = ["school", "clinic", "hospital", "site", "center", "centre", "farm", "village"]
+
+/// Whether every value is a number, or as short as one, so that the same ones can be used again elsewhere. Full names are not.
+priv fn used_again(t: Table, column: u64) -> bool {
+    for row in 0..t.rows {
+        let cell = t.cell(row, column)
+        if number_in(cell) is .None && cell.len() > 3 { return false }
+    }
+    true
+}
+
+/// A column with larger things, such as hospitals, that have the same numbers for what may be different subjects, and one such number with
+/// how many of them have it. `.None` when each subject is in one of them only, or the names say that it is the other way around.
+priv fn Table.starts_again(t: Table, subject: u64, among: [u64]) -> Option<(u64, str, u64)> {
+    if !used_again(t, subject) { return .None }
+    let own = size_of_kind(t.names[subject])
+    for c in 0..t.names.len() {
+        if c == subject { continue }
+        let other = size_of_kind(t.names[c])
+        // With names that say nothing, only columns that are both said to be subjects are looked at, and the one with more of them is inside.
+        let inside = if own is .Some(a) && other is .Some(b) && a != b { a < b } else { among.any({ i => i == c }) && words(t, subject).distinct > words(t, c).distinct }
+        if !inside || (!among.any({ i => i == c }) && (other ?? 0) == 0) || decides(t, subject, c) || decides(t, c, subject) { continue }
+        let seen: Map<str, Vec<str>> = Map.new()
+        let (most, which): (u64, str) = (0, "")
+        for row in 0..t.rows {
+            if is_missing(t.cell(row, subject)) || is_missing(t.cell(row, c)) { continue }
+            let (who, place) = (t.cell(row, subject).to_owned(), t.cell(row, c).to_owned())
+            let places = seen.lookup(who) ?? []
+            if places.contains(place) { continue }
+            places.push(place)
+            if places.len() > most { most = places.len(); which = who.clone() }
+            seen.insert(who, places)
+        }
+        if most > 1 { return .Some((c, which, most)) }
+    }
+    .None
+}
+
+/// Says so when subjects with the same number in different places are taken to be the same one.
+fn Report.same_subjects(move r: Report, t: Table, subjects: [str]) -> Report {
+    let among: Vec<u64> = [i for i in 0..t.names.len() if subjects.any({ s => s == t.names[i] })]
+    for i in among {
+        let (c, which, many) = t.starts_again(i, among) ?? continue
+        let (name, place) = (t.names[i].clone(), t.names[c].clone())
+        r.note("same_subject", "`$name` $which is in rows of $many different `$place`, and this takes them to be the same one. If numbers start again in every `$place`, they are different subjects, and then the intervals and p-values are wrong", "if so, --subject ${word("$place,$name")} in the place of --subject ${word(name)}")
+    }
+    r
+}
+
+/// The `--subject` that tells rows apart which have the same subject and time, when there is a column for that.
+fn Table.told_apart(t: Table, subject: u64, time: u64) -> Option<str> {
+    let (c, _, _) = t.starts_again(subject, []) ?? return .None
+    let seen: Map<str, u64> = Map.new()
+    for row in 0..t.rows {
+        if is_missing(t.cell(row, subject)) || is_missing(t.cell(row, c)) || is_missing(t.cell(row, time)) { continue }
+        let parts: Vec<str> = [t.cell(row, k).to_owned() for k in [c, subject, time]]
+        let all = std.json.encode(parts)
+        if seen.contains(all) { return .None }
+        seen.insert(all, 1)
+    }
+    .Some("${t.names[c]},${t.names[subject]}")
+}
